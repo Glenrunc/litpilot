@@ -9,8 +9,8 @@ sysrev-search automates that phase and keeps a complete audit trail, then hands 
 deduplicated set of records to the screening tool you already use (Rayyan, Covidence,
 Zotero).
 
-> **Status: early development.** The protocol model, search-string generation, export
-> import, deduplication and direct search of open sources are implemented and tested. The generated strings have not yet been validated by running
+> **Status: early development.** The whole search phase works end to end in a local web
+> interface. Reviews are kept in memory only (no accounts yet). The generated strings have not yet been validated by running
 > them in every live database. Do not use them for a published review without checking
 > them first.
 
@@ -40,10 +40,27 @@ Zotero).
 | Deduplication with merge log | Done |
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
 | Citation chasing | Planned |
-| PRISMA-S log, PRISMA flow diagram, RIS / CSV export | Planned |
-| Command-line interface, then web interface | Planned |
+| RIS / CSV export for screening tools | Done |
+| PRISMA-S log, PRISMA flow diagram | Planned |
+| Web interface (protocol editor, search, import, deduplication, export) | Done, in-memory MVP |
+| Accounts and saved reviews | Planned |
 
-## Example
+## Run the web interface
+
+```bash
+uv sync
+uv run python -m sysrev_search   # http://127.0.0.1:8000
+```
+
+Optional environment variables:
+
+| Variable | Effect |
+|---|---|
+| `OPENALEX_API_KEY` | Free key from [openalex.org](https://openalex.org/settings/api). Without it, OpenAlex searches stop at 100 results. |
+| `NCBI_API_KEY` | Raises the PubMed rate limit from 3 to 10 requests per second. |
+| `NCBI_EMAIL` | Contact address NCBI may use if your requests cause problems. Not sent unless set. |
+
+## Example (Python API)
 
 ```python
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
