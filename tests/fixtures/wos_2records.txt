@@ -1,0 +1,4 @@
+PT	AU	AF	TI	SO	DE	AB	VL	IS	BP	EP	AR	DI	PY	UT	PM	
+J	Zhu, N; Zhang, DY	Zhu, Na; Zhang, Dingyu	A Novel Coronavirus from Patients with Pneumonia in China, 2019	NEW ENGLAND JOURNAL OF MEDICINE	COVID-19; SARS-CoV-2	In December 2019, a cluster of patients with pneumonia of unknown cause.	382	8	727	733		10.1056/NEJMoa2001017	2020	WOS:000500000000001	31978945	
+J	Smith, J	Smith, Jane	High intensity interval training and glycaemic control: the HIIT-D cohort	PLOS ONE		Background text.	17	3			e0265432		2022	WOS:000500000000002		
+

@@ -1,0 +1,12 @@
+# Test fixtures
+
+| File | Origin |
+|---|---|
+| `pubmed_2records.nbib` | Real PubMed MEDLINE export (efetch, PMIDs 31978945 and 32109013), trimmed: AD, CIN, PHST, IR, FIR and MH lines removed. |
+| `crossref_1record.ris` | Real RIS from doi.org content negotiation for 10.1056/NEJMoa2001017. |
+| `embase_2records.ris` | Hand-written in Embase RIS style (T1/A1/Y1/N2/JF tags). Not a real export. |
+| `scopus_3records.csv` | Hand-written in Scopus CSV style. Not a real export; EIDs are made up. |
+| `wos_2records.txt` | Hand-written in Web of Science tab-delimited style. Not a real export; UTs are made up. |
+
+The hand-written files must be replaced by, or checked against, real exports before
+the importers are relied on.

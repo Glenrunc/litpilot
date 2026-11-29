@@ -1,0 +1,134 @@
+import pytest
+
+from sysrev_search.domain.record import (
+    Record,
+    clean,
+    first_author_surname,
+    first_page,
+    fold,
+    join_pages,
+    normalise_doi,
+    normalise_pmid,
+    parse_year,
+)
+
+
+def test_key_combines_source_and_id() -> None:
+    assert Record(source="scopus", source_id="2-s2.0-1", title="t").key == "scopus:2-s2.0-1"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("  a   b ", "a b"), ("   ", None), ("", None), (None, None)],
+)
+def test_clean(value: str | None, expected: str | None) -> None:
+    assert clean(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("10.1056/NEJMoa2001017", "10.1056/nejmoa2001017"),
+        ("https://doi.org/10.1056/NEJMoa2001017", "10.1056/nejmoa2001017"),
+        ("http://dx.doi.org/10.1/X", "10.1/x"),
+        ("HTTPS://DOI.ORG/10.1/x", "10.1/x"),
+        ("doi: 10.1/x.", "10.1/x"),
+        ("DOI:10.1/x", "10.1/x"),
+        ("10.1056", None),
+        ("not a doi", None),
+        ("11.1/x", None),
+        ("  ", None),
+        (None, None),
+    ],
+)
+def test_normalise_doi(value: str | None, expected: str | None) -> None:
+    assert normalise_doi(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("123", "123"), (" 12 ", "12"), ("12a", None), ("", None), (None, None)]
+)
+def test_normalise_pmid(value: str | None, expected: str | None) -> None:
+    assert normalise_pmid(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2020 Feb 20", 2020),
+        ("2020///", 2020),
+        ("2020/02/20/", 2020),
+        ("Spring 1999", 1999),
+        ("1500", 1500),
+        ("2999", 2999),
+        ("1499", None),
+        ("3000", None),
+        ("12020", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_parse_year(value: str | None, expected: int | None) -> None:
+    assert parse_year(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        ("727", "733", "727-733"),
+        (" 1 ", " 2 ", "1-2"),
+        ("727-733", "733", "727-733"),
+        ("727-733", None, "727-733"),
+        ("727", None, "727"),
+        (None, "733", "733"),
+        ("", "", None),
+        (None, None, None),
+    ],
+)
+def test_join_pages(start: str | None, end: str | None, expected: str | None) -> None:
+    assert join_pages(start, end) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Müller, K.", "muller k"),
+        ('High-Intensity  Training: the "HIIT" cohort.', "high intensity training the hiit cohort"),
+        ("Covid-19", "covid 19"),
+        ("", ""),
+    ],
+)
+def test_fold(text: str, expected: str) -> None:
+    assert fold(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("authors", "expected"),
+    [
+        (("Zhu, Na", "Zhang, D"), "zhu"),
+        (("Zhu N",), "zhu"),
+        (("Zhu N.",), "zhu"),
+        (("van der Berg, A",), "van der berg"),
+        (("Müller K.",), "muller"),
+        (("--",), None),
+        ((), None),
+    ],
+)
+def test_first_author_surname(authors: tuple[str, ...], expected: str | None) -> None:
+    assert first_author_surname(authors) == expected
+
+
+@pytest.mark.parametrize(
+    ("pages", "expected"),
+    [
+        ("727-733", "727"),
+        ("e0265432", "265432"),
+        ("0012", "12"),
+        ("000", "0"),
+        ("S1-S10", "1"),
+        ("abc", None),
+        (None, None),
+    ],
+)
+def test_first_page(pages: str | None, expected: str | None) -> None:
+    assert first_page(pages) == expected
