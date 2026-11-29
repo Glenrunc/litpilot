@@ -10,6 +10,7 @@ build/
 htmlcov/
 .env
 .env.*
+!.env.example
 CLAUDE.local.md
 .claude/settings.local.json
 mutants/

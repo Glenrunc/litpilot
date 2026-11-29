@@ -52,7 +52,8 @@ uv sync
 uv run python -m sysrev_search   # http://127.0.0.1:8000
 ```
 
-Optional environment variables:
+Optional settings, read from the environment or from a `.env` file in the project
+directory (copy `.env.example`; `.env` is never committed):
 
 | Variable | Effect |
 |---|---|
