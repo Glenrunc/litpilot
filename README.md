@@ -42,7 +42,7 @@ Zotero).
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
 | Citation searching (backward and forward, via OpenAlex) | Done |
 | RIS / CSV export for screening tools | Done |
-| PRISMA-S log, PRISMA flow diagram | Planned |
+| PRISMA-S search report (16 items) and PRISMA 2020 flow diagram | Done |
 | Web interface (protocol editor, search, import, deduplication, export) | Done, in-memory MVP |
 | Accounts and saved reviews | Planned |
 
