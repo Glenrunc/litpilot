@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from sysrev_search.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
 from sysrev_search.domain.dedup import DedupResult, deduplicate
 from sysrev_search.domain.importers import ImportFormatError, detect_format, parse_export
 from sysrev_search.domain.protocol import Protocol
@@ -17,6 +18,7 @@ from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
 
 Searcher = Callable[[Protocol], SourceResult]
+Chaser = Callable[[Seeds], ChaseResult]
 Submit = Callable[[Callable[[], None]], object]
 
 
@@ -34,6 +36,17 @@ class SourceSearch:
     error: str | None = None
 
 
+@dataclass
+class CitationSearch:
+    seeds: Seeds
+    status: SearchStatus = SearchStatus.PENDING
+    result: ChaseResult | None = None
+    error: str | None = None
+
+
+_ACTIVE = frozenset({SearchStatus.PENDING, SearchStatus.RUNNING})
+
+
 @dataclass(frozen=True)
 class ImportedFile:
     filename: str
@@ -49,11 +62,21 @@ class Review:
     searches: dict[str, SourceSearch] = field(default_factory=dict)
     imports: list[ImportedFile] = field(default_factory=list)
     imported_records: list[Record] = field(default_factory=list)
+    chase: CitationSearch | None = None
 
     @property
     def searching(self) -> bool:
-        active = {SearchStatus.PENDING, SearchStatus.RUNNING}
-        return any(s.status in active for s in self.searches.values())
+        return any(s.status in _ACTIVE for s in self.searches.values())
+
+    @property
+    def chasing(self) -> bool:
+        return self.chase is not None and self.chase.status in _ACTIVE
+
+    def chase_candidates(self) -> ChaseCandidates | None:
+        """New records from citation searching, against the review's current records."""
+        if self.chase is None or self.chase.result is None:
+            return None
+        return new_candidates(self.chase.result, self.records())
 
     def records(self) -> list[Record]:
         searched = [
@@ -110,6 +133,16 @@ def import_export(review: Review, filename: str, source: str, text: str) -> Impo
     return imported
 
 
+def _attempt[T](name: str, job: Callable[[], T]) -> tuple[T | None, str | None]:
+    """Run a background job; turn any failure into a message so status never hangs."""
+    try:
+        return job(), None
+    except SourceError as exc:
+        return None, str(exc)
+    except Exception as exc:  # a bug must not leave the job "running" forever
+        return None, f"{name}: unexpected error: {exc!r}"
+
+
 def start_search(review: Review, searchers: Mapping[str, Searcher], submit: Submit) -> None:
     """Search every source in the background; one failing source does not stop the others."""
     if review.searching:
@@ -122,14 +155,28 @@ def start_search(review: Review, searchers: Mapping[str, Searcher], submit: Subm
         for name, searcher in searchers.items():
             search = searches[name]
             search.status = SearchStatus.RUNNING
-            try:
-                search.result = searcher(protocol)
-            except SourceError as exc:
-                search.status, search.error = SearchStatus.FAILED, str(exc)
-            except Exception as exc:  # a bug must not leave the search "running" forever
-                search.status = SearchStatus.FAILED
-                search.error = f"{name}: unexpected error: {exc!r}"
-            else:
-                search.status = SearchStatus.DONE
+            search.result, search.error = _attempt(name, lambda s=searcher: s(protocol))
+            search.status = SearchStatus.FAILED if search.error else SearchStatus.DONE
+
+    submit(run)
+
+
+class NoSeedsError(ValueError):
+    """Raised when citation searching is started without any DOI or PMID."""
+
+
+def start_chase(review: Review, seeds: Seeds, chaser: Chaser, submit: Submit) -> None:
+    """Search citations of the included studies in the background."""
+    if review.chasing:
+        return
+    if seeds.count == 0:
+        raise NoSeedsError("Give at least one DOI or PMID of an included study")
+    chase = CitationSearch(seeds)
+    review.chase = chase
+
+    def run() -> None:
+        chase.status = SearchStatus.RUNNING
+        chase.result, chase.error = _attempt("citations", lambda: chaser(seeds))
+        chase.status = SearchStatus.FAILED if chase.error else SearchStatus.DONE
 
     submit(run)

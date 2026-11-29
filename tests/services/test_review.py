@@ -3,18 +3,21 @@ from pathlib import Path
 
 import pytest
 
+from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.importers import ImportFormatError
 from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
 from sysrev_search.services.review import (
     ImportedFile,
+    NoSeedsError,
     Review,
     ReviewBusyError,
     ReviewStore,
     SearchStatus,
     SourceSearch,
     import_export,
+    start_chase,
     start_search,
     update_protocol,
 )
@@ -213,3 +216,94 @@ def test_exact_error_messages() -> None:
         "Wait for the running search to finish before editing",
         "Name the database the export comes from",
     )
+
+
+# ---------------------------------------------------------------- citation searching
+
+SEEDS = Seeds(dois=("10.1/s",))
+
+
+def _chase_result() -> ChaseResult:
+    return ChaseResult(
+        seeds=(Record("seed", "W1", "Seed study title long enough to compare", doi="10.1/s"),),
+        unresolved=(),
+        backward=(Record("backward", "W2", TITLE, doi="10.1/dup"),),
+        forward=(Record("forward", "W3", "A brand new citing study title", doi="10.1/new"),),
+    )
+
+
+def test_chase_without_seeds_is_refused() -> None:
+    review = _review()
+    with pytest.raises(NoSeedsError) as exc_info:
+        start_chase(review, Seeds(unrecognised=("foo",)), lambda _: _chase_result(), _run_now)
+    assert (str(exc_info.value), review.chase) == (
+        "Give at least one DOI or PMID of an included study",
+        None,
+    )
+
+
+def test_chase_runs_in_background_and_compares_with_review_records() -> None:
+    jobs: list[Callable[[], None]] = []
+    seen: list[Seeds] = []
+
+    def chaser(seeds: Seeds) -> ChaseResult:
+        seen.append(seeds)
+        return _chase_result()
+
+    review = _review()
+    review.imported_records.append(Record("embase", "1", TITLE, doi="10.1/dup"))
+    start_chase(review, SEEDS, chaser, jobs.append)
+    assert (review.chasing, review.chase_candidates()) == (True, None)
+    jobs[0]()
+    assert (seen, review.chasing) == ([SEEDS], False)
+    assert review.chase is not None
+    assert (review.chase.status, review.chase.error) == (SearchStatus.DONE, None)
+    candidates = review.chase_candidates()
+    assert candidates is not None
+    assert [m.members for m in candidates.records] == [("forward:W3",)]
+
+
+def test_chase_status_is_running_while_the_chaser_works() -> None:
+    review = _review()
+    observed: list[SearchStatus] = []
+
+    def chaser(_: Seeds) -> ChaseResult:
+        assert review.chase is not None
+        observed.append(review.chase.status)
+        return _chase_result()
+
+    start_chase(review, SEEDS, chaser, _run_now)
+    assert observed == [SearchStatus.RUNNING]
+
+
+def test_failed_chase_keeps_the_message() -> None:
+    def chaser(_: Seeds) -> ChaseResult:
+        raise SourceError("openalex: HTTP 500: boom")
+
+    review = _review()
+    start_chase(review, SEEDS, chaser, _run_now)
+    assert review.chase is not None
+    assert (review.chase.status, review.chase.error, review.chase_candidates()) == (
+        SearchStatus.FAILED,
+        "openalex: HTTP 500: boom",
+        None,
+    )
+
+
+def test_buggy_chaser_fails_instead_of_hanging() -> None:
+    def chaser(_: Seeds) -> ChaseResult:
+        raise ValueError("bad")
+
+    review = _review()
+    start_chase(review, SEEDS, chaser, _run_now)
+    assert review.chase is not None
+    assert review.chase.error == "citations: unexpected error: ValueError('bad')"
+
+
+def test_running_chase_is_not_restarted() -> None:
+    jobs: list[Callable[[], None]] = []
+    review = _review()
+    start_chase(review, SEEDS, lambda _: _chase_result(), jobs.append)
+    first = review.chase
+    start_chase(review, Seeds(pmids=("1",)), lambda _: _chase_result(), jobs.append)
+    assert (len(jobs), review.chase is first) == (1, True)
