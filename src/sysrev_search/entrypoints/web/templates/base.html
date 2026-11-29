@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}sysrev-search{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
+</head>
+<body>
+  <header class="site">
+    <a href="/" class="brand">sysrev-search</a>
+    <span class="tagline">Exhaustive, reproducible search for systematic reviews</span>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site">
+    Early development. Check every search string in its database before using it in a
+    published review. Reviews are kept in memory and lost when the server restarts:
+    download your protocol.
+  </footer>
+</body>
+</html>

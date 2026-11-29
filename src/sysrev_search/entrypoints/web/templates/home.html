@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="intro">
+  <h1>Search phase of a systematic review, in one place</h1>
+  <ol class="steps">
+    <li>Describe your question once (PICO, PCC or SPIDER).</li>
+    <li>Get the search string for PubMed, Embase, Scopus, Web of Science and Cochrane.</li>
+    <li>Search OpenAlex, PubMed and Europe PMC directly; import the other exports.</li>
+    <li>Remove duplicates and export to Rayyan, Covidence or Zotero, with PRISMA counts.</li>
+  </ol>
+</section>
+
+{% include "_protocol_form.html" %}
+
+<form method="post" action="/reviews/load" enctype="multipart/form-data" class="card inline">
+  <label>Or reload a saved protocol (JSON)
+    <input type="file" name="file" accept=".json,application/json" required>
+  </label>
+  <button type="submit" class="secondary">Load</button>
+</form>
+{% endblock %}

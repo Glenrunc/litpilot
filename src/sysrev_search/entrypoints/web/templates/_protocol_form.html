@@ -1,0 +1,77 @@
+<form id="protocol-form" method="post" action="{{ action }}" class="card">
+  <input type="hidden" name="_action" value="{{ action }}">
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+  <div class="row">
+    <label class="grow">Review title
+      <input name="title" value="{{ fields.title }}" required
+             placeholder="Exercise for adults with type 2 diabetes">
+    </label>
+    <label>Framework
+      <select name="framework"
+              hx-post="/protocol-form" hx-target="#protocol-form" hx-swap="outerHTML"
+              hx-include="closest form">
+        {% for f in ["PICO", "PCC", "SPIDER"] %}
+          <option value="{{ f }}" {% if f == fields.framework %}selected{% endif %}>{{ f }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+
+  <h3>Concepts</h3>
+  <p class="hint">Concepts are combined with AND; the terms of one concept with OR.
+    One term per line. Truncate with a trailing <code>*</code> after at least 4 letters
+    (<code>diabet*</code>). You do not need to search every element: outcomes are
+    usually left out.</p>
+
+  {% for c in fields.concepts %}
+    {% set i = loop.index0 %}
+    <fieldset class="concept">
+      <div class="row">
+        <label>Element
+          <select name="c{{ i }}_element">
+            {% for e in fields.elements %}
+              <option{% if e == c.element %} selected{% endif %}>{{ e }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="grow">Label
+          <input name="c{{ i }}_label" value="{{ c.label }}" {% if i == 0 %}placeholder="adults with type 2 diabetes"{% endif %}>
+        </label>
+        <button type="button" class="link danger"
+                hx-post="/protocol-form?remove={{ i }}" hx-target="#protocol-form"
+                hx-swap="outerHTML" hx-include="closest form">Remove</button>
+      </div>
+      <div class="row">
+        <label class="grow">Free-text terms (title/abstract)
+          <textarea name="c{{ i }}_free_text" rows="4"
+                    {% if i == 0 %}placeholder="type 2 diabetes&#10;T2DM&#10;non insulin dependent diabet*"{% endif %}>{{ c.free_text }}</textarea>
+        </label>
+        <label class="grow">MeSH headings (PubMed, Cochrane)
+          <textarea name="c{{ i }}_mesh" rows="4" {% if i == 0 %}placeholder="Diabetes Mellitus, Type 2"{% endif %}>{{ c.mesh }}</textarea>
+        </label>
+        <label class="grow">Emtree headings (Embase)
+          <textarea name="c{{ i }}_emtree" rows="4" {% if i == 0 %}placeholder="non insulin dependent diabetes mellitus"{% endif %}>{{ c.emtree }}</textarea>
+        </label>
+      </div>
+    </fieldset>
+  {% endfor %}
+  <button type="button" class="secondary"
+          hx-post="/protocol-form?add=1" hx-target="#protocol-form" hx-swap="outerHTML"
+          hx-include="closest form">+ Add concept</button>
+
+  <h3>Limits</h3>
+  <div class="row">
+    <label>First year <input name="year_from" value="{{ fields.year_from }}" inputmode="numeric" size="6"></label>
+    <label>Last year <input name="year_to" value="{{ fields.year_to }}" inputmode="numeric" size="6"></label>
+    <label class="grow">Languages (comma-separated, empty for all)
+      <input name="languages" value="{{ fields.languages }}" placeholder="english, french">
+    </label>
+  </div>
+  <p class="hint">Language limits are discouraged in systematic reviews (language bias);
+    leave empty unless your protocol requires them.</p>
+
+  <button type="submit" class="primary">
+    {% if action == "/reviews" %}Build search strings{% else %}Save protocol{% endif %}
+  </button>
+</form>

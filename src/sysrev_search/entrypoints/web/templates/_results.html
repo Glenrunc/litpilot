@@ -1,0 +1,52 @@
+<section class="card" id="results" {% if oob %}hx-swap-oob="true"{% endif %}>
+  <h2>4. Deduplicated results</h2>
+  {% set total = dedup.identified.values() | sum %}
+  {% if total == 0 %}
+    <p class="muted">Search the open sources or import an export to see results here.</p>
+  {% else %}
+    <div class="prisma">
+      <div><span class="big">{{ total }}</span> records identified</div>
+      <div><span class="big">{{ dedup.duplicates_removed }}</span> duplicates removed</div>
+      <div><span class="big">{{ dedup.records | length }}</span> records to screen</div>
+    </div>
+    <table>
+      <thead><tr><th>Source (PRISMA: records identified)</th><th class="num">Records</th></tr></thead>
+      <tbody>
+      {% for source, n in dedup.identified.items() %}
+        <tr><td>{{ SOURCE_LABELS.get(source, source) }}</td><td class="num">{{ n }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="actions">
+      <a class="button primary" href="/reviews/{{ review.id }}/export.ris">Download RIS (Rayyan, Covidence, Zotero)</a>
+      <a class="button secondary" href="/reviews/{{ review.id }}/export.csv">Download CSV</a>
+    </p>
+    <details>
+      <summary>{{ dedup.merges | length }} merged groups (audit log)</summary>
+      <table>
+        <thead><tr><th>Kept title</th><th>Merged records</th><th>Matched on</th></tr></thead>
+        <tbody>
+        {% for m in dedup.merges[:SHOWN_RECORDS] %}
+          <tr><td>{{ m.record.title }}</td><td>{{ m.members | join(", ") }}</td><td>{{ m.reasons | join(", ") }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+    <details>
+      <summary>First {{ [SHOWN_RECORDS, dedup.records | length] | min }} of {{ dedup.records | length }} records</summary>
+      <table>
+        <thead><tr><th>Title</th><th class="num">Year</th><th>Journal</th><th>Sources</th></tr></thead>
+        <tbody>
+        {% for m in dedup.records[:SHOWN_RECORDS] %}
+          <tr>
+            <td>{% if m.record.doi %}<a href="https://doi.org/{{ m.record.doi }}" rel="noopener noreferrer" target="_blank">{{ m.record.title or "(no title)" }}</a>{% else %}{{ m.record.title or "(no title)" }}{% endif %}</td>
+            <td class="num">{{ m.record.year or "" }}</td>
+            <td>{{ m.record.journal or "" }}</td>
+            <td>{{ m.sources | join(", ") }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  {% endif %}
+</section>

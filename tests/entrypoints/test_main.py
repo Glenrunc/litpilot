@@ -1,0 +1,91 @@
+import datetime
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+
+from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.protocol import Concept, Framework, Protocol
+from sysrev_search.domain.query import Database, build_search
+from sysrev_search.domain.sources import SourceResult
+from sysrev_search.entrypoints.web import main
+
+PROTOCOL = Protocol(
+    title="t",
+    framework=Framework.PCC,
+    concepts=(Concept(element="Context", label="c", free_text=("hospital*",)),),
+)
+RESULT = SourceResult("x", "q", 0, ())
+
+
+@pytest.fixture
+def calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
+    seen: dict[str, dict[str, Any]] = {}
+
+    def spy(name: str) -> Callable[..., SourceResult]:
+        def record(*args: object, **kwargs: object) -> SourceResult:
+            seen[name] = {"args": args, "kwargs": kwargs}
+            return RESULT
+
+        return record
+
+    for name in ("search_pubmed", "search_europepmc", "search_openalex"):
+        monkeypatch.setattr(main, name, spy(name))
+    return seen
+
+
+def test_searchers_are_wired_with_queries_and_keys(
+    monkeypatch: pytest.MonkeyPatch, calls: dict[str, dict[str, Any]]
+) -> None:
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-key")
+    monkeypatch.setenv("NCBI_API_KEY", "ncbi-key")
+    monkeypatch.setenv("NCBI_EMAIL", "me@example.org")
+    searchers = main.production_searchers()
+    assert list(searchers) == ["pubmed", "europepmc", "openalex"]
+    assert [searchers[name](PROTOCOL) for name in searchers] == [RESULT] * 3
+
+    pubmed = calls["search_pubmed"]
+    term, client = pubmed["args"]
+    assert term == build_search(PROTOCOL, Database.PUBMED).query
+    assert (client.identity, client.throttle.min_interval) == (
+        {"tool": "sysrev-search", "api_key": "ncbi-key", "email": "me@example.org"},
+        0.11,
+    )
+    assert pubmed["kwargs"] == {"current_year": datetime.date.today().year}
+
+    query, _, throttle = calls["search_europepmc"]["args"]
+    assert (query, throttle.min_interval) == (build_europepmc(PROTOCOL), 0.2)
+
+    openalex = calls["search_openalex"]
+    assert openalex["args"][0] == build_openalex(PROTOCOL)
+    assert openalex["kwargs"] == {"api_key": "oa-key"}
+
+
+def test_missing_keys_use_slower_ncbi_rate_and_no_openalex_key(
+    monkeypatch: pytest.MonkeyPatch, calls: dict[str, dict[str, Any]]
+) -> None:
+    for name in ("OPENALEX_API_KEY", "NCBI_API_KEY", "NCBI_EMAIL"):
+        monkeypatch.setenv(name, "")
+    searchers = main.production_searchers()
+    searchers["pubmed"](PROTOCOL)
+    searchers["openalex"](PROTOCOL)
+    client = calls["search_pubmed"]["args"][1]
+    assert (client.identity, client.throttle.min_interval) == ({"tool": "sysrev-search"}, 0.34)
+    assert calls["search_openalex"]["kwargs"] == {"api_key": None}
+
+
+def test_clients_have_timeout_and_openalex_throttle(
+    monkeypatch: pytest.MonkeyPatch, calls: dict[str, dict[str, Any]]
+) -> None:
+    monkeypatch.setenv("OPENALEX_API_KEY", "")
+    searchers = main.production_searchers()
+    for name in searchers:
+        searchers[name](PROTOCOL)
+    pubmed_http = calls["search_pubmed"]["args"][1].client
+    europepmc_http = calls["search_europepmc"]["args"][1]
+    openalex_query, openalex_http, openalex_throttle = calls["search_openalex"]["args"]
+    for http in (pubmed_http, europepmc_http, openalex_http):
+        assert isinstance(http, httpx.Client)
+        assert http.timeout == httpx.Timeout(60.0)
+    assert (openalex_query.search, openalex_throttle.min_interval) == ("(hospital*)", 0.05)
