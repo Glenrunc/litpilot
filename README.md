@@ -26,7 +26,8 @@ Zotero).
    PubMed searches beyond NCBI's 9,999-record limit are split by publication date.
 4. **Import the exports**: RIS, PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV.
 5. **Remove duplicates** across all sources, with a log of every merge.
-6. **Chase citations** backwards and forwards from the included studies.
+6. **Chase citations** backwards and forwards from the included studies (OpenAlex), keeping
+   only records not already in the review.
 7. **Report and export**: a PRISMA-S search log, the identification part of the
    PRISMA 2020 flow diagram, and RIS / CSV files for your screening tool.
 
@@ -39,7 +40,7 @@ Zotero).
 | Import of database exports (RIS, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
-| Citation chasing | Planned |
+| Citation searching (backward and forward, via OpenAlex) | Done |
 | RIS / CSV export for screening tools | Done |
 | PRISMA-S log, PRISMA flow diagram | Planned |
 | Web interface (protocol editor, search, import, deduplication, export) | Done, in-memory MVP |
