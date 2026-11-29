@@ -4,12 +4,15 @@ A free API key is required to follow the cursor past the first page; without one
 searches with more than one page of results are refused rather than truncated.
 """
 
+import re
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import httpx
 
 from sysrev_search.adapters.http import Throttle, get
 from sysrev_search.domain.api_queries import OpenAlexQuery
+from sysrev_search.domain.chasing import BACKWARD, FORWARD, SEED, ChaseResult, Seeds
 from sysrev_search.domain.record import Record, join_pages, normalise_doi, normalise_pmid
 from sysrev_search.domain.sources import SourceError, SourceResult, TooManyResultsError
 
@@ -29,13 +32,13 @@ def abstract_from_index(index: dict[str, list[int]] | None) -> str | None:
     return " ".join(positions[pos] for pos in sorted(positions))
 
 
-def _record(work: dict[str, Any]) -> Record:
+def _record(work: dict[str, Any], source: str = "openalex") -> Record:
     biblio = work.get("biblio") or {}
     location = work.get("primary_location") or {}
     pmid_url = (work.get("ids") or {}).get("pmid") or ""
     return Record(
-        source="openalex",
-        source_id=work["id"].rsplit("/", 1)[-1],
+        source=source,
+        source_id=_work_id(work),
         title=work.get("display_name") or "",
         authors=tuple(
             a["author"]["display_name"]
@@ -54,26 +57,18 @@ def _record(work: dict[str, Any]) -> Record:
     )
 
 
-def search_openalex(
-    query: OpenAlexQuery,
+def _fetch(
+    params: dict[str, str],
     client: httpx.Client,
     throttle: Throttle,
-    api_key: str | None = None,
-    max_records: int = 50_000,
-) -> SourceResult:
-    params = {
-        "search.title_and_abstract.exact": query.search,
-        "per_page": str(PER_PAGE),
-        "cursor": "*",
-        "select": SELECT,
-    }
-    if query.filter:
-        params["filter"] = query.filter
-    described = query.search + (f" | filter={query.filter}" if query.filter else "")
+    api_key: str | None,
+    max_records: int,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Follow the cursor through every page; return (reported total, works)."""
+    params = {**params, "per_page": str(PER_PAGE), "cursor": "*"}
     if api_key:
         params["api_key"] = api_key
-
-    records: list[Record] = []
+    works: list[dict[str, Any]] = []
     total = 0
     while True:
         data = get(client, URL, params, throttle, "openalex").json()
@@ -86,9 +81,113 @@ def search_openalex(
                     f"openalex: {total} results need a free API key to page past the first "
                     f"{PER_PAGE}; set OPENALEX_API_KEY"
                 )
-        records += [_record(work) for work in data["results"]]
+        works += data["results"]
         cursor = data["meta"].get("next_cursor")
         if not cursor or not data["results"]:
             break
         params["cursor"] = cursor
-    return SourceResult("openalex", described, total, tuple(records), query.notes)
+    return total, works
+
+
+def search_openalex(
+    query: OpenAlexQuery,
+    client: httpx.Client,
+    throttle: Throttle,
+    api_key: str | None = None,
+    max_records: int = 50_000,
+) -> SourceResult:
+    params = {"search.title_and_abstract.exact": query.search, "select": SELECT}
+    if query.filter:
+        params["filter"] = query.filter
+    described = query.search + (f" | filter={query.filter}" if query.filter else "")
+    total, works = _fetch(params, client, throttle, api_key, max_records)
+    records = tuple(_record(work) for work in works)
+    return SourceResult("openalex", described, total, records, query.notes)
+
+
+# ------------------------------------------------------------------ citation searching
+
+FILTER_BATCH = 100  # OpenAlex accepts up to 100 OR'd values in one filter
+_FILTER_UNSAFE = re.compile(r"[,|]")  # would be read as filter / OR separators
+
+
+def _work_id(work: dict[str, Any]) -> str:
+    return work["id"].rsplit("/", 1)[-1]
+
+
+def _batches(values: Sequence[str]) -> Iterator[Sequence[str]]:
+    for start in range(0, len(values), FILTER_BATCH):
+        yield values[start : start + FILTER_BATCH]
+
+
+class _Chaser:
+    def __init__(
+        self, client: httpx.Client, throttle: Throttle, api_key: str | None, max_records: int
+    ) -> None:
+        self.client = client
+        self.throttle = throttle
+        self.api_key = api_key
+        self.max_records = max_records
+
+    def works(
+        self, field: str, values: Sequence[str], select: str = SELECT
+    ) -> list[dict[str, Any]]:
+        """Works matching any value, de-duplicated by OpenAlex ID, in first-seen order."""
+        found: dict[str, dict[str, Any]] = {}
+        for batch in _batches(values):
+            params = {"filter": f"{field}:{'|'.join(batch)}", "select": select}
+            budget = self.max_records - len(found)
+            try:
+                _, works = _fetch(params, self.client, self.throttle, self.api_key, budget)
+            except TooManyResultsError as exc:
+                raise TooManyResultsError(
+                    "openalex", len(found) + exc.total, self.max_records
+                ) from exc
+            for work in works:
+                found.setdefault(_work_id(work), work)
+        return list(found.values())
+
+
+def chase_openalex(
+    seeds: Seeds,
+    client: httpx.Client,
+    throttle: Throttle,
+    api_key: str | None = None,
+    max_records: int = 50_000,
+) -> ChaseResult:
+    """Find the seed studies in OpenAlex, then the works they cite and the works citing them."""
+    chaser = _Chaser(client, throttle, api_key, max_records)
+    unsafe = [doi for doi in seeds.dois if _FILTER_UNSAFE.search(doi)]
+    safe = [doi for doi in seeds.dois if doi not in unsafe]
+    select = SELECT + ",referenced_works"
+    by_id = {_work_id(w): w for w in chaser.works("doi", safe, select)}
+    for work in chaser.works("pmid", seeds.pmids, select):
+        by_id.setdefault(_work_id(work), work)
+    seed_records = [_record(w, SEED) for w in by_id.values()]
+
+    found_dois = {r.doi for r in seed_records}
+    found_pmids = {r.pmid for r in seed_records}
+    unresolved = [
+        *seeds.unrecognised,
+        *unsafe,
+        *(d for d in safe if d not in found_dois),
+        *(p for p in seeds.pmids if p not in found_pmids),
+    ]
+    references = list(
+        dict.fromkeys(
+            ref.rsplit("/", 1)[-1]
+            for work in by_id.values()
+            for ref in work.get("referenced_works") or []
+            if ref.rsplit("/", 1)[-1] not in by_id
+        )
+    )
+    backward = [_record(w, BACKWARD) for w in chaser.works("openalex_id", references)]
+    forward = [_record(w, FORWARD) for w in chaser.works("cites", list(by_id))]
+    notes = [f"{doi}: contains ',' or '|', which OpenAlex filters cannot match" for doi in unsafe]
+    return ChaseResult(
+        seeds=tuple(seed_records),
+        unresolved=tuple(unresolved),
+        backward=tuple(backward),
+        forward=tuple(forward),
+        notes=tuple(notes),
+    )
