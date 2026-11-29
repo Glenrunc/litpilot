@@ -1,0 +1,215 @@
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from sysrev_search.domain.importers import ImportFormatError
+from sysrev_search.domain.protocol import Concept, Framework, Protocol
+from sysrev_search.domain.record import Record
+from sysrev_search.domain.sources import SourceError, SourceResult
+from sysrev_search.services.review import (
+    ImportedFile,
+    Review,
+    ReviewBusyError,
+    ReviewStore,
+    SearchStatus,
+    SourceSearch,
+    import_export,
+    start_search,
+    update_protocol,
+)
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+PROTOCOL = Protocol(
+    title="t",
+    framework=Framework.PCC,
+    concepts=(Concept(element="Context", label="c", free_text=("hospital*",)),),
+)
+OTHER = Protocol(
+    title="other",
+    framework=Framework.PCC,
+    concepts=(Concept(element="Context", label="c", free_text=("clinic*",)),),
+)
+TITLE = "Supervised exercise training in adults with type 2 diabetes"
+
+
+def _review() -> Review:
+    return Review(id="r1", protocol=PROTOCOL)
+
+
+def _result(source: str, *ids: str, title: str = TITLE) -> SourceResult:
+    records = tuple(Record(source, i, title) for i in ids)
+    return SourceResult(source, "q", len(ids), records)
+
+
+def _run_now(fn: Callable[[], None]) -> None:
+    fn()
+
+
+# -------------------------------------------------------------------------- store
+
+
+def test_store_creates_and_gets() -> None:
+    ids = iter(["a", "b"])
+    store = ReviewStore(new_id=lambda: next(ids))
+    first, second = store.create(PROTOCOL), store.create(OTHER)
+    assert (first.id, second.id) == ("a", "b")
+    assert store.get("a") is first
+    assert store.get("missing") is None
+
+
+def test_store_drops_oldest_beyond_capacity() -> None:
+    ids = iter(["a", "b", "c"])
+    store = ReviewStore(capacity=2, new_id=lambda: next(ids))
+    for _ in range(3):
+        store.create(PROTOCOL)
+    assert [store.get(i) is not None for i in "abc"] == [False, True, True]
+
+
+def test_store_default_ids_are_12_hex_characters() -> None:
+    review = ReviewStore().create(PROTOCOL)
+    assert (len(review.id), all(c in "0123456789abcdef" for c in review.id)) == (12, True)
+
+
+# -------------------------------------------------------------------- protocol edit
+
+
+def test_update_protocol_drops_search_results() -> None:
+    review = _review()
+    review.searches = {"x": SourceSearch(SearchStatus.DONE, _result("x", "1"))}
+    update_protocol(review, OTHER)
+    assert (review.protocol, review.searches) == (OTHER, {})
+
+
+@pytest.mark.parametrize("status", [SearchStatus.PENDING, SearchStatus.RUNNING])
+def test_update_protocol_refused_while_searching(status: SearchStatus) -> None:
+    review = _review()
+    review.searches = {"x": SourceSearch(status)}
+    with pytest.raises(ReviewBusyError, match="Wait for the running search"):
+        update_protocol(review, OTHER)
+    assert review.protocol == PROTOCOL
+
+
+# --------------------------------------------------------------------------- imports
+
+
+def test_import_export_adds_records() -> None:
+    review = _review()
+    text = (FIXTURES / "embase_2records.ris").read_text(encoding="utf-8")
+    imported = import_export(review, "embase.ris", "  Embase ", text)
+    assert imported == ImportedFile("embase.ris", "embase", "ris", 2)
+    assert review.imports == [imported]
+    assert [r.key for r in review.imported_records] == ["embase:2004270166", "embase:2005123456"]
+
+
+def test_import_export_requires_source_name() -> None:
+    with pytest.raises(ImportFormatError, match="Name the database"):
+        import_export(_review(), "f.ris", "  ", "TY  - JOUR\nER  - \n")
+
+
+def test_import_export_rejects_unknown_format_without_side_effects() -> None:
+    review = _review()
+    with pytest.raises(ImportFormatError, match="Unrecognised export format"):
+        import_export(review, "f.txt", "scopus", "hello")
+    assert (review.imports, review.imported_records) == ([], [])
+
+
+# ---------------------------------------------------------------------------- search
+
+
+def test_search_runs_every_source_and_isolates_failures() -> None:
+    def broken(_: Protocol) -> SourceResult:
+        raise SourceError("b: HTTP 500: boom")
+
+    def buggy(_: Protocol) -> SourceResult:
+        raise KeyError("meta")
+
+    seen: list[Protocol] = []
+
+    def good(protocol: Protocol) -> SourceResult:
+        seen.append(protocol)
+        return _result("good", "1")
+
+    review = _review()
+    start_search(review, {"b": broken, "x": buggy, "good": good}, _run_now)
+    assert {name: (s.status, s.error) for name, s in review.searches.items()} == {
+        "b": (SearchStatus.FAILED, "b: HTTP 500: boom"),
+        "x": (SearchStatus.FAILED, "x: unexpected error: KeyError('meta')"),
+        "good": (SearchStatus.DONE, None),
+    }
+    assert (seen, review.searching) == ([PROTOCOL], False)
+
+
+def test_search_marks_sources_pending_until_the_job_runs() -> None:
+    jobs: list[Callable[[], None]] = []
+    review = _review()
+    start_search(review, {"a": lambda _: _result("a", "1")}, jobs.append)
+    assert (review.searches["a"].status, review.searching) == (SearchStatus.PENDING, True)
+    jobs[0]()
+    assert review.searches["a"].status == SearchStatus.DONE
+
+
+def test_search_status_is_running_while_the_searcher_works() -> None:
+    review = _review()
+    observed: list[SearchStatus] = []
+
+    def searcher(_: Protocol) -> SourceResult:
+        observed.append(review.searches["a"].status)
+        return _result("a", "1")
+
+    start_search(review, {"a": searcher}, _run_now)
+    assert observed == [SearchStatus.RUNNING]
+
+
+def test_search_already_running_is_not_restarted() -> None:
+    jobs: list[Callable[[], None]] = []
+    review = _review()
+    start_search(review, {"a": lambda _: _result("a", "1")}, jobs.append)
+    start_search(review, {"a": lambda _: _result("a", "1")}, jobs.append)
+    assert len(jobs) == 1
+
+
+def test_records_combine_searches_and_imports_and_deduplicate() -> None:
+    review = _review()
+    start_search(
+        review, {"a": lambda _: _result("a", "1"), "b": lambda _: _result("b", "2")}, _run_now
+    )
+    review.imported_records.append(Record("embase", "3", TITLE))
+    review.searches["c"] = SourceSearch(SearchStatus.FAILED, error="x")
+    assert [r.key for r in review.records()] == ["a:1", "b:2", "embase:3"]
+    result = review.deduplicate()
+    assert [m.members for m in result.records] == [("a:1", "b:2", "embase:3")]
+
+
+# ------------------------------------------------------------- mutation-testing gaps
+
+
+def test_second_import_adds_to_the_first() -> None:
+    review = _review()
+    import_export(review, "a.ris", "embase", (FIXTURES / "embase_2records.ris").read_text("utf-8"))
+    import_export(review, "b.txt", "wos", (FIXTURES / "wos_2records.txt").read_text("utf-8"))
+    assert len(review.imported_records) == 4
+    assert [f.filename for f in review.imports] == ["a.ris", "b.txt"]
+
+
+def test_default_capacity_is_200() -> None:
+    store = ReviewStore()
+    first = store.create(PROTOCOL)
+    for _ in range(199):
+        store.create(PROTOCOL)
+    assert store.get(first.id) is first
+    store.create(PROTOCOL)
+    assert store.get(first.id) is None
+
+
+def test_exact_error_messages() -> None:
+    review = _review()
+    review.searches = {"x": SourceSearch(SearchStatus.RUNNING)}
+    with pytest.raises(ReviewBusyError) as busy:
+        update_protocol(review, OTHER)
+    with pytest.raises(ImportFormatError) as unnamed:
+        import_export(_review(), "f.ris", "", "TY  - JOUR\nER  - \n")
+    assert (str(busy.value), str(unnamed.value)) == (
+        "Wait for the running search to finish before editing",
+        "Name the database the export comes from",
+    )
