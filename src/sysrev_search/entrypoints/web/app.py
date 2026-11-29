@@ -12,11 +12,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import FormData
 
+from sysrev_search import __version__
 from sysrev_search.domain.api_queries import build_europepmc, build_openalex
 from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.export import to_csv, to_ris
 from sysrev_search.domain.importers import ImportFormatError, parse_export
+from sysrev_search.domain.prisma import SearchReport, flow_svg, to_markdown
 from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.query import DATABASE_LABELS, build_all
 from sysrev_search.entrypoints.web.forms import (
@@ -25,8 +27,10 @@ from sysrev_search.entrypoints.web.forms import (
     decode_upload,
     protocol_from_fields,
 )
+from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
     Chaser,
+    Clock,
     NoSeedsError,
     Review,
     ReviewBusyError,
@@ -37,6 +41,7 @@ from sysrev_search.services.review import (
     start_chase,
     start_search,
     update_protocol,
+    utc_now,
 )
 
 HERE = Path(__file__).parent
@@ -61,13 +66,18 @@ class Deps:
     searchers: Mapping[str, Searcher]
     chaser: Chaser
     submit: Submit
+    now: Clock
 
 
 def create_app(
-    store: ReviewStore, searchers: Mapping[str, Searcher], chaser: Chaser, submit: Submit
+    store: ReviewStore,
+    searchers: Mapping[str, Searcher],
+    chaser: Chaser,
+    submit: Submit,
+    now: Clock = utc_now,
 ) -> FastAPI:
     app = FastAPI(title="sysrev-search", docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.deps = Deps(store, searchers, chaser, submit)
+    app.state.deps = Deps(store, searchers, chaser, submit, now)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     app.include_router(router)
     return app
@@ -138,6 +148,11 @@ def _download(records: Sequence[MergedRecord], fmt: str, stem: str) -> Response:
         raise HTTPException(404, "Unknown export format")
     disposition = f'attachment; filename="{stem}.{fmt}"'
     return Response(body, media_type=media, headers={"Content-Disposition": disposition})
+
+
+def _report(request: Request, review_id: str) -> SearchReport:
+    review = _review(request, review_id)
+    return build_report(review, _deps(request).now().date(), __version__)
 
 
 def _redirect(url: str) -> RedirectResponse:
@@ -222,7 +237,7 @@ async def download_protocol(request: Request, review_id: str) -> Response:
 async def run_search(request: Request, review_id: str) -> HTMLResponse:
     review = _review(request, review_id)
     deps = _deps(request)
-    start_search(review, deps.searchers, deps.submit)
+    start_search(review, deps.searchers, deps.submit, deps.now)
     return _render_status(request, review)
 
 
@@ -248,7 +263,7 @@ async def run_chase(
             records = parse_export(decode_upload(data), "included")
             seeds = seeds + seeds_from_records(records)
         deps = _deps(request)
-        start_chase(review, seeds, deps.chaser, deps.submit)
+        start_chase(review, seeds, deps.chaser, deps.submit, deps.now)
     except (ImportFormatError, NoSeedsError) as exc:
         return _render_chase(request, review, str(exc))
     return _render_chase(request, review)
@@ -278,7 +293,8 @@ async def upload_export(
     if len(data) > MAX_UPLOAD_BYTES:
         return _render_review(request, review, f"{file.filename} is larger than 50 MB")
     try:
-        import_export(review, file.filename or "upload", source, decode_upload(data))
+        now = _deps(request).now
+        import_export(review, file.filename or "upload", source, decode_upload(data), now)
     except ImportFormatError as exc:
         return _render_review(request, review, f"Could not import {file.filename}: {exc}")
     return _redirect(f"/reviews/{review_id}#imports")
@@ -288,3 +304,22 @@ async def upload_export(
 async def export(request: Request, review_id: str, fmt: str) -> Response:
     records = _review(request, review_id).deduplicate().records
     return _download(records, fmt, f"sysrev-{review_id}")
+
+
+@router.get("/reviews/{review_id}/report.md")
+async def report_markdown(request: Request, review_id: str) -> Response:
+    disposition = f'attachment; filename="sysrev-{review_id}-prisma-s.md"'
+    return Response(
+        to_markdown(_report(request, review_id)),
+        media_type="text/markdown",
+        headers={"Content-Disposition": disposition},
+    )
+
+
+@router.get("/reviews/{review_id}/prisma.svg")
+async def prisma_diagram(request: Request, review_id: str) -> Response:
+    return Response(
+        flow_svg(_report(request, review_id)),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "no-store"},
+    )

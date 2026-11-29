@@ -21,6 +21,15 @@
       <a class="button primary" href="/reviews/{{ review.id }}/export.ris">Download RIS (Rayyan, Covidence, Zotero)</a>
       <a class="button secondary" href="/reviews/{{ review.id }}/export.csv">Download CSV</a>
     </p>
+    <h3>Search report (PRISMA-S)</h3>
+    <p class="hint">The 16 PRISMA-S items, filled with everything the tool knows: sources,
+      exact strategies, limits, dates, totals, deduplication and citation searching. Items
+      marked [to complete] are for you to fill in.</p>
+    <p class="actions">
+      <a class="button secondary" href="/reviews/{{ review.id }}/report.md">Download PRISMA-S report (Markdown)</a>
+      <a class="button secondary" href="/reviews/{{ review.id }}/prisma.svg" download="prisma-flow.svg">Download PRISMA flow diagram (SVG)</a>
+    </p>
+    <img class="flow" src="/reviews/{{ review.id }}/prisma.svg" alt="PRISMA 2020 flow diagram, identification stage">
     <details>
       <summary>{{ dedup.merges | length }} merged groups (audit log)</summary>
       <table>

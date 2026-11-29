@@ -76,3 +76,4 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .big { display: block; font-size: 1.6rem; font-weight: 700; }
 details { margin: 0.5rem 0; }
 summary { cursor: pointer; font-weight: 600; }
+img.flow { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; margin: 0.5rem 0; }
