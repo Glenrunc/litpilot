@@ -1,0 +1,111 @@
+[project]
+name = "sysrev-search"
+version = "0.1.0"
+description = "Reproducible, exhaustive search phase for systematic reviews: query building, multi-source search, dedup, citation chasing, PRISMA-S log."
+readme = "README.md"
+requires-python = ">=3.13"
+authors = [{ name = "Glen Morton" }]
+license = "MIT"
+license-files = ["LICENSE"]
+
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7",
+    "pyright>=1.1.414",
+    "pytest>=9.2",
+    "import-linter>=2.17",
+    "mutmut>=3.9",
+    "pytest-cov>=7.0",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "ANN",      # type annotations required
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "C4",       # comprehensions
+    "C90",      # mccabe complexity
+    "SIM",      # simplify
+    "PL",       # pylint (size/complexity rules)
+    "PT",       # pytest style
+    "RUF",      # ruff-specific
+    "S",        # security (bandit): eval, shell=True, hard-coded secrets...
+]
+ignore = [
+    "PLR2004",  # magic values: too noisy
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 12
+max-public-methods = 10
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR0913", "PLR0915", "S101"]  # assert is the point of tests
+# Tooling scripts call trusted local executables (uv, git) via subprocess.
+".claude/hooks/**" = ["S603", "S607"]
+"tools/**" = ["S603", "S607"]
+
+# ------------------------------------------------------------- pyright
+[tool.pyright]
+include = ["src", "tests", "tools"]
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+
+# -------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+# ------------------------------------------------------------ coverage
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "if __name__ == .__main__.:"]
+
+# ------------------------------------------------------------- mutmut
+[tool.mutmut]
+paths_to_mutate = ["src/"]
+tests_dir = ["tests/"]
+
+# ------------------------------------------------------- import-linter
+# Architecture contract: a layer may import the layers below it, never above.
+# Layers in parentheses are optional: create them as the project grows.
+#   entrypoints  CLI / API / main: wiring, no logic
+#   adapters     I/O implementations: DB, HTTP clients, files, external services
+#   services     use cases: orchestrate domain + ports
+#   domain       pure business logic and Protocols (ports); no I/O, no frameworks
+[tool.importlinter]
+root_package = "sysrev_search"
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture (outer may import inner, never the reverse)"
+type = "layers"
+containers = ["sysrev_search"]
+layers = ["(entrypoints)", "(adapters)", "(services)", "(domain)"]

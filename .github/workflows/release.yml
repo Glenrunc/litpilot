@@ -1,0 +1,51 @@
+name: Release
+
+# Triggered by pushing a version tag, e.g. `git tag v0.2.0 && git push --tags`.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write  # create the GitHub Release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Tag must match pyproject version
+        run: |
+          VERSION="$(uv version --short)"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match pyproject version ${VERSION}. Run 'uv version --bump ...' and commit before tagging."
+            exit 1
+          fi
+
+      - name: Full checks
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pyright
+          uv run lint-imports
+          uv run python tools/check_test_quality.py
+          uv run pytest
+
+      - name: Build wheel and sdist
+        run: uv build
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag
+
+      # To publish a library on PyPI, configure "Trusted Publishing" on pypi.org for this
+      # repository, add `id-token: write` to the job permissions, then uncomment:
+      # - name: Publish to PyPI
+      #   run: uv publish
