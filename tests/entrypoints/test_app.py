@@ -1,11 +1,13 @@
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 import sysrev_search.entrypoints.web.app as web
+from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
@@ -42,6 +44,17 @@ def _failing(_: Protocol) -> SourceResult:
     raise SourceError("openalex: 584 results need a free API key")
 
 
+def _chaser(seeds: Seeds) -> ChaseResult:
+    seed = Record("seed", "W1", TITLE, doi="10.1/1")
+    backward = (
+        Record("backward", "W2", "A cited study that is long enough to compare", doi="10.1/2"),
+        Record("backward", "W3", TITLE, doi="10.1/1"),
+    )
+    forward = (Record("forward", "W4", "A citing study that is long enough to compare"),)
+    unresolved = (*seeds.pmids, *seeds.unrecognised)
+    return ChaseResult((seed,), unresolved, backward, forward, ("a chase note",))
+
+
 def _run_now(fn: Callable[[], None]) -> None:
     fn()
 
@@ -55,7 +68,7 @@ def store() -> ReviewStore:
 @pytest.fixture
 def client(store: ReviewStore) -> Iterator[TestClient]:
     searchers = {"pubmed": _searcher("pubmed", "1"), "openalex": _failing}
-    with TestClient(create_app(store, searchers, _run_now)) as test_client:
+    with TestClient(create_app(store, searchers, _chaser, _run_now)) as test_client:
         yield test_client
 
 
@@ -188,7 +201,7 @@ def test_search_shows_status_and_results(client: TestClient) -> None:
 
 def test_running_search_polls(store: ReviewStore) -> None:
     jobs: list[Callable[[], None]] = []
-    app = create_app(store, {"pubmed": _searcher("pubmed", "1")}, jobs.append)
+    app = create_app(store, {"pubmed": _searcher("pubmed", "1")}, _chaser, jobs.append)
     with TestClient(app) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/search").text
@@ -305,3 +318,122 @@ def test_fragments_render_with_status_200(client: TestClient) -> None:
         client.get(f"{location}/search/status").status_code,
     ]
     assert statuses == [200, 200, 200]
+
+
+# ---------------------------------------------------------------- citation searching
+
+
+def test_review_page_has_citation_section(client: TestClient) -> None:
+    page = client.get(_create(client)).text
+    assert "5. Citation searching" in page
+    assert 'hx-post="/reviews/r1/chase"' in page
+    assert 'id="chase-status"' in page
+
+
+def test_chase_from_pasted_identifiers(client: TestClient) -> None:
+    location = _create(client)
+    fragment = client.post(f"{location}/chase", data={"seeds_text": "10.1/1\n999\nfoo"}).text
+    assert "1 of 2 included studies found in OpenAlex." in fragment
+    assert "<li>999</li><li>foo</li>" in fragment
+    assert "a chase note" in fragment
+    numbers = ["2</span> cited by", "1</span> citing", "1</span> already", "2</span> new records"]
+    assert all(f'<span class="big">{n}' in fragment for n in numbers)
+    ris = client.get(f"{location}/citations.ris")
+    assert ris.headers["content-disposition"] == 'attachment; filename="sysrev-r1-citations.ris"'
+    assert ris.text.count("TY  - JOUR") == 2
+    assert client.get(f"{location}/chase/status").status_code == 200
+
+
+def test_chase_from_uploaded_export(client: TestClient) -> None:
+    location = _create(client)
+    content = (FIXTURES / "embase_2records.ris").read_bytes()
+    fragment = client.post(
+        f"{location}/chase", files={"file": ("included.ris", content, "text/plain")}
+    ).text
+    # embase fixture: one record with a DOI, one with only a title.
+    assert "1 of 1 included studies found in OpenAlex." in fragment
+    assert (
+        "Supervised exercise training in adults with type 2 diabetes: a randomised trial"
+        in fragment
+    )
+
+
+@pytest.mark.parametrize(
+    ("data", "files", "message"),
+    [
+        ({"seeds_text": "foo"}, None, "Give at least one DOI or PMID of an included study"),
+        ({}, None, "Give at least one DOI or PMID of an included study"),
+        ({}, {"file": ("x.txt", b"hello", "text/plain")}, "Unrecognised export format"),
+    ],
+)
+def test_chase_input_errors_are_shown_in_the_fragment(
+    client: TestClient, data: dict[str, str], files: dict[str, Any] | None, message: str
+) -> None:
+    location = _create(client)
+    response = client.post(f"{location}/chase", data=data, files=files)
+    assert (response.status_code, message in response.text) == (200, True)
+
+
+def test_oversized_seed_file_is_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(web, "MAX_UPLOAD_BYTES", 10)
+    location = _create(client)
+    response = client.post(
+        f"{location}/chase", files={"file": ("big.ris", b"x" * 11, "text/plain")}
+    )
+    assert "big.ris is larger than 50 MB" in response.text
+
+
+def test_running_chase_polls_and_disables_button(store: ReviewStore) -> None:
+    jobs: list[Callable[[], None]] = []
+    app = create_app(store, {}, _chaser, jobs.append)
+    with TestClient(app) as test_client:
+        location = _create(test_client)
+        fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
+        page = test_client.get(location).text
+    assert 'hx-get="/reviews/r1/chase/status" hx-trigger="every 2s"' in fragment
+    assert "Searching the citations of 1 included studies" in fragment
+    assert "Search citations</button>" in page
+    assert "disabled>Search citations" in page
+
+
+def test_failed_chase_shows_error(store: ReviewStore) -> None:
+    def failing(_: Seeds) -> ChaseResult:
+        raise SourceError("openalex: HTTP 500: boom")
+
+    with TestClient(create_app(store, {}, failing, _run_now)) as test_client:
+        location = _create(test_client)
+        fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
+    assert "openalex: HTTP 500: boom" in fragment
+
+
+def test_citation_export_before_any_chase_is_empty(client: TestClient) -> None:
+    location = _create(client)
+    assert client.get(f"{location}/citations.ris").text == ""
+    assert client.get(f"{location}/citations.csv").text.count("\n") == 1
+    assert client.get(f"{location}/citations.xml").status_code == 404
+
+
+def test_citation_results_survive_a_page_reload(client: TestClient) -> None:
+    location = _create(client)
+    client.post(f"{location}/chase", data={"seeds_text": "10.1/1"})
+    page = client.get(location).text
+    assert '<span class="big">2</span> new records to screen' in page
+
+
+def test_download_content_types_and_unknown_format_message(client: TestClient) -> None:
+    location = _create(client)
+    client.post(f"{location}/chase", data={"seeds_text": "10.1/1"})
+    types = [
+        client.get(f"{location}/{name}").headers["content-type"]
+        for name in ("export.ris", "export.csv", "citations.ris", "citations.csv")
+    ]
+    assert types == [
+        "application/x-research-info-systems",
+        "text/csv; charset=utf-8",
+        "application/x-research-info-systems",
+        "text/csv; charset=utf-8",
+    ]
+    unknown = client.get(f"{location}/citations.xml")
+    assert unknown.json() == {"detail": "Unknown export format"}

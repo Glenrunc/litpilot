@@ -12,14 +12,15 @@ import httpx
 
 from sysrev_search.adapters.europepmc import search_europepmc
 from sysrev_search.adapters.http import Throttle
-from sysrev_search.adapters.openalex import search_openalex
+from sysrev_search.adapters.openalex import chase_openalex, search_openalex
 from sysrev_search.adapters.pubmed import PubMedClient, search_pubmed
 from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.entrypoints.web.app import create_app
-from sysrev_search.services.review import ReviewStore, Searcher
+from sysrev_search.services.review import Chaser, ReviewStore, Searcher
 
 TIMEOUT = 60.0
 
@@ -50,5 +51,15 @@ def production_searchers() -> dict[str, Searcher]:
     return {"pubmed": pubmed, "europepmc": europepmc, "openalex": openalex}
 
 
+def production_chaser() -> Chaser:
+    openalex_key = _env("OPENALEX_API_KEY")
+
+    def chase(seeds: Seeds) -> ChaseResult:
+        with httpx.Client(timeout=TIMEOUT) as client:
+            return chase_openalex(seeds, client, Throttle(0.05), api_key=openalex_key)
+
+    return chase
+
+
 executor = ThreadPoolExecutor(max_workers=4)
-app = create_app(ReviewStore(), production_searchers(), executor.submit)
+app = create_app(ReviewStore(), production_searchers(), production_chaser(), executor.submit)

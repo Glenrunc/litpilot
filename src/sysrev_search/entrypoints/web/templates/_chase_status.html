@@ -1,0 +1,48 @@
+<div id="chase-status"
+     {% if review.chasing %}hx-get="/reviews/{{ review.id }}/chase/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if chase_error %}<p class="error" role="alert">{{ chase_error }}</p>{% endif %}
+  {% set chase = review.chase %}
+  {% if chase %}
+    {% if review.chasing %}
+      <p class="muted">Searching the citations of {{ chase.seeds.count }} included studies… this can take a few minutes.</p>
+    {% elif chase.error %}
+      <p class="error" role="alert">{{ chase.error }}</p>
+    {% elif chase.result and candidates %}
+      {% set r = chase.result %}
+      <p>{{ r.seeds | length }} of {{ chase.seeds.count }} included studies found in OpenAlex.</p>
+      {% if r.unresolved %}
+        <details>
+          <summary>{{ r.unresolved | length }} not found or not searchable (check them by hand)</summary>
+          <ul>{% for u in r.unresolved %}<li>{{ u }}</li>{% endfor %}</ul>
+        </details>
+      {% endif %}
+      {% if r.notes %}<ul class="notes">{% for n in r.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+      <div class="prisma">
+        <div><span class="big">{{ candidates.identified["backward"] }}</span> cited by the included studies</div>
+        <div><span class="big">{{ candidates.identified["forward"] }}</span> citing the included studies</div>
+        <div><span class="big">{{ candidates.removed }}</span> already in the review or duplicates</div>
+        <div><span class="big">{{ candidates.records | length }}</span> new records to screen</div>
+      </div>
+      <p class="actions">
+        <a class="button primary" href="/reviews/{{ review.id }}/citations.ris">Download new records (RIS)</a>
+        <a class="button secondary" href="/reviews/{{ review.id }}/citations.csv">Download CSV</a>
+      </p>
+      <details>
+        <summary>First {{ [SHOWN_RECORDS, candidates.records | length] | min }} of {{ candidates.records | length }} new records</summary>
+        <table>
+          <thead><tr><th>Title</th><th class="num">Year</th><th>Journal</th><th>Found by</th></tr></thead>
+          <tbody>
+          {% for m in candidates.records[:SHOWN_RECORDS] %}
+            <tr>
+              <td>{% if m.record.doi %}<a href="https://doi.org/{{ m.record.doi }}" rel="noopener noreferrer" target="_blank">{{ m.record.title or "(no title)" }}</a>{% else %}{{ m.record.title or "(no title)" }}{% endif %}</td>
+              <td class="num">{{ m.record.year or "" }}</td>
+              <td>{{ m.record.journal or "" }}</td>
+              <td>{{ m.sources | join(", ") }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </details>
+    {% endif %}
+  {% endif %}
+</div>

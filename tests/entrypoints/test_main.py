@@ -5,7 +5,9 @@ from typing import Any
 import httpx
 import pytest
 
+from sysrev_search.adapters.http import Throttle
 from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
@@ -89,3 +91,23 @@ def test_clients_have_timeout_and_openalex_throttle(
         assert isinstance(http, httpx.Client)
         assert http.timeout == httpx.Timeout(60.0)
     assert (openalex_query.search, openalex_throttle.min_interval) == ("(hospital*)", 0.05)
+
+
+def test_chaser_is_wired_with_openalex_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[object, ...]] = []
+    result = ChaseResult((), (), (), ())
+
+    def spy(*args: object, **kwargs: object) -> ChaseResult:
+        seen.append((*args, kwargs))
+        return result
+
+    monkeypatch.setattr(main, "chase_openalex", spy)
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-key")
+    seeds = Seeds(dois=("10.1/a",))
+    assert main.production_chaser()(seeds) is result
+    passed_seeds, http, throttle, kwargs = seen[0]
+    assert (passed_seeds, kwargs) == (seeds, {"api_key": "oa-key"})
+    assert isinstance(http, httpx.Client)
+    assert http.timeout == httpx.Timeout(60.0)
+    assert isinstance(throttle, Throttle)
+    assert throttle.min_interval == 0.05

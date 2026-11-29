@@ -91,4 +91,23 @@ filter: {{ openalex.filter }}{% endif %}</pre>
 </section>
 
 {% include "_results.html" %}
+
+<section class="card" id="citations">
+  <h2>5. Citation searching</h2>
+  <p class="hint">After screening, give the studies you included. The tool finds the works
+    they cite and the works citing them (OpenAlex), and keeps only those not already in
+    this review: screen these new records too.</p>
+  <form hx-post="/reviews/{{ review.id }}/chase" hx-target="#chase-status" hx-swap="outerHTML"
+        hx-encoding="multipart/form-data" class="row">
+    <label class="grow">DOIs or PMIDs of the included studies (one per line)
+      <textarea name="seeds_text" rows="4" placeholder="10.1056/NEJMoa2001017&#10;31978945"></textarea>
+    </label>
+    <label class="grow">or the export of included studies from your screening tool (RIS, CSV…)
+      <input type="file" name="file">
+    </label>
+    <button type="submit" class="primary" {% if review.chasing %}disabled{% endif %}>Search citations</button>
+  </form>
+  {% set chase_error = none %}
+  {% include "_chase_status.html" %}
+</section>
 {% endblock %}

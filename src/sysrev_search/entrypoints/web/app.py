@@ -1,7 +1,7 @@
 """FastAPI application: routes parse input, call services and render templates."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -13,8 +13,10 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import FormData
 
 from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
+from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.export import to_csv, to_ris
-from sysrev_search.domain.importers import ImportFormatError
+from sysrev_search.domain.importers import ImportFormatError, parse_export
 from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.query import DATABASE_LABELS, build_all
 from sysrev_search.entrypoints.web.forms import (
@@ -24,12 +26,15 @@ from sysrev_search.entrypoints.web.forms import (
     protocol_from_fields,
 )
 from sysrev_search.services.review import (
+    Chaser,
+    NoSeedsError,
     Review,
     ReviewBusyError,
     ReviewStore,
     Searcher,
     Submit,
     import_export,
+    start_chase,
     start_search,
     update_protocol,
 )
@@ -54,12 +59,15 @@ router = APIRouter()
 class Deps:
     store: ReviewStore
     searchers: Mapping[str, Searcher]
+    chaser: Chaser
     submit: Submit
 
 
-def create_app(store: ReviewStore, searchers: Mapping[str, Searcher], submit: Submit) -> FastAPI:
+def create_app(
+    store: ReviewStore, searchers: Mapping[str, Searcher], chaser: Chaser, submit: Submit
+) -> FastAPI:
     app = FastAPI(title="sysrev-search", docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.deps = Deps(store, searchers, submit)
+    app.state.deps = Deps(store, searchers, chaser, submit)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     app.include_router(router)
     return app
@@ -97,8 +105,14 @@ def _render_review(request: Request, review: Review, error: str | None = None) -
         openalex=build_openalex(review.protocol),
         europepmc=build_europepmc(review.protocol),
         dedup=review.deduplicate(),
+        candidates=review.chase_candidates(),
         error=error,
     )
+
+
+def _render_chase(request: Request, review: Review, error: str | None = None) -> HTMLResponse:
+    context = {"review": review, "candidates": review.chase_candidates(), "chase_error": error}
+    return _render(request, "_chase_status.html", **context)
 
 
 def _render_status(request: Request, review: Review) -> HTMLResponse:
@@ -113,6 +127,17 @@ def _render_form(
     template = "home.html" if action == NEW_REVIEW_ACTION else "edit.html"
     status = 422 if error else 200
     return _render(request, template, status, fields=fields, action=action, error=error)
+
+
+def _download(records: Sequence[MergedRecord], fmt: str, stem: str) -> Response:
+    if fmt == "ris":
+        body, media = to_ris(records), "application/x-research-info-systems"
+    elif fmt == "csv":
+        body, media = to_csv(records), "text/csv"
+    else:
+        raise HTTPException(404, "Unknown export format")
+    disposition = f'attachment; filename="{stem}.{fmt}"'
+    return Response(body, media_type=media, headers={"Content-Disposition": disposition})
 
 
 def _redirect(url: str) -> RedirectResponse:
@@ -206,6 +231,41 @@ async def search_status(request: Request, review_id: str) -> HTMLResponse:
     return _render_status(request, _review(request, review_id))
 
 
+@router.post("/reviews/{review_id}/chase", response_class=HTMLResponse)
+async def run_chase(
+    request: Request,
+    review_id: str,
+    seeds_text: Annotated[str, Form()] = "",
+    file: Annotated[UploadFile | None, File()] = None,
+) -> HTMLResponse:
+    review = _review(request, review_id)
+    seeds = parse_seeds(seeds_text)
+    try:
+        if file is not None and file.filename:
+            data = await file.read(MAX_UPLOAD_BYTES + 1)
+            if len(data) > MAX_UPLOAD_BYTES:
+                return _render_chase(request, review, f"{file.filename} is larger than 50 MB")
+            records = parse_export(decode_upload(data), "included")
+            seeds = seeds + seeds_from_records(records)
+        deps = _deps(request)
+        start_chase(review, seeds, deps.chaser, deps.submit)
+    except (ImportFormatError, NoSeedsError) as exc:
+        return _render_chase(request, review, str(exc))
+    return _render_chase(request, review)
+
+
+@router.get("/reviews/{review_id}/chase/status", response_class=HTMLResponse)
+async def chase_status(request: Request, review_id: str) -> HTMLResponse:
+    return _render_chase(request, _review(request, review_id))
+
+
+@router.get("/reviews/{review_id}/citations.{fmt}")
+async def export_citations(request: Request, review_id: str, fmt: str) -> Response:
+    candidates = _review(request, review_id).chase_candidates()
+    records = candidates.records if candidates else ()
+    return _download(records, fmt, f"sysrev-{review_id}-citations")
+
+
 @router.post("/reviews/{review_id}/imports", response_model=None)
 async def upload_export(
     request: Request,
@@ -227,11 +287,4 @@ async def upload_export(
 @router.get("/reviews/{review_id}/export.{fmt}")
 async def export(request: Request, review_id: str, fmt: str) -> Response:
     records = _review(request, review_id).deduplicate().records
-    if fmt == "ris":
-        body, media = to_ris(records), "application/x-research-info-systems"
-    elif fmt == "csv":
-        body, media = to_csv(records), "text/csv"
-    else:
-        raise HTTPException(404, "Unknown export format")
-    disposition = f'attachment; filename="sysrev-{review_id}.{fmt}"'
-    return Response(body, media_type=media, headers={"Content-Disposition": disposition})
+    return _download(records, fmt, f"sysrev-{review_id}")
