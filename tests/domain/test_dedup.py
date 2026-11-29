@@ -1,0 +1,295 @@
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+from sysrev_search.domain.dedup import deduplicate
+from sysrev_search.domain.importers import parse_export
+from sysrev_search.domain.record import Record
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+TITLE = "Supervised exercise training in adults with type 2 diabetes"  # 59 characters
+
+
+def _rec(source_id: str, title: str = TITLE, source: str = "db", **fields: object) -> Record:
+    return dataclasses.replace(Record(source=source, source_id=source_id, title=title), **fields)
+
+
+def _groups(records: list[Record]) -> list[tuple[str, ...]]:
+    return [m.members for m in deduplicate(records).records]
+
+
+# ------------------------------------------------------------------ all fixtures
+
+
+def test_fixtures_end_to_end() -> None:
+    sources = [
+        ("pubmed_2records.nbib", "pubmed"),
+        ("crossref_1record.ris", "crossref"),
+        ("embase_2records.ris", "embase"),
+        ("scopus_3records.csv", "scopus"),
+        ("wos_2records.txt", "wos"),
+    ]
+    records = [
+        r
+        for name, source in sources
+        for r in parse_export((FIXTURES / name).read_text(encoding="utf-8"), source)
+    ]
+    result = deduplicate(records)
+    assert [(m.members, m.reasons) for m in result.records] == [
+        (
+            (
+                "pubmed:31978945",
+                "crossref:#1",
+                "embase:2004270166",
+                "scopus:2-s2.0-85079000001",
+                "wos:WOS:000500000000001",
+            ),
+            ("doi",),
+        ),
+        (("pubmed:32109013",), ()),
+        (("embase:2005123456", "scopus:2-s2.0-85100000002"), ("title",)),
+        (("scopus:2-s2.0-85120000003", "wos:WOS:000500000000002"), ("title",)),
+    ]
+    assert result.identified == {"pubmed": 2, "crossref": 1, "embase": 2, "scopus": 3, "wos": 2}
+    assert result.duplicates_removed == 6
+    assert len(result.merges) == 3
+    hiit = result.records[3].record
+    assert (hiit.key, hiit.authors, hiit.doi) == (
+        "scopus:2-s2.0-85120000003",
+        ("Smith, Jane",),
+        "10.1371/journal.pone.0265432",
+    )
+
+
+def test_empty_input() -> None:
+    result = deduplicate([])
+    assert (result.records, result.identified, result.duplicates_removed) == ((), {}, 0)
+
+
+# ------------------------------------------------------------------- identifiers
+
+
+def test_same_doi_merges_even_with_different_titles() -> None:
+    records = [_rec("1", doi="10.1/a"), _rec("2", title="Something else", doi="10.1/a")]
+    assert _groups(records) == [("db:1", "db:2")]
+
+
+def test_same_pmid_merges() -> None:
+    result = deduplicate([_rec("1", title="x", pmid="9"), _rec("2", title="y", pmid="9")])
+    assert [(m.members, m.reasons) for m in result.records] == [(("db:1", "db:2"), ("pmid",))]
+
+
+def test_different_dois_are_never_merged() -> None:
+    records = [_rec("1", doi="10.1/a"), _rec("2", doi="10.1/b")]
+    assert _groups(records) == [("db:1",), ("db:2",)]
+
+
+def test_different_pmids_are_never_merged() -> None:
+    records = [_rec("1", pmid="1"), _rec("2", pmid="2")]
+    assert _groups(records) == [("db:1",), ("db:2",)]
+
+
+def test_conflict_is_checked_on_whole_groups() -> None:
+    # B matches both by title, but A and C have different DOIs: B joins A only.
+    records = [_rec("A", doi="10.1/a"), _rec("B"), _rec("C", doi="10.1/c")]
+    assert _groups(records) == [("db:A", "db:B"), ("db:C",)]
+
+
+def test_same_doi_but_different_pmids_is_refused() -> None:
+    records = [
+        _rec("1", title="x", doi="10.1/a", pmid="1"),
+        _rec("2", title="y", doi="10.1/a", pmid="2"),
+    ]
+    assert _groups(records) == [("db:1",), ("db:2",)]
+
+
+def test_reasons_accumulate_across_passes() -> None:
+    records = [
+        _rec("1", doi="10.1/a"),
+        _rec("2", doi="10.1/a"),
+        _rec("3", pmid="7"),
+        _rec("4", title="z", pmid="7"),
+    ]
+    result = deduplicate(records)
+    assert [(m.members, m.reasons) for m in result.records] == [
+        (("db:1", "db:2", "db:3", "db:4"), ("doi", "pmid", "title"))
+    ]
+
+
+# ------------------------------------------------------------------- title rules
+
+
+def test_title_match_ignores_case_and_punctuation() -> None:
+    records = [_rec("1", title=TITLE + "."), _rec("2", title=TITLE.upper().replace(" ", "-"))]
+    assert _groups(records) == [("db:1", "db:2")]
+
+
+def test_title_with_one_word_changed_is_not_merged() -> None:
+    records = [_rec("1"), _rec("2", title=TITLE.replace("adults", "children"))]
+    assert _groups(records) == [("db:1",), ("db:2",)]
+
+
+def test_title_with_one_typo_is_merged() -> None:
+    records = [_rec("1"), _rec("2", title=TITLE.replace("training", "trainng"))]
+    assert _groups(records) == [("db:1", "db:2")]
+
+
+@pytest.mark.parametrize(
+    ("title", "merged"),
+    [("a" * 30, True), ("a" * 29, False), ("Editorial", False)],
+)
+def test_short_titles_are_not_fuzzy_merged(title: str, merged: bool) -> None:
+    groups = _groups([_rec("1", title=title), _rec("2", title=title)])
+    assert (len(groups) == 1) is merged
+
+
+@pytest.mark.parametrize(
+    ("year_a", "year_b", "merged"),
+    [
+        (2020, 2020, True),
+        (2020, 2021, True),
+        (2021, 2020, True),
+        (2020, 2022, False),
+        (None, 2020, True),
+        (2020, None, True),
+        (None, None, True),
+    ],
+)
+def test_year_tolerance(year_a: int | None, year_b: int | None, merged: bool) -> None:
+    groups = _groups([_rec("1", year=year_a), _rec("2", year=year_b)])
+    assert (len(groups) == 1) is merged
+
+
+@pytest.mark.parametrize(
+    ("fields_a", "fields_b", "merged"),
+    [
+        ({"volume": "64"}, {"volume": "64"}, True),
+        ({"volume": "64"}, {"volume": "65"}, False),
+        ({"volume": "64"}, {}, True),
+        ({"pages": "1001-1010"}, {"pages": "1001"}, True),
+        ({"pages": "1001-1010"}, {"pages": "1002-1010"}, False),
+        ({"pages": "e0012"}, {"pages": "12"}, True),
+        ({"authors": ("Smith, J",)}, {"authors": ("Smith J.",)}, True),
+        ({"authors": ("Müller K.",)}, {"authors": ("Mueller K.",)}, True),
+        ({"authors": ("Smith, J",)}, {"authors": ("Jones, J",)}, False),
+        ({"authors": ("Smith, J",)}, {}, True),
+    ],
+)
+def test_title_match_guards(
+    fields_a: dict[str, object], fields_b: dict[str, object], merged: bool
+) -> None:
+    groups = _groups(
+        [dataclasses.replace(_rec("1"), **fields_a), dataclasses.replace(_rec("2"), **fields_b)]
+    )
+    assert (len(groups) == 1) is merged
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["Erratum", "Correction", "Corrigendum", "Retraction", "Retracted", "Comment", "Reply"],
+)
+def test_notice_is_not_merged_with_article(prefix: str) -> None:
+    groups = _groups([_rec("1"), _rec("2", title=f"{prefix}: {TITLE}")])
+    assert groups == [("db:1",), ("db:2",)]
+
+
+def test_two_notices_with_same_title_are_merged() -> None:
+    notice = f"Erratum: {TITLE}"
+    assert _groups([_rec("1", title=notice), _rec("2", title=notice)]) == [("db:1", "db:2")]
+
+
+# ---------------------------------------------------------------------- merging
+
+
+def test_merge_keeps_most_complete_record_and_fills_gaps() -> None:
+    sparse = _rec("1", source="a", year=2020, abstract="Abstract text")
+    rich = _rec("2", source="b", authors=("Doe, J",), doi="10.1/x", volume="64", pages="1-9")
+    [merged] = deduplicate([sparse, rich]).records
+    assert merged.record == Record(
+        source="b",
+        source_id="2",
+        title=TITLE,
+        authors=("Doe, J",),
+        year=2020,
+        volume="64",
+        pages="1-9",
+        doi="10.1/x",
+        abstract="Abstract text",
+    )
+    assert merged.sources == ("a", "b")
+
+
+def test_merge_tie_keeps_first_record_and_first_filler() -> None:
+    records = [
+        _rec("1", source="a", journal="J One"),
+        _rec("2", source="b", issue="3"),
+        _rec("3", source="c", issue="4", keywords=("k",)),
+    ]
+    [merged] = deduplicate(records).records
+    assert (merged.record.key, merged.record.journal, merged.record.issue) == ("c:3", "J One", "4")
+    first_tie = deduplicate([_rec("1", source="a", issue="1"), _rec("2", source="b", issue="2")])
+    assert first_tie.records[0].record.key == "a:1"
+
+
+def test_merge_fills_empty_title() -> None:
+    records = [
+        _rec("1", title="", doi="10.1/a", authors=("Doe, J",), year=2020, volume="1"),
+        _rec("2", doi="10.1/a"),
+    ]
+    [merged] = deduplicate(records).records
+    assert (merged.record.key, merged.record.title) == ("db:1", TITLE)
+
+
+def test_sources_are_unique_and_ordered() -> None:
+    records = [_rec("1", source="b"), _rec("2", source="a"), _rec("3", source="b")]
+    [merged] = deduplicate(records).records
+    assert merged.sources == ("b", "a")
+
+
+def test_records_keep_first_appearance_order() -> None:
+    records = [
+        _rec("1", title="Unique title number one for ordering"),
+        _rec("2"),
+        _rec("3", title="Unique title number two for ordering"),
+        _rec("4"),
+    ]
+    assert _groups(records) == [("db:1",), ("db:2", "db:4"), ("db:3",)]
+
+
+# ------------------------------------------------------- group-wide checks (mutation gaps)
+
+
+def test_record_with_missing_pages_cannot_bridge_two_articles() -> None:
+    records = [_rec("A", pages="10-20"), _rec("B"), _rec("C", pages="30-40")]
+    assert _groups(records) == [("db:A", "db:B"), ("db:C",)]
+
+
+def test_record_with_missing_pmid_cannot_bridge_two_pmids() -> None:
+    records = [_rec("A", pmid="1"), _rec("B"), _rec("C", pmid="2")]
+    assert _groups(records) == [("db:A", "db:B"), ("db:C",)]
+
+
+def test_surname_threshold_boundary_is_inclusive() -> None:
+    # fuzz.ratio("li", "liu") is exactly 80.
+    records = [_rec("1", authors=("Li, X",)), _rec("2", authors=("Liu, X",))]
+    assert _groups(records) == [("db:1", "db:2")]
+
+
+def test_word_order_matters_for_titles() -> None:
+    shuffled = "type 2 diabetes adults with supervised exercise training in"
+    assert _groups([_rec("1"), _rec("2", title=shuffled)]) == [("db:1",), ("db:2",)]
+
+
+def test_match_is_found_beyond_the_five_best_scores() -> None:
+    # Five copies by another author outrank B for A (and A for B); A and B must still merge.
+    copies = [_rec(f"C{i}", authors=("Jones, P",)) for i in range(5)]
+    a = _rec("A", authors=("Smith, J",))
+    b = _rec("B", title=TITLE.replace("training", "trainng"), authors=("Smith, J",))
+    assert _groups([*copies, a, b]) == [tuple(f"db:C{i}" for i in range(5)), ("db:A", "db:B")]
+
+
+def test_merge_of_untitled_records_keeps_empty_title() -> None:
+    records = [_rec("1", title="", doi="10.1/a"), _rec("2", title="", doi="10.1/a")]
+    [merged] = deduplicate(records).records
+    assert merged.record.title == ""

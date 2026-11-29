@@ -8,7 +8,9 @@ authors = [{ name = "Glen Morton" }]
 license = "MIT"
 license-files = ["LICENSE"]
 
-dependencies = []
+dependencies = [
+    "rapidfuzz>=3.14.6",
+]
 
 [dependency-groups]
 dev = [
