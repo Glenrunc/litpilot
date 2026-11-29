@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,7 @@ OTHER = Protocol(
     concepts=(Concept(element="Context", label="c", free_text=("clinic*",)),),
 )
 TITLE = "Supervised exercise training in adults with type 2 diabetes"
+NOON = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 
 
 def _review() -> Review:
@@ -99,8 +101,8 @@ def test_update_protocol_refused_while_searching(status: SearchStatus) -> None:
 def test_import_export_adds_records() -> None:
     review = _review()
     text = (FIXTURES / "embase_2records.ris").read_text(encoding="utf-8")
-    imported = import_export(review, "embase.ris", "  Embase ", text)
-    assert imported == ImportedFile("embase.ris", "embase", "ris", 2)
+    imported = import_export(review, "embase.ris", "  Embase ", text, now=lambda: NOON)
+    assert imported == ImportedFile("embase.ris", "embase", "ris", 2, NOON)
     assert review.imports == [imported]
     assert [r.key for r in review.imported_records] == ["embase:2004270166", "embase:2005123456"]
 
@@ -307,3 +309,47 @@ def test_running_chase_is_not_restarted() -> None:
     first = review.chase
     start_chase(review, Seeds(pmids=("1",)), lambda _: _chase_result(), jobs.append)
     assert (len(jobs), review.chase is first) == (1, True)
+
+
+# ----------------------------------------------------------------------------- dates
+
+
+def test_search_records_when_each_source_finished() -> None:
+    times = iter([datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)])
+    review = _review()
+    searchers = {"a": lambda _: _result("a", "1"), "b": lambda _: _result("b", "2")}
+    start_search(review, searchers, _run_now, now=lambda: next(times))
+    assert [s.finished_at for s in review.searches.values()] == [
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 1, 2, tzinfo=UTC),
+    ]
+
+
+def test_failed_search_also_records_its_date() -> None:
+    def broken(_: Protocol) -> SourceResult:
+        raise SourceError("x")
+
+    review = _review()
+    start_search(review, {"a": broken}, _run_now, now=lambda: NOON)
+    assert review.searches["a"].finished_at == NOON
+
+
+def test_pending_search_has_no_date() -> None:
+    review = _review()
+    start_search(review, {"a": lambda _: _result("a", "1")}, lambda _: None)
+    assert review.searches["a"].finished_at is None
+
+
+def test_chase_records_its_date() -> None:
+    review = _review()
+    start_chase(review, SEEDS, lambda _: _chase_result(), _run_now, now=lambda: NOON)
+    assert review.chase is not None
+    assert review.chase.finished_at == NOON
+
+
+def test_default_clock_is_utc_now() -> None:
+    before = datetime.now(UTC)
+    review = _review()
+    imported = import_export(review, "a.ris", "embase", "TY  - JOUR\nTI  - T\nER  - \n")
+    assert before <= imported.imported_at <= datetime.now(UTC)
+    assert imported.imported_at.tzinfo is UTC

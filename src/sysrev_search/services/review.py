@@ -8,6 +8,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
 
 from sysrev_search.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
@@ -20,6 +21,11 @@ from sysrev_search.domain.sources import SourceError, SourceResult
 Searcher = Callable[[Protocol], SourceResult]
 Chaser = Callable[[Seeds], ChaseResult]
 Submit = Callable[[Callable[[], None]], object]
+Clock = Callable[[], datetime]
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class SearchStatus(StrEnum):
@@ -34,6 +40,7 @@ class SourceSearch:
     status: SearchStatus = SearchStatus.PENDING
     result: SourceResult | None = None
     error: str | None = None
+    finished_at: datetime | None = None
 
 
 @dataclass
@@ -42,6 +49,7 @@ class CitationSearch:
     status: SearchStatus = SearchStatus.PENDING
     result: ChaseResult | None = None
     error: str | None = None
+    finished_at: datetime | None = None
 
 
 _ACTIVE = frozenset({SearchStatus.PENDING, SearchStatus.RUNNING})
@@ -53,6 +61,7 @@ class ImportedFile:
     source: str
     format: str
     count: int
+    imported_at: datetime
 
 
 @dataclass
@@ -121,13 +130,15 @@ def update_protocol(review: Review, protocol: Protocol) -> None:
     review.searches = {}
 
 
-def import_export(review: Review, filename: str, source: str, text: str) -> ImportedFile:
+def import_export(
+    review: Review, filename: str, source: str, text: str, now: Clock = utc_now
+) -> ImportedFile:
     """Parse one export file into the review; raise ImportFormatError if unreadable."""
     source = source.strip().lower()
     if not source:
         raise ImportFormatError("Name the database the export comes from")
     records = parse_export(text, source)
-    imported = ImportedFile(filename, source, detect_format(text), len(records))
+    imported = ImportedFile(filename, source, detect_format(text), len(records), now())
     review.imports.append(imported)
     review.imported_records += records
     return imported
@@ -143,7 +154,9 @@ def _attempt[T](name: str, job: Callable[[], T]) -> tuple[T | None, str | None]:
         return None, f"{name}: unexpected error: {exc!r}"
 
 
-def start_search(review: Review, searchers: Mapping[str, Searcher], submit: Submit) -> None:
+def start_search(
+    review: Review, searchers: Mapping[str, Searcher], submit: Submit, now: Clock = utc_now
+) -> None:
     """Search every source in the background; one failing source does not stop the others."""
     if review.searching:
         return
@@ -156,6 +169,7 @@ def start_search(review: Review, searchers: Mapping[str, Searcher], submit: Subm
             search = searches[name]
             search.status = SearchStatus.RUNNING
             search.result, search.error = _attempt(name, lambda s=searcher: s(protocol))
+            search.finished_at = now()
             search.status = SearchStatus.FAILED if search.error else SearchStatus.DONE
 
     submit(run)
@@ -165,7 +179,9 @@ class NoSeedsError(ValueError):
     """Raised when citation searching is started without any DOI or PMID."""
 
 
-def start_chase(review: Review, seeds: Seeds, chaser: Chaser, submit: Submit) -> None:
+def start_chase(
+    review: Review, seeds: Seeds, chaser: Chaser, submit: Submit, now: Clock = utc_now
+) -> None:
     """Search citations of the included studies in the background."""
     if review.chasing:
         return
@@ -177,6 +193,7 @@ def start_chase(review: Review, seeds: Seeds, chaser: Chaser, submit: Submit) ->
     def run() -> None:
         chase.status = SearchStatus.RUNNING
         chase.result, chase.error = _attempt("citations", lambda: chaser(seeds))
+        chase.finished_at = now()
         chase.status = SearchStatus.FAILED if chase.error else SearchStatus.DONE
 
     submit(run)
