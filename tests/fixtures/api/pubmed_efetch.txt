@@ -1,0 +1,555 @@
+
+PMID- 32057211
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20200513
+LR  - 20201218
+IS  - 0254-6450 (Print)
+IS  - 0254-6450 (Linking)
+VI  - 41
+IP  - 2
+DP  - 2020 Feb 10
+TI  - [An update on the epidemiological characteristics of novel coronavirus pneumonia 
+      (COVID-19)].
+PG  - 139-144
+LID - 10.3760/cma.j.issn.0254-6450.2020.02.002 [doi]
+AB  - Through literature review and group discussion, Special Expert Group for Control 
+      of the Epidemic of Novel Coronavirus Pneumonia of the Chinese Preventive Medicine 
+      Association formulated an update on the epidemiological characteristics of novel 
+      coronavirus pneumonia (NCP). The initial source of the 2019 novel coronavirus 
+      (2019-nCoV) was the Huanan seafood market in Wuhan, Hubei province, China, with 
+      pangolins as a potential animal host. Currently the main source of infection is 
+      NCP patients, and asymptomatic carriers may also be infectious. The virus is 
+      believed transmitted mostly via droplets or contact. People are all generally 
+      susceptible to the virus. The average incubation period was 5.2 days, and the 
+      basic reproductive number R(0) was 2.2 at the onset of the outbreak. Most NCP 
+      patients were clinically mild cases. The case fatality rate was 2.38%, and 
+      elderly men with underlying diseases were at a higher risk of death. Strategies 
+      for prevention and control of NCP include improving epidemic surveillance, 
+      quarantining the source of infection, speeding up the diagnosis of suspected 
+      cases, optimizing the management of close contacts, tightening prevention and 
+      control of cluster outbreaks and hospital infection, preventing possible rebound 
+      of the epidemic after people return to work from the Chinese Spring Festival 
+      holiday, and strengthening community prevention and control.
+CN  - Special Expert Group for Control of the Epidemic of Novel Coronavirus Pneumonia 
+      of the Chinese Preventive Medicine Association
+LA  - chi
+PT  - Journal Article
+PT  - Review
+PL  - China
+TA  - Zhonghua Liu Xing Bing Xue Za Zhi
+JT  - Zhonghua liu xing bing xue za zhi = Zhonghua liuxingbingxue zazhi
+JID - 8208604
+SB  - IM
+OTO - NOTNLM
+OT  - Characteristics
+OT  - Corona virus disease 2019 (COVID-19)
+OT  - Epidemiology
+OT  - Novel coronavirus pneumonia
+EDAT- 2020/02/15 06:00
+MHDA- 2020/05/14 06:00
+CRDT- 2020/02/15 06:00
+AID - 10.3760/cma.j.issn.0254-6450.2020.02.002 [doi]
+PST - ppublish
+SO  - Zhonghua Liu Xing Bing Xue Za Zhi. 2020 Feb 10;41(2):139-144. doi: 
+      10.3760/cma.j.issn.0254-6450.2020.02.002.
+
+PMID- 32020836
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20200316
+LR  - 20201218
+IS  - 2222-1751 (Electronic)
+IS  - 2222-1751 (Linking)
+VI  - 9
+IP  - 1
+DP  - 2020
+TI  - RNA based mNGS approach identifies a novel human coronavirus from two individual 
+      pneumonia cases in 2019 Wuhan outbreak.
+PG  - 313-319
+LID - 10.1080/22221751.2020.1725399 [doi]
+AB  - From December 2019, an outbreak of unusual pneumonia was reported in Wuhan with 
+      many cases linked to Huanan Seafood Market that sells seafood as well as live 
+      exotic animals. We investigated two patients who developed acute respiratory 
+      syndromes after independent contact history with this market. The two patients 
+      shared common clinical features including fever, cough, and multiple ground-glass 
+      opacities in the bilateral lung field with patchy infiltration. Here, we 
+      highlight the use of a low-input metagenomic next-generation sequencing (mNGS) 
+      approach on RNA extracted from bronchoalveolar lavage fluid (BALF). It rapidly 
+      identified a novel coronavirus (named 2019-nCoV according to World Health 
+      Organization announcement) which was the sole pathogens in the sample with very 
+      high abundance level (1.5% and 0.62% of total RNA sequenced). The entire viral 
+      genome is 29,881 nt in length (GenBank MN988668 and MN988669, Sequence Read 
+      Archive database Bioproject accession PRJNA601736) and is classified into 
+      beta-coronavirus genus. Phylogenetic analysis indicates that 2019-nCoV is close to 
+      coronaviruses (CoVs) circulating in Rhinolophus (Horseshoe bats), such as 98.7% 
+      nucleotide identity to partial RdRp gene of bat coronavirus strain BtCoV/4991 
+      (GenBank KP876546, 370 nt sequence of RdRp and lack of other genome sequence) and 
+      87.9% nucleotide identity to bat coronavirus strain bat-SL-CoVZC45 and 
+      bat-SL-CoVZXC21. Evolutionary analysis based on ORF1a/1b, S, and N genes also 
+      suggests 2019-nCoV is more likely a novel CoV independently introduced from 
+      animals to humans.
+FAU - Chen, Liangjun
+AU  - Chen L
+FAU - Liu, Weiyong
+AU  - Liu W
+FAU - Zhang, Qi
+AU  - Zhang Q
+AUID- ORCID: 0000-0003-2868-1816
+FAU - Xu, Ke
+AU  - Xu K
+FAU - Ye, Guangming
+AU  - Ye G
+FAU - Wu, Weichen
+AU  - Wu W
+FAU - Sun, Ziyong
+AU  - Sun Z
+FAU - Liu, Fang
+AU  - Liu F
+FAU - Wu, Kailang
+AU  - Wu K
+FAU - Zhong, Bo
+AU  - Zhong B
+FAU - Mei, Yi
+AU  - Mei Y
+FAU - Zhang, Wenxia
+AU  - Zhang W
+FAU - Chen, Yu
+AU  - Chen Y
+AUID- ORCID: 0000-0003-1300-4652
+FAU - Li, Yirong
+AU  - Li Y
+FAU - Shi, Mang
+AU  - Shi M
+FAU - Lan, Ke
+AU  - Lan K
+FAU - Liu, Yingle
+AU  - Liu Y
+LA  - eng
+PT  - Case Reports
+PT  - Journal Article
+DEP - 20200205
+PL  - United States
+TA  - Emerg Microbes Infect
+JT  - Emerging microbes & infections
+JID - 101594885
+SB  - IM
+PMC - PMC7033720
+OTO - NOTNLM
+OT  - 2019-nCoV
+OT  - Wuhan pneumonia
+OT  - metagenomic next-generation sequencing
+OT  - phylogenetic analyses
+OT  - virus evolution
+EDAT- 2020/02/06 06:00
+MHDA- 2020/03/17 06:00
+PMCR- 2020/04/01
+CRDT- 2020/02/06 06:00
+AID - 1725399 [pii]
+AID - 10.1080/22221751.2020.1725399 [doi]
+PST - epublish
+SO  - Emerg Microbes Infect. 2020 Feb 5;9(1):313-319. doi: 
+      10.1080/22221751.2020.1725399. eCollection 2020.
+
+PMID- 32007143
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20200313
+LR  - 20250522
+IS  - 1474-547X (Electronic)
+IS  - 0140-6736 (Print)
+IS  - 0140-6736 (Linking)
+VI  - 395
+IP  - 10223
+DP  - 2020 Feb 15
+TI  - Epidemiological and clinical characteristics of 99 cases of 2019 novel 
+      coronavirus pneumonia in Wuhan, China: a descriptive study.
+PG  - 507-513
+LID - S0140-6736(20)30211-7 [pii]
+LID - 10.1016/S0140-6736(20)30211-7 [doi]
+AB  - BACKGROUND: In December, 2019, a pneumonia associated with the 2019 novel 
+      coronavirus (2019-nCoV) emerged in Wuhan, China. We aimed to further clarify the 
+      epidemiological and clinical characteristics of 2019-nCoV pneumonia. METHODS: In 
+      this retrospective, single-centre study, we included all confirmed cases of 
+      2019-nCoV in Wuhan Jinyintan Hospital from Jan 1 to Jan 20, 2020. Cases were 
+      confirmed by real-time RT-PCR and were analysed for epidemiological, demographic, 
+      clinical, and radiological features and laboratory data. Outcomes were followed 
+      up until Jan 25, 2020. FINDINGS: Of the 99 patients with 2019-nCoV pneumonia, 49 
+      (49%) had a history of exposure to the Huanan seafood market. The average age of 
+      the patients was 55.5 years (SD 13.1), including 67 men and 32 women. 2019-nCoV 
+      was detected in all patients by real-time RT-PCR. 50 (51%) patients had chronic 
+      diseases. Patients had clinical manifestations of fever (82 [83%] patients), 
+      cough (81 [82%] patients), shortness of breath (31 [31%] patients), muscle ache 
+      (11 [11%] patients), confusion (nine [9%] patients), headache (eight [8%] 
+      patients), sore throat (five [5%] patients), rhinorrhoea (four [4%] patients), 
+      chest pain (two [2%] patients), diarrhoea (two [2%] patients), and nausea and 
+      vomiting (one [1%] patient). According to imaging examination, 74 (75%) patients 
+      showed bilateral pneumonia, 14 (14%) patients showed multiple mottling and 
+      ground-glass opacity, and one (1%) patient had pneumothorax. 17 (17%) patients 
+      developed acute respiratory distress syndrome and, among them, 11 (11%) patients 
+      worsened in a short period of time and died of multiple organ failure. 
+      INTERPRETATION: The 2019-nCoV infection was of clustering onset, is more likely 
+      to affect older males with comorbidities, and can result in severe and even fatal 
+      respiratory diseases such as acute respiratory distress syndrome. In general, 
+      characteristics of patients who died were in line with the MuLBSTA score, an 
+      early warning model for predicting mortality in viral pneumonia. Further 
+      investigation is needed to explore the applicability of the MuLBSTA score in 
+      predicting the risk of mortality in 2019-nCoV infection. FUNDING: National Key 
+      R&D Program of China.
+CI  - Copyright (c) 2020 Elsevier Ltd. All rights reserved.
+FAU - Chen, Nanshan
+AU  - Chen N
+FAU - Zhou, Min
+AU  - Zhou M
+FAU - Dong, Xuan
+AU  - Dong X
+FAU - Qu, Jieming
+AU  - Qu J
+FAU - Gong, Fengyun
+AU  - Gong F
+FAU - Han, Yang
+AU  - Han Y
+FAU - Qiu, Yang
+AU  - Qiu Y
+FAU - Wang, Jingli
+AU  - Wang J
+FAU - Liu, Ying
+AU  - Liu Y
+FAU - Wei, Yuan
+AU  - Wei Y
+FAU - Xia, Jia'an
+AU  - Xia J
+FAU - Yu, Ting
+AU  - Yu T
+FAU - Zhang, Xinxin
+AU  - Zhang X
+FAU - Zhang, Li
+AU  - Zhang L
+LA  - eng
+PT  - Journal Article
+PT  - Research Support, Non-U.S. Gov't
+DEP - 20200130
+PL  - England
+TA  - Lancet
+JT  - Lancet (London, England)
+JID - 2985213R
+SB  - IM
+PMC - PMC7135076
+EDAT- 2020/02/03 06:00
+MHDA- 2020/03/14 06:00
+PMCR- 2020/01/30
+CRDT- 2020/02/03 06:00
+AID - S0140-6736(20)30211-7 [pii]
+AID - 10.1016/S0140-6736(20)30211-7 [doi]
+PST - ppublish
+SO  - Lancet. 2020 Feb 15;395(10223):507-513. doi: 10.1016/S0140-6736(20)30211-7. Epub 
+      2020 Jan 30.
+
+PMID- 31995857
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20200401
+LR  - 20250513
+IS  - 1533-4406 (Electronic)
+IS  - 0028-4793 (Print)
+IS  - 0028-4793 (Linking)
+VI  - 382
+IP  - 13
+DP  - 2020 Mar 26
+TI  - Early Transmission Dynamics in Wuhan, China, of Novel Coronavirus-Infected 
+      Pneumonia.
+PG  - 1199-1207
+LID - 10.1056/NEJMoa2001316 [doi]
+AB  - BACKGROUND: The initial cases of novel coronavirus (2019-nCoV)-infected pneumonia 
+      (NCIP) occurred in Wuhan, Hubei Province, China, in December 2019 and January 
+      2020. We analyzed data on the first 425 confirmed cases in Wuhan to determine the 
+      epidemiologic characteristics of NCIP. METHODS: We collected information on 
+      demographic characteristics, exposure history, and illness timelines of 
+      laboratory-confirmed cases of NCIP that had been reported by January 22, 2020. We 
+      described characteristics of the cases and estimated the key epidemiologic 
+      time-delay distributions. In the early period of exponential growth, we estimated 
+      the epidemic doubling time and the basic reproductive number. RESULTS: Among the 
+      first 425 patients with confirmed NCIP, the median age was 59 years and 56% were 
+      male. The majority of cases (55%) with onset before January 1, 2020, were linked 
+      to the Huanan Seafood Wholesale Market, as compared with 8.6% of the subsequent 
+      cases. The mean incubation period was 5.2 days (95% confidence interval [CI], 4.1 
+      to 7.0), with the 95th percentile of the distribution at 12.5 days. In its early 
+      stages, the epidemic doubled in size every 7.4 days. With a mean serial interval 
+      of 7.5 days (95% CI, 5.3 to 19), the basic reproductive number was estimated to 
+      be 2.2 (95% CI, 1.4 to 3.9). CONCLUSIONS: On the basis of this information, there 
+      is evidence that human-to-human transmission has occurred among close contacts 
+      since the middle of December 2019. Considerable efforts to reduce transmission 
+      will be required to control outbreaks if similar dynamics apply elsewhere. 
+      Measures to prevent or reduce transmission should be implemented in populations 
+      at risk. (Funded by the Ministry of Science and Technology of China and others.).
+CI  - Copyright (c) 2020 Massachusetts Medical Society.
+FAU - Li, Qun
+AU  - Li Q
+FAU - Guan, Xuhua
+AU  - Guan X
+FAU - Wu, Peng
+AU  - Wu P
+FAU - Wang, Xiaoye
+AU  - Wang X
+FAU - Zhou, Lei
+AU  - Zhou L
+FAU - Tong, Yeqing
+AU  - Tong Y
+FAU - Ren, Ruiqi
+AU  - Ren R
+FAU - Leung, Kathy S M
+AU  - Leung KSM
+FAU - Lau, Eric H Y
+AU  - Lau EHY
+FAU - Wong, Jessica Y
+AU  - Wong JY
+FAU - Xing, Xuesen
+AU  - Xing X
+FAU - Xiang, Nijuan
+AU  - Xiang N
+FAU - Wu, Yang
+AU  - Wu Y
+FAU - Li, Chao
+AU  - Li C
+FAU - Chen, Qi
+AU  - Chen Q
+FAU - Li, Dan
+AU  - Li D
+FAU - Liu, Tian
+AU  - Liu T
+FAU - Zhao, Jing
+AU  - Zhao J
+FAU - Liu, Man
+AU  - Liu M
+FAU - Tu, Wenxiao
+AU  - Tu W
+FAU - Chen, Chuding
+AU  - Chen C
+FAU - Jin, Lianmei
+AU  - Jin L
+FAU - Yang, Rui
+AU  - Yang R
+FAU - Wang, Qi
+AU  - Wang Q
+FAU - Zhou, Suhua
+AU  - Zhou S
+FAU - Wang, Rui
+AU  - Wang R
+FAU - Liu, Hui
+AU  - Liu H
+FAU - Luo, Yinbo
+AU  - Luo Y
+FAU - Liu, Yuan
+AU  - Liu Y
+FAU - Shao, Ge
+AU  - Shao G
+FAU - Li, Huan
+AU  - Li H
+FAU - Tao, Zhongfa
+AU  - Tao Z
+FAU - Yang, Yang
+AU  - Yang Y
+FAU - Deng, Zhiqiang
+AU  - Deng Z
+FAU - Liu, Boxi
+AU  - Liu B
+FAU - Ma, Zhitao
+AU  - Ma Z
+FAU - Zhang, Yanping
+AU  - Zhang Y
+FAU - Shi, Guoqing
+AU  - Shi G
+FAU - Lam, Tommy T Y
+AU  - Lam TTY
+FAU - Wu, Joseph T
+AU  - Wu JT
+FAU - Gao, George F
+AU  - Gao GF
+FAU - Cowling, Benjamin J
+AU  - Cowling BJ
+AUID- ORCID: 0000-0002-6297-7154
+FAU - Yang, Bo
+AU  - Yang B
+FAU - Leung, Gabriel M
+AU  - Leung GM
+FAU - Feng, Zijian
+AU  - Feng Z
+LA  - eng
+PT  - Journal Article
+PT  - Research Support, N.I.H., Extramural
+PT  - Research Support, Non-U.S. Gov't
+DEP - 20200129
+PL  - United States
+TA  - N Engl J Med
+JT  - The New England journal of medicine
+JID - 0255562
+SB  - IM
+PMC - PMC7121484
+EDAT- 2020/01/30 06:00
+MHDA- 2020/04/02 06:00
+PMCR- 2020/04/03
+CRDT- 2020/01/30 06:00
+AID - NJ202003263821306 [pii]
+AID - 10.1056/NEJMoa2001316 [doi]
+PST - ppublish
+SO  - N Engl J Med. 2020 Mar 26;382(13):1199-1207. doi: 10.1056/NEJMoa2001316. Epub 
+      2020 Jan 29.
+
+PMID- 31987001
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20200316
+LR  - 20210428
+IS  - 2222-1751 (Electronic)
+IS  - 2222-1751 (Linking)
+VI  - 9
+IP  - 1
+DP  - 2020
+TI  - Genomic characterization of the 2019 novel human-pathogenic coronavirus isolated 
+      from a patient with atypical pneumonia after visiting Wuhan.
+PG  - 221-236
+LID - 10.1080/22221751.2020.1719902 [doi]
+AB  - A mysterious outbreak of atypical pneumonia in late 2019 was traced to a seafood 
+      wholesale market in Wuhan of China. Within a few weeks, a novel coronavirus 
+      tentatively named as 2019 novel coronavirus (2019-nCoV) was announced by the 
+      World Health Organization. We performed bioinformatics analysis on a virus genome 
+      from a patient with 2019-nCoV infection and compared it with other related 
+      coronavirus genomes. Overall, the genome of 2019-nCoV has 89% nucleotide identity 
+      with bat SARS-like-CoVZXC21 and 82% with that of human SARS-CoV. The phylogenetic 
+      trees of their orf1a/b, Spike, Envelope, Membrane and Nucleoprotein also 
+      clustered closely with those of the bat, civet and human SARS coronaviruses. 
+      However, the external subdomain of Spike's receptor binding domain of 2019-nCoV 
+      shares only 40% amino acid identity with other SARS-related coronaviruses. 
+      Remarkably, its orf3b encodes a completely novel short protein. Furthermore, its 
+      new orf8 likely encodes a secreted protein with an alpha-helix, following with a 
+      beta-sheet(s) containing six strands. Learning from the roles of civet in SARS 
+      and camel in MERS, hunting for the animal source of 2019-nCoV and its more 
+      ancestral virus would be important for understanding the origin and evolution of 
+      this novel lineage B betacoronavirus. These findings provide the basis for 
+      starting further studies on the pathogenesis, and optimizing the design of 
+      diagnostic, antiviral and vaccination strategies for this emerging infection.
+FAU - Chan, Jasper Fuk-Woo
+AU  - Chan JF
+AUID- ORCID: 0000-0001-6336-6657
+FAU - Kok, Kin-Hang
+AU  - Kok KH
+AUID- ORCID: 0000-0003-3426-332X
+FAU - Zhu, Zheng
+AU  - Zhu Z
+FAU - Chu, Hin
+AU  - Chu H
+FAU - To, Kelvin Kai-Wang
+AU  - To KK
+FAU - Yuan, Shuofeng
+AU  - Yuan S
+FAU - Yuen, Kwok-Yung
+AU  - Yuen KY
+LA  - eng
+PT  - Journal Article
+DEP - 20200128
+PL  - United States
+TA  - Emerg Microbes Infect
+JT  - Emerging microbes & infections
+JID - 101594885
+SB  - IM
+PMC - PMC7067204
+OTO - NOTNLM
+OT  - Coronavirus
+OT  - SARS
+OT  - Wuhan
+OT  - bioinformatics
+OT  - emerging
+OT  - genome
+OT  - respiratory
+OT  - virus
+EDAT- 2020/01/29 06:00
+MHDA- 2020/03/17 06:00
+PMCR- 2020/04/01
+CRDT- 2020/01/29 06:00
+AID - 1719902 [pii]
+AID - 10.1080/22221751.2020.1719902 [doi]
+PST - epublish
+SO  - Emerg Microbes Infect. 2020 Jan 28;9(1):221-236. doi: 
+      10.1080/22221751.2020.1719902. eCollection 2020.
+
+PMID- 31978945
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20200306
+LR  - 20231123
+IS  - 1533-4406 (Electronic)
+IS  - 0028-4793 (Print)
+IS  - 0028-4793 (Linking)
+VI  - 382
+IP  - 8
+DP  - 2020 Feb 20
+TI  - A Novel Coronavirus from Patients with Pneumonia in China, 2019.
+PG  - 727-733
+LID - 10.1056/NEJMoa2001017 [doi]
+AB  - In December 2019, a cluster of patients with pneumonia of unknown cause was 
+      linked to a seafood wholesale market in Wuhan, China. A previously unknown 
+      betacoronavirus was discovered through the use of unbiased sequencing in samples 
+      from patients with pneumonia. Human airway epithelial cells were used to isolate 
+      a novel coronavirus, named 2019-nCoV, which formed a clade within the subgenus 
+      sarbecovirus, Orthocoronavirinae subfamily. Different from both MERS-CoV and 
+      SARS-CoV, 2019-nCoV is the seventh member of the family of coronaviruses that 
+      infect humans. Enhanced surveillance and further investigation are ongoing. 
+      (Funded by the National Key Research and Development Program of China and the 
+      National Major Project for Control and Prevention of Infectious Disease in 
+      China.).
+CI  - Copyright (c) 2020 Massachusetts Medical Society.
+FAU - Zhu, Na
+AU  - Zhu N
+FAU - Zhang, Dingyu
+AU  - Zhang D
+FAU - Wang, Wenling
+AU  - Wang W
+FAU - Li, Xingwang
+AU  - Li X
+FAU - Yang, Bo
+AU  - Yang B
+FAU - Song, Jingdong
+AU  - Song J
+FAU - Zhao, Xiang
+AU  - Zhao X
+FAU - Huang, Baoying
+AU  - Huang B
+FAU - Shi, Weifeng
+AU  - Shi W
+FAU - Lu, Roujian
+AU  - Lu R
+FAU - Niu, Peihua
+AU  - Niu P
+FAU - Zhan, Faxian
+AU  - Zhan F
+FAU - Ma, Xuejun
+AU  - Ma X
+FAU - Wang, Dayan
+AU  - Wang D
+FAU - Xu, Wenbo
+AU  - Xu W
+FAU - Wu, Guizhen
+AU  - Wu G
+FAU - Gao, George F
+AU  - Gao GF
+FAU - Tan, Wenjie
+AU  - Tan W
+CN  - China Novel Coronavirus Investigating and Research Team
+LA  - eng
+PT  - Journal Article
+DEP - 20200124
+PL  - United States
+TA  - N Engl J Med
+JT  - The New England journal of medicine
+JID - 0255562
+SB  - IM
+PMC - PMC7092803
+EDAT- 2020/01/25 06:00
+MHDA- 2020/03/07 06:00
+PMCR- 2020/03/24
+CRDT- 2020/01/25 06:00
+AID - NJ202002203820808 [pii]
+AID - 10.1056/NEJMoa2001017 [doi]
+PST - ppublish
+SO  - N Engl J Med. 2020 Feb 20;382(8):727-733. doi: 10.1056/NEJMoa2001017. Epub 2020 
+      Jan 24.

@@ -70,7 +70,7 @@ def parse_year(value: str | None) -> int | None:
 
 def join_pages(start: str | None, end: str | None) -> str | None:
     start, end = clean(start), clean(end)
-    if start and end and "-" not in start:
+    if start and end and "-" not in start and start != end:
         return f"{start}-{end}"
     return start or end
 

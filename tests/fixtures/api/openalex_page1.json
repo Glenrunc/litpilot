@@ -1,0 +1,1508 @@
+{
+ "meta": {
+  "notice": "No API key, so this request shares one free daily budget ($0.10) with everyone on your network's IP address. Get a free key with its own $1/day at https://openalex.org/settings/api and add api_key=YOUR_KEY to your requests. An AI agent can get one for its user in one call: POST https://api.openalex.org/api-keys with {\"email\": \"<your user's email>\"}; we email them a link, and the key works once they click it. Docs for agents: https://help.openalex.org/llms.txt",
+  "count": 1648,
+  "db_response_time_ms": 55,
+  "page": null,
+  "per_page": 2,
+  "next_cursor": "Ils0MC44NzkxLCAxNTc3ODM2ODAwMDAwLCAnaHR0cHM6Ly9vcGVuYWxleC5vcmcvVzMwMDY5NjcwOTEnXSI=",
+  "groups_count": null,
+  "x_query": {
+   "oql": "get works from 2020 with (\"novel coronavirus\" AND \"pneumonia\" AND \"wuhan\") in the title or abstract",
+   "x_new_oql": "get works from 2020 with (\"novel coronavirus\" AND \"pneumonia\" AND \"wuhan\") in the title or abstract",
+   "oqo": {
+    "get_rows": "works",
+    "filter_rows": [
+     {
+      "column_id": "publication_year",
+      "value": 2020
+     },
+     {
+      "column_id": "title_and_abstract.search.exact",
+      "value": "\"novel coronavirus\"",
+      "operator": "has"
+     },
+     {
+      "column_id": "title_and_abstract.search.exact",
+      "value": "pneumonia",
+      "operator": "has"
+     },
+     {
+      "column_id": "title_and_abstract.search.exact",
+      "value": "wuhan",
+      "operator": "has"
+     }
+    ]
+   },
+   "url": "/works?filter=publication_year:2020,title_and_abstract.search.exact:%22novel coronavirus%22,title_and_abstract.search.exact:pneumonia,title_and_abstract.search.exact:wuhan&per_page=2&cursor=%2A",
+   "order": "best matches first",
+   "order_default": true
+  },
+  "cost_usd": 0.001
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W3003668884",
+   "doi": "https://doi.org/10.1056/nejmoa2001316",
+   "display_name": "Early Transmission Dynamics in Wuhan, China, of Novel Coronavirus–Infected Pneumonia",
+   "publication_year": 2020,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Qun Li"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Xuhua Guan"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Peng Wu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Xiaoye Wang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Lei Zhou"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yeqing Tong"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Ruiqi Ren"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Kathy S. M. Leung"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Eric H. Y. Lau"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Jessica Y. Wong"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Xuesen Xing"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Nijuan Xiang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yang Wu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Chao Li"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Qi Chen"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Dan Li"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Tian Liu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Jing Zhao"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Man Liu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Wenxiao Tu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Chuding Chen"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Lianmei Jin"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Rui Feng Yang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Qi Wang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Suhua Zhou"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Rui Wang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Hui Liu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yinbo Luo"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yuan Liu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Ge Shao"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Huan Li"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Zhongfa Tao"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yang Yang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Zhiqiang Deng"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Boxi Liu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Zhitao Ma"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yanping Zhang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Guoqing Shi"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Tommy Tsan‐Yuk Lam"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Joseph Tsz Kei Wu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "George F. Gao"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Benjamin John Cowling"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Bo Yang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Gabriel Matthew Leung"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Zijian Feng"
+     }
+    }
+   ],
+   "primary_location": {
+    "source": {
+     "display_name": "New England Journal of Medicine"
+    }
+   },
+   "biblio": {
+    "volume": "382",
+    "issue": "13",
+    "first_page": "1199",
+    "last_page": "1207"
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W3003668884",
+    "doi": "https://doi.org/10.1056/nejmoa2001316",
+    "mag": "3003668884",
+    "pmid": "https://pubmed.ncbi.nlm.nih.gov/31995857",
+    "pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/7121484"
+   },
+   "abstract_inverted_index": {
+    "BACKGROUND:": [
+     0
+    ],
+    "The": [
+     1,
+     115,
+     142
+    ],
+    "initial": [
+     2
+    ],
+    "cases": [
+     3,
+     30,
+     54,
+     70,
+     118
+    ],
+    "of": [
+     4,
+     38,
+     52,
+     55,
+     68,
+     82,
+     117,
+     138,
+     160,
+     183,
+     209,
+     226,
+     262,
+     266
+    ],
+    "novel": [
+     5
+    ],
+    "coronavirus": [
+     6
+    ],
+    "(2019-nCoV)-infected": [
+     7
+    ],
+    "pneumonia": [
+     8
+    ],
+    "(NCIP)": [
+     9
+    ],
+    "occurred": [
+     10,
+     219
+    ],
+    "in": [
+     11,
+     16,
+     31,
+     173,
+     254
+    ],
+    "Wuhan,": [
+     12
+    ],
+    "Hubei": [
+     13
+    ],
+    "Province,": [
+     14
+    ],
+    "China,": [
+     15
+    ],
+    "December": [
+     17,
+     227
+    ],
+    "2019": [
+     18
+    ],
+    "and": [
+     19,
+     49,
+     71,
+     91,
+     111,
+     264,
+     268
+    ],
+    "January": [
+     20,
+     62,
+     123
+    ],
+    "2020.": [
+     21,
+     64
+    ],
+    "We": [
+     22,
+     41,
+     65
+    ],
+    "analyzed": [
+     23
+    ],
+    "data": [
+     24
+    ],
+    "on": [
+     25,
+     44
+    ],
+    "the": [
+     26,
+     35,
+     69,
+     73,
+     79,
+     87,
+     92,
+     98,
+     105,
+     129,
+     139,
+     157,
+     161,
+     170,
+     191,
+     207,
+     224,
+     260
+    ],
+    "first": [
+     27,
+     99
+    ],
+    "425": [
+     28,
+     100
+    ],
+    "confirmed": [
+     29,
+     103
+    ],
+    "Wuhan": [
+     32
+    ],
+    "to": [
+     33,
+     128,
+     154,
+     189,
+     197,
+     203,
+     231,
+     237,
+     246
+    ],
+    "determine": [
+     34
+    ],
+    "epidemiologic": [
+     36,
+     75
+    ],
+    "characteristics": [
+     37,
+     67
+    ],
+    "NCIP.": [
+     39
+    ],
+    "METHODS:": [
+     40
+    ],
+    "collected": [
+     42
+    ],
+    "information": [
+     43
+    ],
+    "demographic": [
+     45
+    ],
+    "characteristics,": [
+     46
+    ],
+    "exposure": [
+     47
+    ],
+    "history,": [
+     48
+    ],
+    "illness": [
+     50
+    ],
+    "timelines": [
+     51
+    ],
+    "laboratory-confirmed": [
+     53
+    ],
+    "NCIP": [
+     56
+    ],
+    "that": [
+     57,
+     215
+    ],
+    "had": [
+     58
+    ],
+    "been": [
+     59
+    ],
+    "reported": [
+     60
+    ],
+    "by": [
+     61,
+     259
+    ],
+    "22,": [
+     63
+    ],
+    "described": [
+     66
+    ],
+    "estimated": [
+     72,
+     86,
+     196
+    ],
+    "key": [
+     74
+    ],
+    "time-delay": [
+     76
+    ],
+    "distributions.": [
+     77
+    ],
+    "In": [
+     78,
+     166
+    ],
+    "early": [
+     80,
+     168
+    ],
+    "period": [
+     81,
+     145
+    ],
+    "exponential": [
+     83
+    ],
+    "growth,": [
+     84
+    ],
+    "we": [
+     85
+    ],
+    "epidemic": [
+     88,
+     171
+    ],
+    "doubling": [
+     89
+    ],
+    "time": [
+     90
+    ],
+    "basic": [
+     93,
+     192
+    ],
+    "reproductive": [
+     94,
+     193
+    ],
+    "number.": [
+     95
+    ],
+    "RESULTS:": [
+     96
+    ],
+    "Among": [
+     97
+    ],
+    "patients": [
+     101
+    ],
+    "with": [
+     102,
+     120,
+     136,
+     156
+    ],
+    "NCIP,": [
+     104
+    ],
+    "median": [
+     106
+    ],
+    "age": [
+     107
+    ],
+    "was": [
+     108,
+     146,
+     195
+    ],
+    "59": [
+     109
+    ],
+    "years": [
+     110
+    ],
+    "56%": [
+     112
+    ],
+    "were": [
+     113,
+     126
+    ],
+    "male.": [
+     114
+    ],
+    "majority": [
+     116
+    ],
+    "(55%)": [
+     119
+    ],
+    "onset": [
+     121
+    ],
+    "before": [
+     122
+    ],
+    "1,": [
+     124
+    ],
+    "2020,": [
+     125
+    ],
+    "linked": [
+     127
+    ],
+    "Huanan": [
+     130
+    ],
+    "Seafood": [
+     131
+    ],
+    "Wholesale": [
+     132
+    ],
+    "Market,": [
+     133
+    ],
+    "as": [
+     134
+    ],
+    "compared": [
+     135
+    ],
+    "8.6%": [
+     137
+    ],
+    "subsequent": [
+     140
+    ],
+    "cases.": [
+     141
+    ],
+    "mean": [
+     143,
+     180
+    ],
+    "incubation": [
+     144
+    ],
+    "5.2": [
+     147
+    ],
+    "days": [
+     148,
+     185
+    ],
+    "(95%": [
+     149,
+     186,
+     200
+    ],
+    "confidence": [
+     150
+    ],
+    "interval": [
+     151,
+     182
+    ],
+    "[CI],": [
+     152
+    ],
+    "4.1": [
+     153
+    ],
+    "7.0),": [
+     155
+    ],
+    "95th": [
+     158
+    ],
+    "percentile": [
+     159
+    ],
+    "distribution": [
+     162
+    ],
+    "at": [
+     163,
+     256
+    ],
+    "12.5": [
+     164
+    ],
+    "days.": [
+     165,
+     177
+    ],
+    "its": [
+     167
+    ],
+    "stages,": [
+     169
+    ],
+    "doubled": [
+     172
+    ],
+    "size": [
+     174
+    ],
+    "every": [
+     175
+    ],
+    "7.4": [
+     176
+    ],
+    "With": [
+     178
+    ],
+    "a": [
+     179
+    ],
+    "serial": [
+     181
+    ],
+    "7.5": [
+     184
+    ],
+    "CI,": [
+     187,
+     201
+    ],
+    "5.3": [
+     188
+    ],
+    "19),": [
+     190
+    ],
+    "number": [
+     194
+    ],
+    "be": [
+     198,
+     235,
+     252
+    ],
+    "2.2": [
+     199
+    ],
+    "1.4": [
+     202
+    ],
+    "3.9).": [
+     204
+    ],
+    "CONCLUSIONS:": [
+     205
+    ],
+    "On": [
+     206
+    ],
+    "basis": [
+     208
+    ],
+    "this": [
+     210
+    ],
+    "information,": [
+     211
+    ],
+    "there": [
+     212
+    ],
+    "is": [
+     213
+    ],
+    "evidence": [
+     214
+    ],
+    "human-to-human": [
+     216
+    ],
+    "transmission": [
+     217,
+     233,
+     250
+    ],
+    "has": [
+     218
+    ],
+    "among": [
+     220
+    ],
+    "close": [
+     221
+    ],
+    "contacts": [
+     222
+    ],
+    "since": [
+     223
+    ],
+    "middle": [
+     225
+    ],
+    "2019.": [
+     228
+    ],
+    "Considerable": [
+     229
+    ],
+    "efforts": [
+     230
+    ],
+    "reduce": [
+     232,
+     249
+    ],
+    "will": [
+     234
+    ],
+    "required": [
+     236
+    ],
+    "control": [
+     238
+    ],
+    "outbreaks": [
+     239
+    ],
+    "if": [
+     240
+    ],
+    "similar": [
+     241
+    ],
+    "dynamics": [
+     242
+    ],
+    "apply": [
+     243
+    ],
+    "elsewhere.": [
+     244
+    ],
+    "Measures": [
+     245
+    ],
+    "prevent": [
+     247
+    ],
+    "or": [
+     248
+    ],
+    "should": [
+     251
+    ],
+    "implemented": [
+     253
+    ],
+    "populations": [
+     255
+    ],
+    "risk.": [
+     257
+    ],
+    "(Funded": [
+     258
+    ],
+    "Ministry": [
+     261
+    ],
+    "Science": [
+     263
+    ],
+    "Technology": [
+     265
+    ],
+    "China": [
+     267
+    ],
+    "others.).": [
+     269
+    ]
+   },
+   "keywords": [
+    {
+     "id": "https://openalex.org/keywords/novel-coronavirus",
+     "display_name": "novel coronavirus",
+     "score": 0.7409999966621399
+    },
+    {
+     "id": "https://openalex.org/keywords/sars-cov-2",
+     "display_name": "SARS-CoV-2",
+     "score": 0.8880000114440918
+    },
+    {
+     "id": "https://openalex.org/keywords/covid-19",
+     "display_name": "COVID-19 pandemic",
+     "score": 0.9240000247955322
+    },
+    {
+     "id": "https://openalex.org/keywords/transmission-dynamics",
+     "display_name": "transmission dynamics",
+     "score": 0.746999979019165
+    },
+    {
+     "id": "https://openalex.org/keywords/wuhan",
+     "display_name": "Wuhan",
+     "score": 0.5590000152587891
+    },
+    {
+     "id": "https://openalex.org/keywords/incubation-period",
+     "display_name": "incubation period",
+     "score": 0.8960000276565552
+    },
+    {
+     "id": "https://openalex.org/keywords/serial-interval",
+     "display_name": "serial interval",
+     "score": 0.9900000095367432
+    },
+    {
+     "id": "https://openalex.org/keywords/epidemic-doubling-time",
+     "display_name": "epidemic doubling time",
+     "score": 0.847000002861023
+    },
+    {
+     "id": "https://openalex.org/keywords/basic-reproduction-number",
+     "display_name": "basic reproduction number",
+     "score": 0.9750000238418579
+    },
+    {
+     "id": "https://openalex.org/keywords/human-to-human-transmission",
+     "display_name": "human-to-human transmission",
+     "score": 0.9670000076293945
+    },
+    {
+     "id": "https://openalex.org/keywords/epidemic-control",
+     "display_name": "epidemic control",
+     "score": 0.4189999997615814
+    }
+   ]
+  },
+  {
+   "id": "https://openalex.org/W3006967091",
+   "doi": "https://doi.org/10.1186/s40169-020-00271-z",
+   "display_name": "2019 novel coronavirus of pneumonia in Wuhan, China: emerging attack and management strategies",
+   "publication_year": 2020,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Jun She"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Jinjun Jiang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Ling Ye"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Lijuan Hu"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Chunxue Bai"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yuanlin Song"
+     }
+    }
+   ],
+   "primary_location": {
+    "source": {
+     "display_name": "Clinical and Translational Medicine"
+    }
+   },
+   "biblio": {
+    "volume": "9",
+    "issue": "1",
+    "first_page": "19",
+    "last_page": "19"
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W3006967091",
+    "doi": "https://doi.org/10.1186/s40169-020-00271-z",
+    "mag": "3006967091",
+    "pmid": "https://pubmed.ncbi.nlm.nih.gov/32078069",
+    "pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/7033263"
+   },
+   "abstract_inverted_index": {
+    "An": [
+     0
+    ],
+    "ongoing": [
+     1
+    ],
+    "outbreak": [
+     2,
+     121
+    ],
+    "of": [
+     3,
+     17,
+     22,
+     37,
+     77,
+     86,
+     90,
+     147
+    ],
+    "2019-nCoV": [
+     4,
+     38,
+     78,
+     143
+    ],
+    "pneumonia": [
+     5
+    ],
+    "was": [
+     6
+    ],
+    "first": [
+     7
+    ],
+    "identified": [
+     8
+    ],
+    "in": [
+     9,
+     29,
+     55,
+     69,
+     79
+    ],
+    "Wuhan,": [
+     10
+    ],
+    "Hubei": [
+     11
+    ],
+    "province,": [
+     12
+    ],
+    "China": [
+     13,
+     56,
+     80
+    ],
+    "at": [
+     14
+    ],
+    "the": [
+     15,
+     20,
+     23,
+     75,
+     97,
+     114,
+     120,
+     128,
+     145,
+     152,
+     157,
+     168
+    ],
+    "end": [
+     16
+    ],
+    "2019.": [
+     18
+    ],
+    "With": [
+     19
+    ],
+    "spread": [
+     21,
+     36
+    ],
+    "new": [
+     24,
+     98
+    ],
+    "coronavirus": [
+     25
+    ],
+    "accelerating,": [
+     26
+    ],
+    "person-to-person": [
+     27
+    ],
+    "transmission": [
+     28
+    ],
+    "family": [
+     30
+    ],
+    "homes": [
+     31
+    ],
+    "or": [
+     32
+    ],
+    "hospitals,": [
+     33
+    ],
+    "and": [
+     34,
+     51,
+     57,
+     88,
+     126,
+     149,
+     151,
+     164
+    ],
+    "intercity": [
+     35
+    ],
+    "occurred.": [
+     39
+    ],
+    "At": [
+     40,
+     73
+    ],
+    "least": [
+     41
+    ],
+    "40,261": [
+     42
+    ],
+    "cases": [
+     43,
+     46,
+     49,
+     53,
+     63
+    ],
+    "confirmed,": [
+     44
+    ],
+    "23,589": [
+     45
+    ],
+    "suspected,": [
+     47
+    ],
+    "909": [
+     48
+    ],
+    "death": [
+     50,
+     68
+    ],
+    "3444": [
+     52
+    ],
+    "cured": [
+     54
+    ],
+    "worldwide": [
+     58
+    ],
+    "24": [
+     59
+    ],
+    "countries": [
+     60
+    ],
+    "confirmed": [
+     61
+    ],
+    "383": [
+     62
+    ],
+    "being": [
+     64
+    ],
+    "diagnosed,": [
+     65
+    ],
+    "1": [
+     66
+    ],
+    "case": [
+     67
+    ],
+    "February": [
+     70
+    ],
+    "10th,": [
+     71
+    ],
+    "2020.": [
+     72
+    ],
+    "present,": [
+     74
+    ],
+    "mortality": [
+     76
+    ],
+    "is": [
+     81,
+     100,
+     139
+    ],
+    "2.3%,": [
+     82
+    ],
+    "compared": [
+     83
+    ],
+    "with": [
+     84
+    ],
+    "9.6%": [
+     85
+    ],
+    "SARS": [
+     87
+    ],
+    "34.4%": [
+     89
+    ],
+    "MERS": [
+     91
+    ],
+    "reported": [
+     92
+    ],
+    "by": [
+     93
+    ],
+    "WHO.": [
+     94
+    ],
+    "It": [
+     95
+    ],
+    "seems": [
+     96
+    ],
+    "virus": [
+     99,
+     129
+    ],
+    "not": [
+     101
+    ],
+    "as": [
+     102,
+     104
+    ],
+    "fatal": [
+     103
+    ],
+    "many": [
+     105
+    ],
+    "people": [
+     106
+    ],
+    "thought.": [
+     107
+    ],
+    "Chinese": [
+     108
+    ],
+    "authorities": [
+     109
+    ],
+    "improved": [
+     110
+    ],
+    "surveillance": [
+     111
+    ],
+    "network,": [
+     112
+    ],
+    "made": [
+     113
+    ],
+    "laboratory": [
+     115
+    ],
+    "be": [
+     116
+    ],
+    "able": [
+     117
+    ],
+    "to": [
+     118,
+     141,
+     156
+    ],
+    "recognize": [
+     119
+    ],
+    "within": [
+     122
+    ],
+    "a": [
+     123
+    ],
+    "few": [
+     124
+    ],
+    "weeks": [
+     125
+    ],
+    "announced": [
+     127
+    ],
+    "genome": [
+     130
+    ],
+    "that": [
+     131
+    ],
+    "provide": [
+     132
+    ],
+    "efficient": [
+     133
+    ],
+    "epidemiological": [
+     134
+    ],
+    "control.": [
+     135
+    ],
+    "More": [
+     136
+    ],
+    "comprehensive": [
+     137
+    ],
+    "information": [
+     138
+    ],
+    "required": [
+     140
+    ],
+    "understand": [
+     142
+    ],
+    "feature,": [
+     144
+    ],
+    "epidemiology": [
+     146
+    ],
+    "origin": [
+     148
+    ],
+    "spreading,": [
+     150
+    ],
+    "clinical": [
+     153
+    ],
+    "phenomina.": [
+     154
+    ],
+    "According": [
+     155
+    ],
+    "current": [
+     158
+    ],
+    "status,": [
+     159
+    ],
+    "blocking": [
+     160
+    ],
+    "transmission,": [
+     161
+    ],
+    "isolation,": [
+     162
+    ],
+    "protection,": [
+     163
+    ],
+    "alternative": [
+     165
+    ],
+    "medication": [
+     166
+    ],
+    "are": [
+     167
+    ],
+    "urgent": [
+     169
+    ],
+    "management": [
+     170
+    ],
+    "strategies": [
+     171
+    ],
+    "against": [
+     172
+    ],
+    "2019-nCoV.": [
+     173
+    ]
+   },
+   "keywords": [
+    {
+     "id": "https://openalex.org/keywords/sars-cov-2",
+     "display_name": "SARS-CoV-2",
+     "score": 0.9490000009536743
+    },
+    {
+     "id": "https://openalex.org/keywords/covid-19",
+     "display_name": "COVID-19 pandemic",
+     "score": 0.8889999985694885
+    },
+    {
+     "id": "https://openalex.org/keywords/pneumonia-outbreak",
+     "display_name": "pneumonia outbreak",
+     "score": 0.753000020980835
+    },
+    {
+     "id": "https://openalex.org/keywords/wuhan",
+     "display_name": "Wuhan",
+     "score": 0.8610000014305115
+    },
+    {
+     "id": "https://openalex.org/keywords/human-to-human-transmission",
+     "display_name": "human-to-human transmission",
+     "score": 0.8949999809265137
+    },
+    {
+     "id": "https://openalex.org/keywords/mortality",
+     "display_name": "mortality",
+     "score": 0.6290000081062317
+    },
+    {
+     "id": "https://openalex.org/keywords/disease-surveillance",
+     "display_name": "disease surveillance",
+     "score": 0.5730000138282776
+    },
+    {
+     "id": "https://openalex.org/keywords/genome-sequencing",
+     "display_name": "genome sequencing",
+     "score": 0.5809999704360962
+    },
+    {
+     "id": "https://openalex.org/keywords/epidemic-control-measures",
+     "display_name": "epidemic control measures",
+     "score": 0.6190000176429749
+    },
+    {
+     "id": "https://openalex.org/keywords/clinical-characteristics",
+     "display_name": "clinical features",
+     "score": 0.3449999988079071
+    }
+   ]
+  }
+ ],
+ "group_by": []
+}

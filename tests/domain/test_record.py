@@ -76,6 +76,7 @@ def test_parse_year(value: str | None, expected: int | None) -> None:
     ("start", "end", "expected"),
     [
         ("727", "733", "727-733"),
+        ("19", "19", "19"),
         (" 1 ", " 2 ", "1-2"),
         ("727-733", "733", "727-733"),
         ("727-733", None, "727-733"),
