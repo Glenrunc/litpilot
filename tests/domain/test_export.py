@@ -1,0 +1,142 @@
+import csv
+import io
+
+from sysrev_search.domain.dedup import MergedRecord, deduplicate
+from sysrev_search.domain.export import CSV_COLUMNS, screening_id, to_csv, to_ris
+from sysrev_search.domain.importers import parse_ris
+from sysrev_search.domain.record import Record
+
+FULL = MergedRecord(
+    record=Record(
+        source="scopus",
+        source_id="2-s2.0-1",
+        title="A  title\nwith a line break",
+        authors=("Zhu, Na", "Zhang, D"),
+        year=2020,
+        journal="New England Journal of Medicine",
+        volume="382",
+        issue="8",
+        pages="727-733",
+        doi="10.1056/nejmoa2001017",
+        pmid="31978945",
+        abstract="Abstract text.",
+        keywords=("COVID-19", "SARS-CoV-2"),
+    ),
+    members=("pubmed:31978945", "scopus:2-s2.0-1"),
+    reasons=("doi",),
+)
+BARE = MergedRecord(
+    record=Record(source="wos", source_id="#1", title="Bare"), members=("wos:#1",), reasons=()
+)
+
+
+def test_screening_id() -> None:
+    assert (screening_id(1), screening_id(12345)) == ("SRS00001", "SRS12345")
+
+
+def test_ris_full_and_bare_records() -> None:
+    assert to_ris([FULL, BARE]) == "\n".join(
+        [
+            "TY  - JOUR",
+            "ID  - SRS00001",
+            "TI  - A title with a line break",
+            "AU  - Zhu, Na",
+            "AU  - Zhang, D",
+            "PY  - 2020",
+            "T2  - New England Journal of Medicine",
+            "VL  - 382",
+            "IS  - 8",
+            "SP  - 727",
+            "EP  - 733",
+            "DO  - 10.1056/nejmoa2001017",
+            "AB  - Abstract text.",
+            "KW  - COVID-19",
+            "KW  - SARS-CoV-2",
+            "DB  - pubmed; scopus",
+            "N1  - PMID: 31978945",
+            "N1  - Source records: pubmed:31978945; scopus:2-s2.0-1",
+            "ER  - ",
+            "",
+            "TY  - JOUR",
+            "ID  - SRS00002",
+            "TI  - Bare",
+            "DB  - wos",
+            "N1  - Source records: wos:#1",
+            "ER  - ",
+            "",
+        ]
+    )
+
+
+def test_ris_single_page_and_open_range() -> None:
+    single = MergedRecord(Record("s", "1", "T", pages="e0123"), ("s:1",), ())
+    open_end = MergedRecord(Record("s", "2", "T", pages="12-"), ("s:2",), ())
+    lines = to_ris([single, open_end]).splitlines()
+    assert [line for line in lines if line.startswith(("SP", "EP"))] == [
+        "SP  - e0123",
+        "SP  - 12",
+    ]
+
+
+def test_ris_round_trips_through_our_own_importer() -> None:
+    [record] = parse_ris(to_ris([FULL]), "export")
+    assert (
+        record.source_id,
+        record.title,
+        record.authors,
+        record.year,
+        record.journal,
+        record.pages,
+        record.doi,
+        record.keywords,
+    ) == (
+        "SRS00001",
+        "A title with a line break",
+        ("Zhu, Na", "Zhang, D"),
+        2020,
+        "New England Journal of Medicine",
+        "727-733",
+        "10.1056/nejmoa2001017",
+        ("COVID-19", "SARS-CoV-2"),
+    )
+
+
+def test_ris_of_nothing_is_empty() -> None:
+    assert to_ris([]) == ""
+
+
+def test_csv_rows() -> None:
+    rows = list(csv.reader(io.StringIO(to_csv([FULL, BARE]))))
+    assert rows == [
+        list(CSV_COLUMNS),
+        [
+            "SRS00001",
+            "A  title\nwith a line break",
+            "Zhu, Na; Zhang, D",
+            "2020",
+            "New England Journal of Medicine",
+            "382",
+            "8",
+            "727-733",
+            "10.1056/nejmoa2001017",
+            "31978945",
+            "Abstract text.",
+            "COVID-19; SARS-CoV-2",
+            "pubmed; scopus",
+            "pubmed:31978945; scopus:2-s2.0-1",
+        ],
+        ["SRS00002", "Bare", "", "", "", "", "", "", "", "", "", "", "wos", "wos:#1"],
+    ]
+
+
+def test_csv_of_nothing_has_header_only() -> None:
+    assert to_csv([]) == ",".join(CSV_COLUMNS) + "\n"
+
+
+def test_export_after_dedup_keeps_order() -> None:
+    title = "Supervised exercise training in adults with type 2 diabetes"
+    other = "Another long enough title here"
+    records = [Record("a", "1", title), Record("b", "2", other), Record("c", "3", title)]
+    result = deduplicate(records)
+    ids = [line for line in to_ris(result.records).splitlines() if line.startswith("N1")]
+    assert ids == ["N1  - Source records: a:1; c:3", "N1  - Source records: b:2"]
