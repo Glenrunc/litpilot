@@ -1,48 +1,93 @@
 # sysrev-search
 
-Reproducible, exhaustive search phase for systematic reviews: query building, multi-source search, dedup, citation chasing, PRISMA-S log.
+**Exhaustive, reproducible search for systematic reviews.**
 
-## Setup
+The search phase of a systematic review usually takes one to two weeks: translating the
+question into each database's syntax, running the searches, merging the exports,
+removing duplicates, chasing citations and documenting everything for PRISMA.
+sysrev-search automates that phase and keeps a complete audit trail, then hands a clean,
+deduplicated set of records to the screening tool you already use (Rayyan, Covidence,
+Zotero).
+
+> **Status: early development.** The protocol model and search-string generation are
+> implemented and tested. The generated strings have not yet been validated by running
+> them in every live database. Do not use them for a published review without checking
+> them first.
+
+## How it works
+
+1. **Describe the question once**: PICO, PCC or SPIDER concepts with free-text synonyms
+   and MeSH / Emtree headings, year range and languages. The protocol is saved as JSON,
+   which makes the search reproducible.
+2. **Get a search string for each database**, in that database's exact syntax.
+   Licensed databases (Embase, Scopus, Web of Science, Cochrane) cannot be queried on
+   your behalf: you paste the string, run it and export the results.
+3. **Search open sources directly**: OpenAlex, PubMed, Europe PMC, Crossref,
+   Semantic Scholar.
+4. **Import the exports**: RIS, PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV.
+5. **Remove duplicates** across all sources, with a log of every merge.
+6. **Chase citations** backwards and forwards from the included studies.
+7. **Report and export**: a PRISMA-S search log, the identification part of the
+   PRISMA 2020 flow diagram, and RIS / CSV files for your screening tool.
+
+## Roadmap
+
+| Step | Status |
+|---|---|
+| Review protocol (PICO / PCC / SPIDER, limits, JSON) | Done |
+| Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane | Done, live validation pending |
+| Import of database exports | In progress |
+| Deduplication with merge log | In progress |
+| Direct search of open sources | Planned |
+| Citation chasing | Planned |
+| PRISMA-S log, PRISMA flow diagram, RIS / CSV export | Planned |
+| Command-line interface, then web interface | Planned |
+
+## Example
+
+```python
+from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
+from sysrev_search.domain.query import Database, build_search
+
+protocol = Protocol(
+    title="Exercise for type 2 diabetes",
+    framework=Framework.PICO,
+    concepts=(
+        Concept("Population", "type 2 diabetes", ("type 2 diabetes", "T2DM"),
+                mesh=("Diabetes Mellitus, Type 2",)),
+        Concept("Intervention", "exercise", ("exercise", "physical activit*"),
+                mesh=("Exercise",)),
+    ),
+    limits=Limits(year_from=2010, year_to=2024, languages=("english",)),
+)
+
+print(build_search(protocol, Database.PUBMED).query)
+```
+
+| Database | Generated string |
+|---|---|
+| PubMed | `("Diabetes Mellitus, Type 2"[Mesh] OR "type 2 diabetes"[tiab] OR T2DM[tiab]) AND ("Exercise"[Mesh] OR exercise[tiab] OR "physical activit*"[tiab]) AND 2010:2024[dp] AND english[la]` |
+| Scopus | `TITLE-ABS-KEY("type 2 diabetes" OR T2DM) AND TITLE-ABS-KEY(exercise OR "physical activit*") AND PUBYEAR > 2009 AND PUBYEAR < 2025 AND LANGUAGE(english)` |
+| Web of Science | `TS=("type 2 diabetes" OR T2DM) AND TS=(exercise OR "physical activit*") AND PY=(2010-2024) AND LA=(English)` |
+| Cochrane | `([mh "Diabetes Mellitus, Type 2"] OR ("type 2 diabetes" OR T2DM):ti,ab,kw) AND ([mh "Exercise"] OR (exercise OR physical NEXT activit*):ti,ab,kw)` |
+
+When a database cannot express part of the protocol (MeSH headings in Scopus, year
+limits in the Cochrane query), the part is left out and a note tells you what to apply
+by hand.
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
 
 ```bash
 uv sync
 uv run pre-commit install
+uv run pytest
 ```
 
-### First push to GitHub: protect `main`
+Contributor conventions (architecture, testing and commit rules) are in
+[CLAUDE.md](CLAUDE.md).
 
-CI only reports failures; branch protection is what blocks broken code from `main`.
-On GitHub: **Settings → Branches → Add branch ruleset** (or "Add rule") for `main`:
+## License
 
-- Require a pull request before merging
-- Require status checks to pass: `quality`, `security`
-- Block force pushes
-
-Or with the GitHub CLI (after the first CI run, so the checks exist):
-
-```bash
-gh api -X PUT repos/{owner}/{repo}/branches/main/protection \
-  -F required_status_checks[strict]=true \
-  -f "required_status_checks[contexts][]=quality" \
-  -f "required_status_checks[contexts][]=security" \
-  -F enforce_admins=false -F required_pull_request_reviews=null \
-  -F restrictions=null -F allow_force_pushes=false
-```
-
-## Development
-
-```bash
-uv run pytest            # tests
-uv run ruff check .      # lint
-uv run ruff format .     # format
-uv run pyright           # type check
-uv run lint-imports      # architecture contracts
-```
-
-## Release
-
-```bash
-uv version --bump minor              # or patch / major
-git commit -am "chore: release v$(uv version --short)"
-git tag "v$(uv version --short)" && git push && git push --tags
-```
+[MIT](LICENSE)
