@@ -9,8 +9,8 @@ sysrev-search automates that phase and keeps a complete audit trail, then hands 
 deduplicated set of records to the screening tool you already use (Rayyan, Covidence,
 Zotero).
 
-> **Status: early development.** The protocol model and search-string generation are
-> implemented and tested. The generated strings have not yet been validated by running
+> **Status: early development.** The protocol model, search-string generation, export
+> import and deduplication are implemented and tested. The generated strings have not yet been validated by running
 > them in every live database. Do not use them for a published review without checking
 > them first.
 
@@ -36,8 +36,8 @@ Zotero).
 |---|---|
 | Review protocol (PICO / PCC / SPIDER, limits, JSON) | Done |
 | Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane | Done, live validation pending |
-| Import of database exports | In progress |
-| Deduplication with merge log | In progress |
+| Import of database exports (RIS, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
+| Deduplication with merge log | Done |
 | Direct search of open sources | Planned |
 | Citation chasing | Planned |
 | PRISMA-S log, PRISMA flow diagram, RIS / CSV export | Planned |
@@ -53,10 +53,13 @@ protocol = Protocol(
     title="Exercise for type 2 diabetes",
     framework=Framework.PICO,
     concepts=(
-        Concept("Population", "type 2 diabetes", ("type 2 diabetes", "T2DM"),
-                mesh=("Diabetes Mellitus, Type 2",)),
-        Concept("Intervention", "exercise", ("exercise", "physical activit*"),
-                mesh=("Exercise",)),
+        Concept(
+            "Population",
+            "type 2 diabetes",
+            ("type 2 diabetes", "T2DM"),
+            mesh=("Diabetes Mellitus, Type 2",),
+        ),
+        Concept("Intervention", "exercise", ("exercise", "physical activit*"), mesh=("Exercise",)),
     ),
     limits=Limits(year_from=2010, year_to=2024, languages=("english",)),
 )
