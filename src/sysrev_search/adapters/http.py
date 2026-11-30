@@ -34,8 +34,8 @@ class Throttle:
         self._last = self.now()
 
 
-def _retry_delay(response: httpx.Response, attempt: int) -> float:
-    header = response.headers.get("Retry-After", "")
+def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
+    header = response.headers.get("Retry-After", "") if response is not None else ""
     return float(header) if header.isdigit() else float(2**attempt)
 
 
@@ -46,17 +46,24 @@ def get(
     throttle: Throttle,
     source: str,
 ) -> httpx.Response:
-    """GET with throttling; retry 429/5xx up to MAX_RETRIES times; raise SourceError."""
+    """GET with throttling; retry 429/5xx and network errors up to MAX_RETRIES times.
+
+    Raise SourceError when the last attempt still fails.
+    """
 
     def send() -> httpx.Response:
         throttle.wait()
         try:
             return client.get(url, params=params, headers={"User-Agent": USER_AGENT})
-        except httpx.TransportError as exc:
+        except httpx.TransportError as exc:  # timeouts, refused or dropped connections
             raise SourceError(f"{source}: network error: {exc}") from exc
 
     for attempt in range(MAX_RETRIES):
-        response = send()
+        try:
+            response = send()
+        except SourceError:
+            throttle.sleep(_retry_delay(None, attempt))
+            continue
         if response.status_code not in RETRY_STATUSES:
             break
         throttle.sleep(_retry_delay(response, attempt))

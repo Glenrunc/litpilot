@@ -127,3 +127,34 @@ def test_get_throttles_every_attempt() -> None:
     get(client, "https://api.test/x", {}, throttle, "src")
     # Retry-After 0, then the throttle waits the full 0.5 s before the second attempt.
     assert clock.sleeps == [0.0, 0.5]
+
+
+# ------------------------------------------ bug: transient network errors were fatal
+
+
+def test_get_retries_after_a_timeout() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
+        return httpx.Response(200, text="ok")
+
+    throttle, clock = _throttle()
+    response = get(_client(handler), "https://api.test/x", {}, throttle, "europepmc")
+    assert (response.text, len(calls), clock.sleeps) == ("ok", 2, [1.0])
+
+
+def test_get_gives_up_after_repeated_network_errors() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ConnectError("no route", request=request)
+
+    throttle, clock = _throttle()
+    with pytest.raises(SourceError) as exc_info:
+        get(_client(handler), "https://api.test/x", {}, throttle, "pubmed")
+    assert str(exc_info.value) == "pubmed: network error: no route"
+    assert (len(calls), clock.sleeps) == (MAX_RETRIES + 1, [1.0, 2.0, 4.0])
