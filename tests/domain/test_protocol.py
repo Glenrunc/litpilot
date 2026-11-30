@@ -11,6 +11,7 @@ from sysrev_search.domain.protocol import (
     validate_free_text,
     validate_heading,
 )
+from sysrev_search.domain.query import Database, build_search
 
 # ------------------------------------------------------------------ free-text terms
 
@@ -304,3 +305,34 @@ def test_validation_messages_are_exact(build: Callable[[], object], expected: st
     with pytest.raises(ProtocolError) as exc_info:
         build()
     assert _message(exc_info) == expected
+
+
+# ---------------------------------------- bug: official MeSH headings contain "and"
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sleep Initiation and Maintenance Disorders", "Head and Neck Neoplasms", "Not Applicable"],
+)
+def test_heading_may_contain_operator_words(heading: str) -> None:
+    assert validate_heading(heading) == heading
+
+
+def test_heading_with_and_renders_quoted_in_every_syntax() -> None:
+    concept = Concept(
+        element="Population",
+        label="insomnia",
+        free_text=("insomni*",),
+        mesh=("Sleep Initiation and Maintenance Disorders",),
+        emtree=("sleep disorder and insomnia",),
+    )
+    protocol = Protocol(title="t", framework=Framework.PICO, concepts=(concept,))
+    assert build_search(protocol, Database.PUBMED).query == (
+        '("Sleep Initiation and Maintenance Disorders"[Mesh] OR insomni*[tiab])'
+    )
+    assert build_search(protocol, Database.EMBASE).query == (
+        "('sleep disorder and insomnia'/exp OR (insomni*):ti,ab,kw)"
+    )
+    assert build_search(protocol, Database.COCHRANE).query == (
+        '([mh "Sleep Initiation and Maintenance Disorders"] OR (insomni*):ti,ab,kw)'
+    )

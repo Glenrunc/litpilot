@@ -52,13 +52,18 @@ def _check_common(term: str, what: str) -> str:
         raise ProtocolError(f"{what} must not be empty")
     if _FORBIDDEN_CHARS.search(cleaned):
         raise ProtocolError(f"{what} {cleaned!r} contains a reserved character: \"'()[]{{}}:?")
+    return cleaned
+
+
+def _check_operators(cleaned: str) -> None:
+    # Free-text terms can end up unquoted (OpenAlex/Europe PMC AND groups, Cochrane NEXT),
+    # where an operator word would change the query. Headings are always quoted.
     operators = [w for w in cleaned.split() if w.lower() in _OPERATOR_WORDS]
     if operators:
         raise ProtocolError(
-            f"{what} {cleaned!r} contains the search operator {operators[0]!r}; "
+            f"Free-text term {cleaned!r} contains the search operator {operators[0]!r}; "
             "split it into separate terms"
         )
-    return cleaned
 
 
 def validate_free_text(term: str) -> str:
@@ -68,6 +73,7 @@ def validate_free_text(term: str) -> str:
     4 characters, because that is the subset every target database supports.
     """
     cleaned = _check_common(term, "Free-text term")
+    _check_operators(cleaned)
     for word in cleaned.split():
         if "*" not in word:
             continue
