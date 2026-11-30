@@ -101,6 +101,8 @@ exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "if __name__ =
 [tool.mutmut]
 paths_to_mutate = ["src/"]
 tests_dir = ["tests/"]
+# tests/hooks/ loads the hooks by path; mutmut only copies src/ and tests/ otherwise.
+also_copy = [".claude/hooks/"]
 
 # ------------------------------------------------------- import-linter
 # Architecture contract: a layer may import the layers below it, never above.
