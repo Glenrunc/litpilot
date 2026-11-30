@@ -54,6 +54,8 @@ code needs them. Never change the contract to make a violation pass: fix the dep
   Composition over inheritance.
 - No speculative abstraction: no interface, factory or base class without a second real
   implementation or a concrete testing need. When in doubt, choose the simpler design.
+- Make the smallest change that fixes the issue, and nothing more: no drive-by
+  refactors, no reformatting of untouched code, no handling for states that cannot happen.
 
 ## Testing rules
 
@@ -84,6 +86,13 @@ Mutation testing verifies that tests actually catch bugs: it introduces small ch
 - Coverage floor: 80% branch coverage (`uv run pytest --cov`). Coverage says what ran,
   not what was checked; mutation score is the real signal.
 
+## Safety
+
+A PreToolUse hook (`.claude/hooks/guard_bash.py`) blocks catastrophic shell commands
+and asks for confirmation on risky ones (`git reset --hard`, `rm -r`, force-push,
+destructive SQL). If it blocks a command, do not work around it: explain what you
+wanted to do and let the user decide.
+
 ## Commits and releases
 
 - Commit messages follow **Conventional Commits** (enforced by a commit-msg hook):
@@ -102,6 +111,7 @@ Mutation testing verifies that tests actually catch bugs: it introduces small ch
 
 - New behaviour has tests; bug fixes start with a failing test.
 - All hooks/checks pass.
+- Run `/review` before opening a pull request.
 - When a task adds or changes logic in `src/`, run the `mutation-testing` skill on the
   modules you touched and report the mutation score. Skip it only for pure refactors,
   docs or config changes, and say so.
