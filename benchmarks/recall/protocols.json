@@ -1,0 +1,872 @@
+{
+  "CD000996": {
+    "title": "Inhaled corticosteroids for bronchiectasis",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "bronchiectasis",
+        "free_text": [
+          "bronchiectas*"
+        ],
+        "mesh": [
+          "Bronchiectasis"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "inhaled corticosteroids",
+        "free_text": [
+          "inhaled corticosteroid*",
+          "inhaled steroid*",
+          "corticosteroid*",
+          "beclomethasone",
+          "budesonide",
+          "fluticasone",
+          "mometasone",
+          "ciclesonide"
+        ],
+        "mesh": [
+          "Adrenal Cortex Hormones",
+          "Glucocorticoids"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD001261": {
+    "title": "Vaccines for preventing typhoid fever",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "typhoid",
+        "free_text": [
+          "typhoid*",
+          "salmonella typhi",
+          "enteric fever"
+        ],
+        "mesh": [
+          "Typhoid Fever",
+          "Salmonella typhi"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "vaccines",
+        "free_text": [
+          "vaccin*",
+          "immuniz*",
+          "immunis*"
+        ],
+        "mesh": [
+          "Typhoid-Paratyphoid Vaccines",
+          "Vaccines"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD004414": {
+    "title": "Interventions for preventing occupational irritant hand dermatitis",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "hand dermatitis",
+        "free_text": [
+          "hand dermatitis",
+          "hand eczema",
+          "irritant contact dermatitis",
+          "irritant dermatitis",
+          "occupational dermatitis",
+          "occupational skin disease*",
+          "contact dermatitis"
+        ],
+        "mesh": [
+          "Dermatitis, Occupational",
+          "Hand Dermatoses",
+          "Dermatitis, Irritant"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "prevention",
+        "free_text": [
+          "prevent*",
+          "barrier cream*",
+          "moisturi*",
+          "emollient*",
+          "glove*",
+          "skin protection",
+          "skin care",
+          "educat*"
+        ],
+        "mesh": [
+          "Primary Prevention",
+          "Protective Gloves",
+          "Emollients"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD006468": {
+    "title": "Anticoagulation for people with cancer and central venous catheters",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "cancer",
+        "free_text": [
+          "cancer*",
+          "neoplasm*",
+          "tumour*",
+          "tumor*",
+          "malignan*",
+          "oncolog*"
+        ],
+        "mesh": [
+          "Neoplasms"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Population",
+        "label": "central venous catheters",
+        "free_text": [
+          "central venous catheter*",
+          "central line*",
+          "CVC",
+          "PICC",
+          "implanted port*",
+          "venous access device*"
+        ],
+        "mesh": [
+          "Central Venous Catheters",
+          "Catheterization, Central Venous"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "anticoagulation",
+        "free_text": [
+          "anticoagula*",
+          "heparin*",
+          "low molecular weight heparin*",
+          "LMWH",
+          "warfarin",
+          "fondaparinux",
+          "apixaban",
+          "rivaroxaban",
+          "dalteparin",
+          "enoxaparin",
+          "nadroparin"
+        ],
+        "mesh": [
+          "Anticoagulants",
+          "Heparin",
+          "Heparin, Low-Molecular-Weight",
+          "Warfarin"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD007867": {
+    "title": "Prescribed hypocaloric nutrition support for critically ill adults",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "critically ill",
+        "free_text": [
+          "critically ill",
+          "critical illness",
+          "critical care",
+          "intensive care",
+          "ICU"
+        ],
+        "mesh": [
+          "Critical Illness",
+          "Intensive Care Units",
+          "Critical Care"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "hypocaloric nutrition",
+        "free_text": [
+          "hypocaloric",
+          "underfeed*",
+          "permissive underfeeding",
+          "trophic feed*",
+          "caloric restriction",
+          "calorie restriction",
+          "energy restriction",
+          "low calorie"
+        ],
+        "mesh": [
+          "Caloric Restriction"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD009069": {
+    "title": "Prophylactic vaccination against human papillomaviruses to prevent cervical cancer",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "HPV",
+        "free_text": [
+          "human papillomavirus*",
+          "papillomavirus*",
+          "HPV"
+        ],
+        "mesh": [
+          "Papillomavirus Infections",
+          "Papillomaviridae"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "vaccination",
+        "free_text": [
+          "vaccin*",
+          "immuniz*",
+          "immunis*",
+          "gardasil",
+          "cervarix"
+        ],
+        "mesh": [
+          "Papillomavirus Vaccines"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD009642": {
+    "title": "Continuous intravenous perioperative lidocaine infusion for postoperative pain",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Intervention",
+        "label": "lidocaine",
+        "free_text": [
+          "lidocaine",
+          "lignocaine",
+          "xylocaine"
+        ],
+        "mesh": [
+          "Lidocaine"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "intravenous",
+        "free_text": [
+          "intravenous*",
+          "infusion*",
+          "systemic"
+        ],
+        "mesh": [],
+        "emtree": []
+      },
+      {
+        "element": "Population",
+        "label": "surgery",
+        "free_text": [
+          "postoperative",
+          "post-operative",
+          "perioperative",
+          "surgery",
+          "surgical",
+          "operation*",
+          "anesthesia",
+          "anaesthesia"
+        ],
+        "mesh": [
+          "Pain, Postoperative",
+          "Surgical Procedures, Operative"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD010038": {
+    "title": "Face-to-face interventions for educating parents about early childhood vaccination",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "parents",
+        "free_text": [
+          "parent*",
+          "mother*",
+          "father*",
+          "caregiver*",
+          "carer*"
+        ],
+        "mesh": [
+          "Parents"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "vaccination",
+        "free_text": [
+          "vaccin*",
+          "immuniz*",
+          "immunis*"
+        ],
+        "mesh": [
+          "Vaccination",
+          "Immunization"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "education",
+        "free_text": [
+          "educat*",
+          "inform*",
+          "counsel*",
+          "communicat*",
+          "discussion*",
+          "face-to-face"
+        ],
+        "mesh": [
+          "Health Education",
+          "Counseling"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD010239": {
+    "title": "Lower versus higher oxygen concentrations during resuscitation of preterm infants",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "preterm infants",
+        "free_text": [
+          "preterm*",
+          "prematur*",
+          "low birth weight"
+        ],
+        "mesh": [
+          "Infant, Premature"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "oxygen",
+        "free_text": [
+          "oxygen*",
+          "FiO2",
+          "SpO2",
+          "hyperoxia"
+        ],
+        "mesh": [
+          "Oxygen",
+          "Oxygen Inhalation Therapy"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Population",
+        "label": "resuscitation",
+        "free_text": [
+          "resuscitat*",
+          "delivery room",
+          "at birth",
+          "stabili*"
+        ],
+        "mesh": [
+          "Resuscitation",
+          "Delivery Rooms"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD010558": {
+    "title": "Psychological therapies for treatment-resistant depression in adults",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "depression",
+        "free_text": [
+          "depress*"
+        ],
+        "mesh": [
+          "Depressive Disorder",
+          "Depression"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Population",
+        "label": "treatment resistance",
+        "free_text": [
+          "treatment resistant",
+          "treatment-resistant",
+          "refractory",
+          "resistant",
+          "nonrespon*",
+          "non-respon*",
+          "inadequate response",
+          "partial response"
+        ],
+        "mesh": [
+          "Depressive Disorder, Treatment-Resistant"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "psychological therapy",
+        "free_text": [
+          "psychotherap*",
+          "cognitive behavioural",
+          "cognitive behavioral",
+          "CBT",
+          "psychological therap*",
+          "psychological intervention*",
+          "interpersonal therapy",
+          "mindfulness",
+          "behavioural activation",
+          "behavioral activation",
+          "counsel*"
+        ],
+        "mesh": [
+          "Psychotherapy",
+          "Cognitive Behavioral Therapy"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD010753": {
+    "title": "Antidepressants for insomnia in adults",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "insomnia",
+        "free_text": [
+          "insomni*",
+          "sleep disorder*",
+          "sleeplessness",
+          "sleep initiation"
+        ],
+        "mesh": [
+          "Sleep Initiation and Maintenance Disorders"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "antidepressants",
+        "free_text": [
+          "antidepress*",
+          "trazodone",
+          "mirtazapine",
+          "doxepin",
+          "amitriptyline",
+          "trimipramine",
+          "paroxetine",
+          "fluoxetine",
+          "sertraline",
+          "citalopram",
+          "escitalopram",
+          "tricyclic*"
+        ],
+        "mesh": [
+          "Antidepressive Agents"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD011571": {
+    "title": "Antistreptococcal interventions for guttate and chronic plaque psoriasis",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "psoriasis",
+        "free_text": [
+          "psoria*"
+        ],
+        "mesh": [
+          "Psoriasis"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "antistreptococcal",
+        "free_text": [
+          "streptococ*",
+          "antistreptococcal",
+          "antibiotic*",
+          "penicillin*",
+          "tonsillectom*",
+          "rifampicin",
+          "erythromycin",
+          "azithromycin"
+        ],
+        "mesh": [
+          "Anti-Bacterial Agents",
+          "Tonsillectomy",
+          "Streptococcal Infections"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD011768": {
+    "title": "Educational interventions for improving complementary feeding practices",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "complementary feeding",
+        "free_text": [
+          "complementary feed*",
+          "complementary food*",
+          "weaning",
+          "solid food*",
+          "infant feeding",
+          "child feeding",
+          "infant nutrition"
+        ],
+        "mesh": [
+          "Weaning",
+          "Infant Nutritional Physiological Phenomena"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "education",
+        "free_text": [
+          "educat*",
+          "counsel*",
+          "nutrition education",
+          "health promotion"
+        ],
+        "mesh": [
+          "Health Education",
+          "Counseling"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD011977": {
+    "title": "Blue-light filtering intraocular lenses for protecting macular health",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Intervention",
+        "label": "intraocular lens",
+        "free_text": [
+          "intraocular lens*",
+          "IOL",
+          "IOLs",
+          "lens implant*"
+        ],
+        "mesh": [
+          "Lenses, Intraocular",
+          "Lens Implantation, Intraocular"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "blue light filtering",
+        "free_text": [
+          "blue light",
+          "blue-light",
+          "blue blocking",
+          "blue-blocking",
+          "blue filter*",
+          "blue-filter*",
+          "yellow",
+          "tinted"
+        ],
+        "mesh": [],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD012069": {
+    "title": "Methylphenidate for ADHD in children and adolescents: adverse events",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Intervention",
+        "label": "methylphenidate",
+        "free_text": [
+          "methylphenidate",
+          "dexmethylphenidate",
+          "ritalin",
+          "concerta",
+          "medikinet",
+          "equasym"
+        ],
+        "mesh": [
+          "Methylphenidate"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Population",
+        "label": "ADHD",
+        "free_text": [
+          "ADHD",
+          "attention deficit",
+          "hyperactiv*",
+          "hyperkinetic"
+        ],
+        "mesh": [
+          "Attention Deficit Disorder with Hyperactivity"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD012164": {
+    "title": "Subfascial endoscopic perforator surgery for venous leg ulcers",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Intervention",
+        "label": "SEPS",
+        "free_text": [
+          "subfascial endoscopic perforator surgery",
+          "SEPS",
+          "perforator vein*",
+          "perforating vein*",
+          "endoscopic perforator*",
+          "perforator ligation",
+          "subfascial"
+        ],
+        "mesh": [],
+        "emtree": []
+      },
+      {
+        "element": "Population",
+        "label": "venous leg ulcer",
+        "free_text": [
+          "venous ulcer*",
+          "leg ulcer*",
+          "venous insufficiency",
+          "chronic venous"
+        ],
+        "mesh": [
+          "Varicose Ulcer",
+          "Leg Ulcer",
+          "Venous Insufficiency"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD012455": {
+    "title": "Melatonin for the promotion of sleep in adults in the intensive care unit",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Intervention",
+        "label": "melatonin",
+        "free_text": [
+          "melatonin"
+        ],
+        "mesh": [
+          "Melatonin"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Population",
+        "label": "intensive care",
+        "free_text": [
+          "intensive care",
+          "critical care",
+          "critically ill",
+          "ICU"
+        ],
+        "mesh": [
+          "Intensive Care Units",
+          "Critical Illness",
+          "Critical Care"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  },
+  "CD012551": {
+    "title": "Non-pharmacological interventions for chronic prostatitis/chronic pelvic pain syndrome",
+    "framework": "PICO",
+    "concepts": [
+      {
+        "element": "Population",
+        "label": "chronic prostatitis",
+        "free_text": [
+          "prostatit*",
+          "chronic pelvic pain",
+          "pelvic pain syndrome",
+          "CPPS",
+          "prostatodynia"
+        ],
+        "mesh": [
+          "Prostatitis",
+          "Pelvic Pain"
+        ],
+        "emtree": []
+      },
+      {
+        "element": "Intervention",
+        "label": "non-pharmacological",
+        "free_text": [
+          "acupuncture",
+          "shockwave",
+          "shock wave",
+          "physiotherap*",
+          "physical therap*",
+          "exercise*",
+          "biofeedback",
+          "massage",
+          "thermotherap*",
+          "hyperthermia",
+          "psychotherap*",
+          "cognitive behavioral",
+          "cognitive behavioural",
+          "lifestyle",
+          "pelvic floor",
+          "myofascial",
+          "electroacupuncture",
+          "magnetic",
+          "laser*",
+          "surgery",
+          "surgical"
+        ],
+        "mesh": [
+          "Acupuncture Therapy",
+          "Physical Therapy Modalities",
+          "Exercise Therapy",
+          "Biofeedback, Psychology",
+          "Extracorporeal Shockwave Therapy"
+        ],
+        "emtree": []
+      }
+    ],
+    "limits": {
+      "year_from": null,
+      "year_to": null,
+      "languages": []
+    }
+  }
+}
