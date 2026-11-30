@@ -112,4 +112,6 @@ Contributor conventions (architecture, testing and commit rules) are in
 
 ## License
 
-[MIT](LICENSE)
+Proprietary, all rights reserved: the source is public for reference only and may not be
+used, copied or modified without written permission. See [LICENSE](LICENSE). Versions up
+to commit 2851922 were published under the MIT License.

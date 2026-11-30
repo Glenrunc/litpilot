@@ -5,7 +5,7 @@ description = "Reproducible, exhaustive search phase for systematic reviews: que
 readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "Glen Morton" }]
-license = "MIT"
+license = "LicenseRef-Proprietary"
 license-files = ["LICENSE"]
 
 dependencies = [
