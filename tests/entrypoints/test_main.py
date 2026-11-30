@@ -90,7 +90,8 @@ def test_clients_have_timeout_and_openalex_throttle(
     for http in (pubmed_http, europepmc_http, openalex_http):
         assert isinstance(http, httpx.Client)
         assert http.timeout == httpx.Timeout(60.0)
-    assert (openalex_query.search, openalex_throttle.min_interval) == ("(hospital*)", 0.05)
+    # 2 searches/s allowed when a query has more than 5 boolean operators.
+    assert (openalex_query.search, openalex_throttle.min_interval) == ("(hospital*)", 0.5)
 
 
 def test_chaser_is_wired_with_openalex_key(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -23,6 +23,10 @@ from sysrev_search.entrypoints.web.app import create_app
 from sysrev_search.services.review import Chaser, ReviewStore, Searcher
 
 TIMEOUT = 60.0
+# OpenAlex allows 2 requests/s for searches with more than 5 boolean operators (most
+# protocols) and 30/s for filter-only requests such as citation searching.
+OPENALEX_SEARCH_INTERVAL = 0.5
+OPENALEX_FILTER_INTERVAL = 0.05
 
 
 def _env(name: str) -> str | None:
@@ -46,7 +50,8 @@ def production_searchers() -> dict[str, Searcher]:
     def openalex(protocol: Protocol) -> SourceResult:
         with httpx.Client(timeout=TIMEOUT) as client:
             query = build_openalex(protocol)
-            return search_openalex(query, client, Throttle(0.05), api_key=openalex_key)
+            throttle = Throttle(OPENALEX_SEARCH_INTERVAL)
+            return search_openalex(query, client, throttle, api_key=openalex_key)
 
     return {"pubmed": pubmed, "europepmc": europepmc, "openalex": openalex}
 
@@ -56,7 +61,8 @@ def production_chaser() -> Chaser:
 
     def chase(seeds: Seeds) -> ChaseResult:
         with httpx.Client(timeout=TIMEOUT) as client:
-            return chase_openalex(seeds, client, Throttle(0.05), api_key=openalex_key)
+            throttle = Throttle(OPENALEX_FILTER_INTERVAL)
+            return chase_openalex(seeds, client, throttle, api_key=openalex_key)
 
     return chase
 
