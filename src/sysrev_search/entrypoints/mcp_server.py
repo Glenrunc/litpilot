@@ -25,10 +25,12 @@ from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.export import screening_id, to_csv, to_ris
 from sysrev_search.domain.importers import ImportFormatError, parse_export
+from sysrev_search.domain.mesh import free_text_synonyms
 from sysrev_search.domain.prisma import flow_svg, to_markdown
 from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.query import DATABASE_LABELS, build_all
 from sysrev_search.domain.record import Record
+from sysrev_search.domain.sources import SourceError
 from sysrev_search.domain.validation import check_known_studies
 from sysrev_search.entrypoints.production import production_sources
 from sysrev_search.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
@@ -48,6 +50,8 @@ from sysrev_search.services.review import (
 INSTRUCTIONS = """\
 Tools for the search phase of a systematic review.
 Typical workflow:
+0. suggest_terms: MeSH headings and their official synonyms for each concept, from the
+   NLM. Offer them to the user; do not add terms they have not agreed to.
 1. create_review: describe the question (PICO, PCC or SPIDER concepts with free-text
    synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
    Embase, Scopus, Web of Science and Cochrane, to run in those databases.
@@ -124,6 +128,7 @@ class ReviewTools:
         self.store = store
         self.searchers = sources.searchers
         self.chaser = sources.chaser
+        self.suggester = sources.suggester
         self.now = now
 
     def _review(self, review_id: str) -> Review:
@@ -134,6 +139,32 @@ class ReviewTools:
                 "call create_review again"
             )
         return review
+
+    def suggest_terms(
+        self, text: str, existing_free_text: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Suggest MeSH headings for a concept (e.g. "type 2 diabetes") and the official
+        synonyms of each heading usable as free-text terms, minus those in
+        existing_free_text. Suggestions only: confirm them with the user."""
+        if not text.strip():
+            raise ToolError("Give a concept or term to look up")
+        try:
+            suggestions = self.suggester(text.strip())
+        except SourceError as exc:
+            raise ToolError(str(exc)) from exc
+        existing = existing_free_text or []
+        return {
+            "text": text.strip(),
+            "suggestions": [
+                {
+                    "heading": s.heading,
+                    "ui": s.ui,
+                    "scope_note": s.scope_note,
+                    "free_text_synonyms": list(free_text_synonyms(s, existing)),
+                }
+                for s in suggestions
+            ],
+        }
 
     def create_review(
         self,
@@ -335,6 +366,7 @@ class ReviewTools:
 
 
 TOOL_NAMES = (
+    "suggest_terms",
     "create_review",
     "search_sources",
     "import_export",

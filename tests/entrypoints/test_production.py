@@ -6,12 +6,14 @@ import httpx
 import pytest
 
 from sysrev_search.adapters.http import Throttle
+from sysrev_search.adapters.mesh import MeshClient
 from sysrev_search.domain.api_queries import (
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
 )
 from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
@@ -123,7 +125,47 @@ def test_chaser_is_wired_with_openalex_key(monkeypatch: pytest.MonkeyPatch) -> N
     assert throttle.min_interval == 0.05
 
 
-def test_production_sources_bundle_the_searchers_and_chaser() -> None:
+@pytest.mark.parametrize(
+    ("key", "email", "identity", "interval"),
+    [
+        ("ncbi-key", "me@example.org", {"api_key": "ncbi-key", "email": "me@example.org"}, 0.11),
+        ("", "", {}, 0.34),
+    ],
+)
+def test_suggester_is_wired_with_ncbi_identity_and_rate(
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    email: str,
+    identity: dict[str, str],
+    interval: float,
+) -> None:
+    seen: list[tuple[object, ...]] = []
+    suggestion = MeshSuggestion("Melatonin", "D008550", None, ())
+
+    def spy(*args: object) -> list[MeshSuggestion]:
+        seen.append(args)
+        return [suggestion]
+
+    monkeypatch.setattr(main, "suggest_mesh", spy)
+    monkeypatch.setenv("NCBI_API_KEY", key)
+    monkeypatch.setenv("NCBI_EMAIL", email)
+    assert main.production_suggester()("melatonin") == [suggestion]
+    [(text, mesh)] = seen
+    assert isinstance(mesh, MeshClient)
+    assert (text, mesh.identity, mesh.throttle.min_interval) == (
+        "melatonin",
+        {"tool": "sysrev-search", **identity},
+        interval,
+    )
+    assert mesh.client.timeout == httpx.Timeout(60.0)
+
+
+def test_production_sources_bundle_the_searchers_chaser_and_suggester(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main, "suggest_mesh", lambda text, mesh: [text])
+    monkeypatch.setattr(main, "chase_openalex", lambda *args, **kwargs: "chased")
     sources = main.production_sources()
     assert list(sources.searchers) == ["pubmed", "europepmc", "openalex", "clinicaltrials"]
-    assert callable(sources.chaser)
+    assert sources.chaser(Seeds(dois=("10.1/a",))) == "chased"
+    assert sources.suggester("x") == ["x"]

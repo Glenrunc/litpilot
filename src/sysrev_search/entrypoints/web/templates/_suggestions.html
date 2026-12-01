@@ -1,0 +1,31 @@
+{% if error %}
+  <p class="error-text" role="alert">MeSH lookup failed: {{ error }}</p>
+{% elif not text %}
+  <p class="hint">Type a label or a free-text term first: suggestions are looked up from it.</p>
+{% elif not views %}
+  <p class="hint">No MeSH heading found for “{{ text }}”. Try other wording, such as the
+    condition or intervention name.</p>
+{% else %}
+  <p class="hint">MeSH headings for “{{ text }}” from the NLM. Click a term to add it to
+    this concept; nothing is added otherwise. Check the scope note before using a heading.</p>
+  {% for view in views %}
+    {% set s = view.suggestion %}
+    <div class="suggestion">
+      <div class="chips">
+        <button type="button" class="chip heading" title="Add to MeSH headings"
+                data-target="c{{ concept }}_mesh" data-term="{{ s.heading }}"{% if view.heading_present %} disabled{% endif %}>{{ s.heading }}</button>
+        {% if s.ui %}<span class="muted">{{ s.ui }}</span>{% endif %}
+      </div>
+      {% if s.scope_note %}<p class="muted scope">{{ s.scope_note }}</p>{% endif %}
+      {% if view.synonyms %}
+        <div class="chips">
+          <span class="muted">Synonyms:</span>
+          {% for term in view.synonyms %}
+            <button type="button" class="chip" title="Add to free-text terms"
+                    data-target="c{{ concept }}_free_text" data-term="{{ term }}">{{ term }}</button>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+  {% endfor %}
+{% endif %}

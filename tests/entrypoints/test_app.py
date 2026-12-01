@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import sysrev_search.entrypoints.web.app as web
 from sysrev_search import __version__
 from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
@@ -46,6 +47,27 @@ def _failing(_: Protocol) -> SourceResult:
     raise SourceError("openalex: 584 results need a free API key")
 
 
+T2D = MeshSuggestion(
+    heading="Diabetes Mellitus, Type 2",
+    ui="D003924",
+    scope_note="A subclass of DIABETES MELLITUS that is not INSULIN-responsive.",
+    entry_terms=("Diabetes Mellitus, Adult-Onset", "NIDDM", "Type 2 Diabetes", "T2DM"),
+)
+HIIT = MeshSuggestion(
+    heading="High-Intensity Interval Training",
+    ui="D000072696",
+    scope_note=None,
+    entry_terms=("Sprint Interval Training",),
+)
+SUGGESTIONS = {"type 2 diabetes": [T2D], "HIIT": [HIIT, T2D]}
+
+
+def _suggest(text: str) -> list[MeshSuggestion]:
+    if text == "fail":
+        raise SourceError("mesh: HTTP 500: boom")
+    return SUGGESTIONS.get(text, [])
+
+
 def _chaser(seeds: Seeds) -> ChaseResult:
     seed = Record("seed", "W1", TITLE, doi="10.1/1")
     backward = (
@@ -70,7 +92,9 @@ def store() -> ReviewStore:
 @pytest.fixture
 def client(store: ReviewStore) -> Iterator[TestClient]:
     searchers = {"pubmed": _searcher("pubmed", "1"), "openalex": _failing}
-    with TestClient(create_app(store, Sources(searchers, _chaser), _run_now)) as test_client:
+    with TestClient(
+        create_app(store, Sources(searchers, _chaser, _suggest), _run_now)
+    ) as test_client:
         yield test_client
 
 
@@ -203,7 +227,9 @@ def test_search_shows_status_and_results(client: TestClient) -> None:
 
 def test_running_search_polls(store: ReviewStore) -> None:
     jobs: list[Callable[[], None]] = []
-    app = create_app(store, Sources({"pubmed": _searcher("pubmed", "1")}, _chaser), jobs.append)
+    app = create_app(
+        store, Sources({"pubmed": _searcher("pubmed", "1")}, _chaser, _suggest), jobs.append
+    )
     with TestClient(app) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/search").text
@@ -389,7 +415,7 @@ def test_oversized_seed_file_is_refused(
 
 def test_running_chase_polls_and_disables_button(store: ReviewStore) -> None:
     jobs: list[Callable[[], None]] = []
-    app = create_app(store, Sources({}, _chaser), jobs.append)
+    app = create_app(store, Sources({}, _chaser, _suggest), jobs.append)
     with TestClient(app) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
@@ -404,7 +430,7 @@ def test_failed_chase_shows_error(store: ReviewStore) -> None:
     def failing(_: Seeds) -> ChaseResult:
         raise SourceError("openalex: HTTP 500: boom")
 
-    with TestClient(create_app(store, Sources({}, failing), _run_now)) as test_client:
+    with TestClient(create_app(store, Sources({}, failing, _suggest), _run_now)) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
     assert "openalex: HTTP 500: boom" in fragment
@@ -447,7 +473,10 @@ def test_download_content_types_and_unknown_format_message(client: TestClient) -
 def test_report_and_diagram_downloads(store: ReviewStore) -> None:
     fixed = datetime(2026, 11, 2, 10, 0, tzinfo=UTC)
     app = create_app(
-        store, Sources({"pubmed": _searcher("pubmed", "1")}, _chaser), _run_now, now=lambda: fixed
+        store,
+        Sources({"pubmed": _searcher("pubmed", "1")}, _chaser, _suggest),
+        _run_now,
+        now=lambda: fixed,
     )
     with TestClient(app) as test_client:
         location = _create(test_client)
@@ -499,3 +528,78 @@ def test_review_page_shows_placeholder_when_registry_query_is_empty(client: Test
         client.post("/reviews", data=form, follow_redirects=False).headers["location"]
     ).text
     assert "(no searchable term)" in page
+
+
+# ------------------------------------------------------------- MeSH suggestions
+
+
+def _suggest_form(**changes: str) -> dict[str, str]:
+    return {**FORM, **changes}
+
+
+def test_form_has_a_suggestion_button_and_target_per_concept(client: TestClient) -> None:
+    page = client.get("/").text
+    assert 'hx-post="/suggest?concept=0"' in page
+    assert 'hx-post="/suggest?concept=1"' in page
+    assert 'id="suggestions-1"' in page
+    assert '<script src="/static/app.js" defer></script>' in page
+
+
+def test_suggestions_offer_heading_and_new_synonyms_only(client: TestClient) -> None:
+    response = client.post(
+        "/suggest?concept=0", data=_suggest_form(c0_mesh="", c0_free_text="t2dm")
+    )
+    assert response.status_code == 200
+    html = response.text
+    assert 'data-target="c0_mesh" data-term="Diabetes Mellitus, Type 2"' in html
+    assert 'data-target="c0_free_text" data-term="NIDDM"' in html
+    assert 'data-target="c0_free_text" data-term="Type 2 Diabetes"' in html
+    # Inverted forms are useless in title/abstract; T2DM is already a free-text term.
+    assert "Adult-Onset" not in html
+    assert 'data-term="T2DM"' not in html
+    assert "D003924" in html
+    assert "A subclass of DIABETES MELLITUS" in html
+
+
+def test_heading_already_in_protocol_is_shown_as_added(client: TestClient) -> None:
+    html = client.post("/suggest?concept=0", data=_suggest_form()).text
+    assert 'data-term="Diabetes Mellitus, Type 2" disabled' in html
+
+
+def test_suggestions_use_the_requested_concept(client: TestClient) -> None:
+    html = client.post("/suggest?concept=1", data=_suggest_form()).text
+    assert 'data-target="c1_mesh" data-term="High-Intensity Interval Training"' in html
+    assert 'data-target="c1_free_text" data-term="Sprint Interval Training"' in html
+    assert 'data-target="c1_mesh" data-term="Diabetes Mellitus, Type 2"' in html
+    assert "c0_" not in html
+
+
+def test_blank_label_falls_back_to_the_first_free_text_term(client: TestClient) -> None:
+    html = client.post(
+        "/suggest?concept=0", data=_suggest_form(c0_label=" ", c0_free_text="\nHIIT\nx")
+    ).text
+    assert 'data-term="High-Intensity Interval Training"' in html
+
+
+def test_nothing_to_look_up(client: TestClient) -> None:
+    html = client.post("/suggest?concept=0", data=_suggest_form(c0_label="", c0_free_text="")).text
+    assert "Type a label or a free-text term first" in html
+    assert "data-term" not in html
+
+
+def test_no_heading_found(client: TestClient) -> None:
+    html = client.post("/suggest?concept=0", data=_suggest_form(c0_label="blue light")).text
+    assert "No MeSH heading found for" in html
+    assert "blue light" in html
+
+
+def test_suggestion_error_is_shown_in_the_fragment(client: TestClient) -> None:
+    response = client.post("/suggest?concept=0", data=_suggest_form(c0_label="fail"))
+    assert response.status_code == 200
+    assert "mesh: HTTP 500: boom" in response.text
+
+
+def test_script_is_served(client: TestClient) -> None:
+    response = client.get("/static/app.js")
+    assert response.status_code == 200
+    assert "chip.dataset.target" in response.text

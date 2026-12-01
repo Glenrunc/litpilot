@@ -77,3 +77,13 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 details { margin: 0.5rem 0; }
 summary { cursor: pointer; font-weight: 600; }
 img.flow { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; margin: 0.5rem 0; }
+
+.suggestions:empty { display: none; }
+.suggestions { margin-top: 0.5rem; }
+.suggestion { border-top: 1px solid var(--line); padding: 0.4rem 0; }
+.chips { display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center; }
+button.chip { font-weight: 400; font-size: 0.85rem; padding: 0.15rem 0.6rem; border-radius: 999px; background: #fff; color: var(--accent); }
+button.chip.heading { font-weight: 600; }
+button.chip:disabled { border-color: var(--line); color: var(--muted); cursor: default; }
+button.chip:disabled::before { content: "✓ "; }
+p.scope { margin: 0.25rem 0; font-size: 0.85rem; }

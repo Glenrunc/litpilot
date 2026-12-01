@@ -10,6 +10,7 @@ from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
 from sysrev_search import __version__
@@ -22,9 +23,11 @@ from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.export import to_csv, to_ris
 from sysrev_search.domain.importers import ImportFormatError, parse_export
+from sysrev_search.domain.mesh import MeshSuggestion, free_text_synonyms
 from sysrev_search.domain.prisma import SearchReport, flow_svg, to_markdown
 from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.query import DATABASE_LABELS, build_all
+from sysrev_search.domain.sources import SourceError
 from sysrev_search.entrypoints.web.forms import (
     MAX_UPLOAD_BYTES,
     ProtocolFields,
@@ -163,6 +166,27 @@ def _redirect(url: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=303)
 
 
+def _lines(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+@dataclass(frozen=True)
+class SuggestionView:
+    suggestion: MeshSuggestion
+    heading_present: bool
+    synonyms: tuple[str, ...]
+
+
+def _suggestion_views(
+    suggestions: Sequence[MeshSuggestion], free_text: Sequence[str], mesh: Sequence[str]
+) -> list[SuggestionView]:
+    present = {heading.casefold() for heading in mesh}
+    return [
+        SuggestionView(s, s.heading.casefold() in present, free_text_synonyms(s, free_text))
+        for s in suggestions
+    ]
+
+
 # -------------------------------------------------------------------------- routes
 
 
@@ -181,6 +205,25 @@ async def protocol_form(request: Request, add: int = 0, remove: int = -1) -> HTM
         fields = fields.with_concept_removed(remove)
     action = form.get("_action", NEW_REVIEW_ACTION)
     return _render(request, "_protocol_form.html", fields=fields, action=action, error=None)
+
+
+@router.post("/suggest", response_class=HTMLResponse)
+async def suggest_terms(request: Request, concept: int) -> HTMLResponse:
+    """MeSH headings and synonyms for one concept of the form, looked up from its label."""
+    form = _text_fields(await request.form())
+    free_text = _lines(form.get(f"c{concept}_free_text", ""))
+    mesh = _lines(form.get(f"c{concept}_mesh", ""))
+    text = form.get(f"c{concept}_label", "").strip() or next(iter(free_text), "")
+    views: list[SuggestionView] = []
+    error = None
+    if text:
+        try:
+            suggestions = await run_in_threadpool(_deps(request).sources.suggester, text)
+            views = _suggestion_views(suggestions, free_text, mesh)
+        except SourceError as exc:
+            error = str(exc)
+    context = {"concept": concept, "text": text, "views": views, "error": error}
+    return _render(request, "_suggestions.html", **context)
 
 
 @router.post("/reviews", response_model=None)

@@ -11,6 +11,7 @@ import httpx
 from sysrev_search.adapters.clinicaltrials import search_clinicaltrials
 from sysrev_search.adapters.europepmc import search_europepmc
 from sysrev_search.adapters.http import Throttle
+from sysrev_search.adapters.mesh import MeshClient, suggest_mesh
 from sysrev_search.adapters.openalex import chase_openalex, search_openalex
 from sysrev_search.adapters.pubmed import PubMedClient, search_pubmed
 from sysrev_search.domain.api_queries import (
@@ -19,10 +20,11 @@ from sysrev_search.domain.api_queries import (
     build_openalex,
 )
 from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.review import Chaser, Searcher, Sources
+from sysrev_search.services.review import Chaser, Searcher, Sources, Suggester
 
 TIMEOUT = 60.0
 # OpenAlex allows 2 requests/s for searches with more than 5 boolean operators (most
@@ -45,7 +47,7 @@ def production_searchers() -> dict[str, Searcher]:
     def pubmed(protocol: Protocol) -> SourceResult:
         term = build_search(protocol, Database.PUBMED).query
         with httpx.Client(timeout=TIMEOUT) as client:
-            ncbi = PubMedClient(client, Throttle(0.11 if ncbi_key else 0.34), ncbi_key, ncbi_email)
+            ncbi = PubMedClient(client, Throttle(_ncbi_interval(ncbi_key)), ncbi_key, ncbi_email)
             return search_pubmed(term, ncbi, current_year=datetime.date.today().year)
 
     def europepmc(protocol: Protocol) -> SourceResult:
@@ -82,5 +84,21 @@ def production_chaser() -> Chaser:
     return chase
 
 
+def _ncbi_interval(api_key: str | None) -> float:
+    # NCBI allows 3 requests/s without an API key and 10/s with one.
+    return 0.11 if api_key else 0.34
+
+
+def production_suggester() -> Suggester:
+    ncbi_key, ncbi_email = _env("NCBI_API_KEY"), _env("NCBI_EMAIL")
+
+    def suggest(text: str) -> list[MeshSuggestion]:
+        with httpx.Client(timeout=TIMEOUT) as client:
+            mesh = MeshClient(client, Throttle(_ncbi_interval(ncbi_key)), ncbi_key, ncbi_email)
+            return suggest_mesh(text, mesh)
+
+    return suggest
+
+
 def production_sources() -> Sources:
-    return Sources(production_searchers(), production_chaser())
+    return Sources(production_searchers(), production_chaser(), production_suggester())

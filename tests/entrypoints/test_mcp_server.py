@@ -12,6 +12,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
@@ -59,6 +60,20 @@ def _failing(_: Protocol) -> SourceResult:
     raise SourceError("europepmc: HTTP 500: down")
 
 
+T2D = MeshSuggestion(
+    heading="Diabetes Mellitus, Type 2",
+    ui="D003924",
+    scope_note="A subclass of DIABETES MELLITUS.",
+    entry_terms=("Diabetes Mellitus, Adult-Onset", "NIDDM", "Type 2 Diabetes", "T2DM"),
+)
+
+
+def _suggest(text: str) -> list[MeshSuggestion]:
+    if text == "fail":
+        raise SourceError("mesh: HTTP 500: boom")
+    return [T2D] if text == "type 2 diabetes" else []
+
+
 def _chaser(seeds: Seeds) -> ChaseResult:
     seed = Record("seed", "W1", TITLE, doi="10.1/a")
     forward = (Record("forward", "W9", "A citing study title long enough to compare"),)
@@ -69,7 +84,7 @@ def _server() -> MCPServer:
     ids = iter(f"r{i}" for i in range(1, 50))
     store = ReviewStore(new_id=lambda: next(ids))
     searchers = {"pubmed": _pubmed, "openalex": _openalex, "europepmc": _failing}
-    return create_server(store, Sources(searchers, _chaser), now=lambda: NOON)
+    return create_server(store, Sources(searchers, _chaser, _suggest), now=lambda: NOON)
 
 
 async def _call(client: Client, tool: str, **arguments: object) -> dict[str, Any]:
@@ -88,11 +103,22 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_eight_tools_with_instructions() -> None:
+async def test_lists_the_nine_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
     assert names == list(TOOL_NAMES)
+    assert names == [
+        "suggest_terms",
+        "create_review",
+        "search_sources",
+        "import_export",
+        "deduplicate",
+        "export_records",
+        "chase_citations",
+        "prisma_report",
+        "check_known_studies",
+    ]
     assert instructions is not None
     assert instructions.startswith("Tools for the search phase of a systematic review.")
 
@@ -291,7 +317,7 @@ async def test_failed_chase_is_a_tool_error() -> None:
     def failing(_: Seeds) -> ChaseResult:
         raise SourceError("openalex: HTTP 500: boom")
 
-    server = create_server(ReviewStore(new_id=lambda: "r1"), Sources({}, failing))
+    server = create_server(ReviewStore(new_id=lambda: "r1"), Sources({}, failing, _suggest))
     async with Client(server) as client:
         await _call(client, "create_review", **PROTOCOL)
         message = await _error(client, "chase_citations", review_id="r1", identifiers=["10.1/a"])
@@ -377,7 +403,8 @@ def _many(_: Protocol) -> SourceResult:
 
 def _dated_server() -> MCPServer:
     store = ReviewStore(new_id=lambda: "r1")
-    return create_server(store, Sources({"pubmed": _many}, _chaser), now=lambda: OTHER_DAY)
+    sources = Sources({"pubmed": _many}, _chaser, _suggest)
+    return create_server(store, sources, now=lambda: OTHER_DAY)
 
 
 @pytest.mark.anyio
@@ -543,7 +570,7 @@ def test_main_keeps_existing_environment_over_env_file(
 
 def _tools() -> mcp_server.ReviewTools:
     tools = mcp_server.ReviewTools(
-        ReviewStore(new_id=lambda: "r1"), Sources({"pubmed": _many}, _chaser)
+        ReviewStore(new_id=lambda: "r1"), Sources({"pubmed": _many}, _chaser, _suggest)
     )
     tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
     tools.search_sources("r1")
@@ -583,7 +610,9 @@ async def test_main_uses_the_production_chaser(
     servers: list[MCPServer] = []
     monkeypatch.setattr(MCPServer, "run", lambda self, transport="stdio", **_: servers.append(self))
     real = mcp_server.production_sources()
-    monkeypatch.setattr(mcp_server, "production_sources", lambda: Sources(real.searchers, _chaser))
+    monkeypatch.setattr(
+        mcp_server, "production_sources", lambda: Sources(real.searchers, _chaser, real.suggester)
+    )
     mcp_server.main(tmp_path / "absent.env")
     async with Client(servers[0]) as client:
         created = await _call(client, "create_review", **PROTOCOL)
@@ -591,3 +620,43 @@ async def test_main_uses_the_production_chaser(
             client, "chase_citations", review_id=created["review_id"], identifiers=["10.1/a"]
         )
     assert (chased["seeds_found"], chased["notes"]) == (1, ["chase note"])
+
+
+# ------------------------------------------------------------- MeSH suggestions
+
+
+@pytest.mark.anyio
+async def test_suggest_terms_returns_headings_and_new_synonyms() -> None:
+    async with Client(_server()) as client:
+        result = await _call(
+            client, "suggest_terms", text="type 2 diabetes", existing_free_text=["t2dm"]
+        )
+    assert result == {
+        "text": "type 2 diabetes",
+        "suggestions": [
+            {
+                "heading": "Diabetes Mellitus, Type 2",
+                "ui": "D003924",
+                "scope_note": "A subclass of DIABETES MELLITUS.",
+                "free_text_synonyms": ["NIDDM", "Type 2 Diabetes"],
+            }
+        ],
+    }
+
+
+@pytest.mark.anyio
+async def test_suggest_terms_without_existing_terms_and_without_match() -> None:
+    async with Client(_server()) as client:
+        found = await _call(client, "suggest_terms", text="type 2 diabetes")
+        none = await _call(client, "suggest_terms", text="blue light lens")
+    assert found["suggestions"][0]["free_text_synonyms"] == ["NIDDM", "Type 2 Diabetes", "T2DM"]
+    assert none == {"text": "blue light lens", "suggestions": []}
+
+
+@pytest.mark.anyio
+async def test_suggest_terms_errors_are_tool_errors() -> None:
+    async with Client(_server()) as client:
+        failed = await _error(client, "suggest_terms", text="fail")
+        blank = await _error(client, "suggest_terms", text="  ")
+    assert failed == "Error executing tool suggest_terms: mesh: HTTP 500: boom"
+    assert blank == "Error executing tool suggest_terms: Give a concept or term to look up"

@@ -54,6 +54,10 @@
           <textarea name="c{{ i }}_emtree" rows="4" {% if i == 0 %}placeholder="non insulin dependent diabetes mellitus"{% endif %}>{{ c.emtree }}</textarea>
         </label>
       </div>
+      <button type="button" class="secondary small"
+              hx-post="/suggest?concept={{ i }}" hx-target="#suggestions-{{ i }}"
+              hx-include="closest form">Suggest MeSH &amp; synonyms</button>
+      <div id="suggestions-{{ i }}" class="suggestions" aria-live="polite"></div>
     </fieldset>
   {% endfor %}
   <button type="button" class="secondary"

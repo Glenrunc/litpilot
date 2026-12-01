@@ -14,22 +14,25 @@ from enum import StrEnum
 from sysrev_search.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
 from sysrev_search.domain.dedup import DedupResult, deduplicate
 from sysrev_search.domain.importers import ImportFormatError, detect_format, parse_export
+from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
 
 Searcher = Callable[[Protocol], SourceResult]
 Chaser = Callable[[Seeds], ChaseResult]
+Suggester = Callable[[str], list[MeshSuggestion]]
 Submit = Callable[[Callable[[], None]], object]
 Clock = Callable[[], datetime]
 
 
 @dataclass(frozen=True)
 class Sources:
-    """The external services a review uses: open-source searchers and citation search."""
+    """The external services a review uses: searchers, citation search, MeSH suggestions."""
 
     searchers: Mapping[str, Searcher]
     chaser: Chaser
+    suggester: Suggester
 
 
 def utc_now() -> datetime:
