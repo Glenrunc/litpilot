@@ -24,9 +24,12 @@ Zotero).
 2. **Get a search string for each database**, in that database's exact syntax.
    Licensed databases (Embase, Scopus, Web of Science, Cochrane) cannot be queried on
    your behalf: you paste the string, run it and export the results.
-3. **Search open sources directly**: OpenAlex, PubMed, Europe PMC and the ClinicalTrials.gov
-   trial registry (unpublished trials, PRISMA-S item 3).
+3. **Search open sources directly**: OpenAlex, PubMed, Europe PMC, Semantic Scholar, arXiv
+   (preprints in physics, computer science, quantitative biology and related fields) and
+   the ClinicalTrials.gov trial registry (unpublished trials, PRISMA-S item 3).
    PubMed searches beyond NCBI's 9,999-record limit are split by publication date.
+   arXiv matches word stems and cannot truncate reliably, so its notes ask you to add
+   full word forms.
 4. **Import the exports**: RIS, PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV.
 5. **Remove duplicates** across all sources, with a log of every merge.
 6. **Chase citations** backwards and forwards from the included studies (OpenAlex), keeping
@@ -44,6 +47,7 @@ Zotero).
 | Import of database exports (RIS, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
+| Direct search of Semantic Scholar and arXiv | Done |
 | Search of the ClinicalTrials.gov trial registry | Done |
 | Citation searching (backward and forward, via OpenAlex) | Done |
 | RIS / CSV export for screening tools | Done |
@@ -65,20 +69,22 @@ directory (copy `.env.example`; `.env` is never committed):
 | Variable | Effect |
 |---|---|
 | `OPENALEX_API_KEY` | Free key from [openalex.org](https://openalex.org/settings/api). Without it, OpenAlex searches stop at 100 results. |
+| `SEMANTIC_SCHOLAR_API_KEY` | Free key from [semanticscholar.org](https://www.semanticscholar.org/product/api). Without it, requests share a pool with every user without a key and are often refused at busy times. |
 | `NCBI_API_KEY` | Raises the PubMed and MeSH rate limit from 3 to 10 requests per second. |
 | `NCBI_EMAIL` | Contact address NCBI may use if your requests cause problems. Not sent unless set. |
 
 ### API keys are personal
 
-Each person uses their own free OpenAlex key; nobody needs yours.
+Each person uses their own free OpenAlex and Semantic Scholar keys; nobody needs yours.
 
 - **On your own computer**, put your key in `.env`. It stays on your machine.
-- **In the web interface**, each user can paste their key in the review page. It is kept
-  in their browser only, sent with each OpenAlex search and never stored or logged on the
-  server. When given, it replaces the server's `OPENALEX_API_KEY`.
-- **If you host the web interface for other people**, do not set `OPENALEX_API_KEY` (or
+- **In the web interface**, each user can paste their keys in the review page. They are
+  kept in their browser only, sent with each search and never stored or logged on the
+  server. When given, they replace the server's `OPENALEX_API_KEY` and
+  `SEMANTIC_SCHOLAR_API_KEY`.
+- **If you host the web interface for other people**, do not set these keys (or
   `NCBI_API_KEY`) on the server: every user without their own key would otherwise use
-  yours and spend its daily budget.
+  yours and spend its quota.
 
 ## Use it from Claude Code or Claude Desktop (MCP)
 
