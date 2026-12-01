@@ -15,9 +15,11 @@ from starlette.datastructures import FormData
 
 from sysrev_search import __version__
 from sysrev_search.domain.api_queries import (
+    build_arxiv,
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
+    build_semantic_scholar,
 )
 from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
 from sysrev_search.domain.dedup import MergedRecord
@@ -36,6 +38,7 @@ from sysrev_search.entrypoints.web.forms import (
 )
 from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
+    ApiKeys,
     Clock,
     NoSeedsError,
     Review,
@@ -58,6 +61,8 @@ SOURCE_LABELS = {
     "europepmc": "Europe PMC",
     "openalex": "OpenAlex",
     "clinicaltrials": "ClinicalTrials.gov",
+    "semanticscholar": "Semantic Scholar",
+    "arxiv": "arXiv",
 }
 SHOWN_RECORDS = 100
 
@@ -71,9 +76,9 @@ templates.env.globals |= {
 router = APIRouter()
 
 
-# Sources for the OpenAlex key a user gave, or None for the server's own settings.
-# Each user can bring their own free key; it is used for one request and never stored.
-SourcesFor = Callable[[str | None], Sources]
+# Sources for the API keys a user gave (None: the server's own settings). Each user can
+# bring their own free keys; they are used for one request and never stored.
+SourcesFor = Callable[[ApiKeys], Sources]
 
 
 @dataclass(frozen=True)
@@ -126,6 +131,8 @@ def _render_review(request: Request, review: Review, error: str | None = None) -
         openalex=build_openalex(review.protocol),
         europepmc=build_europepmc(review.protocol),
         clinicaltrials=build_clinicaltrials(review.protocol),
+        semanticscholar=build_semantic_scholar(review.protocol),
+        arxiv=build_arxiv(review.protocol),
         dedup=review.deduplicate(),
         candidates=review.chase_candidates(),
         error=error,
@@ -223,7 +230,7 @@ async def suggest_terms(request: Request, concept: int) -> HTMLResponse:
     error = None
     if text:
         try:
-            suggester = _deps(request).sources(None).suggester
+            suggester = _deps(request).sources(ApiKeys()).suggester
             suggestions = await run_in_threadpool(suggester, text)
             views = _suggestion_views(suggestions, free_text, mesh)
         except SourceError as exc:
@@ -288,11 +295,15 @@ async def download_protocol(request: Request, review_id: str) -> Response:
 
 @router.post("/reviews/{review_id}/search", response_class=HTMLResponse)
 async def run_search(
-    request: Request, review_id: str, openalex_key: Annotated[str, Form()] = ""
+    request: Request,
+    review_id: str,
+    openalex_key: Annotated[str, Form()] = "",
+    semantic_scholar_key: Annotated[str, Form()] = "",
 ) -> HTMLResponse:
     review = _review(request, review_id)
     deps = _deps(request)
-    searchers = deps.sources(openalex_key.strip() or None).searchers
+    keys = ApiKeys(openalex_key.strip() or None, semantic_scholar_key.strip() or None)
+    searchers = deps.sources(keys).searchers
     start_search(review, searchers, deps.submit, deps.now)
     return _render_status(request, review)
 
@@ -320,7 +331,7 @@ async def run_chase(
             records = parse_export(decode_upload(data), "included")
             seeds = seeds + seeds_from_records(records)
         deps = _deps(request)
-        chaser = deps.sources(openalex_key.strip() or None).chaser
+        chaser = deps.sources(ApiKeys(openalex=openalex_key.strip() or None)).chaser
         start_chase(review, seeds, chaser, deps.submit, deps.now)
     except (ImportFormatError, NoSeedsError) as exc:
         return _render_chase(request, review, str(exc))

@@ -214,3 +214,21 @@ def test_failed_registry_search_reports_the_generated_query() -> None:
     }
     [entry] = build_report(review, TODAY, "1").sources
     assert (entry.strategy, entry.kind) == (build_clinicaltrials(PROTOCOL).term, "register")
+
+
+def test_failed_semantic_scholar_and_arxiv_searches_report_their_generated_queries() -> None:
+    review = Review(id="r", protocol=PROTOCOL)
+    review.searches = {
+        "semanticscholar": SourceSearch(SearchStatus.FAILED, error="x", finished_at=DAY1),
+        "arxiv": SourceSearch(SearchStatus.FAILED, error="y", finished_at=DAY1),
+    }
+    s2, arxiv = build_report(review, TODAY, "1").sources
+    assert (s2.name, s2.strategy, s2.kind) == ("Semantic Scholar", "(T2DM)", "database")
+    assert s2.interface == (
+        "Semantic Scholar Graph API bulk search (title and abstract), searched by sysrev-search"
+    )
+    assert (arxiv.name, arxiv.kind) == ("arXiv", "database")
+    assert arxiv.strategy == (
+        "(ti:T2DM OR abs:T2DM) AND submittedDate:[201501010000 TO 999912312359]"
+    )
+    assert arxiv.interface == "arXiv API (title and abstract, stemmed), searched by sysrev-search"

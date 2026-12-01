@@ -1,7 +1,7 @@
 """Production wiring shared by the entry points: real HTTP clients and API keys.
 
-Environment (all optional): OPENALEX_API_KEY, NCBI_API_KEY, NCBI_EMAIL. An OpenAlex key
-given by a user (web interface) takes precedence over OPENALEX_API_KEY.
+Environment (all optional): OPENALEX_API_KEY, SEMANTIC_SCHOLAR_API_KEY, NCBI_API_KEY,
+NCBI_EMAIL. Keys given by a user (web interface) take precedence over the environment.
 """
 
 import datetime
@@ -9,23 +9,27 @@ import os
 
 import httpx
 
+from sysrev_search.adapters.arxiv import search_arxiv
 from sysrev_search.adapters.clinicaltrials import search_clinicaltrials
 from sysrev_search.adapters.europepmc import search_europepmc
 from sysrev_search.adapters.http import Throttle
 from sysrev_search.adapters.mesh import MeshClient, suggest_mesh
 from sysrev_search.adapters.openalex import chase_openalex, search_openalex
 from sysrev_search.adapters.pubmed import PubMedClient, search_pubmed
+from sysrev_search.adapters.semanticscholar import search_semantic_scholar
 from sysrev_search.domain.api_queries import (
+    build_arxiv,
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
+    build_semantic_scholar,
 )
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.review import Chaser, Searcher, Sources, Suggester
+from sysrev_search.services.review import ApiKeys, Chaser, Searcher, Sources, Suggester
 
 TIMEOUT = 60.0
 # OpenAlex allows 2 requests/s for searches with more than 5 boolean operators (most
@@ -35,14 +39,23 @@ OPENALEX_FILTER_INTERVAL = 0.05
 # ClinicalTrials.gov's rate limit is not stated in its API docs (not verified); stay
 # under about 50 requests a minute.
 CLINICALTRIALS_INTERVAL = 1.3
+# arXiv asks for one request every 3 seconds; Semantic Scholar allows 1 per second with
+# a key (requests without a key share a pool that is often saturated).
+ARXIV_INTERVAL = 3.0
+SEMANTIC_SCHOLAR_INTERVAL = 1.1
 
 
 def _env(name: str) -> str | None:
     return os.environ.get(name) or None
 
 
-def production_searchers(openalex_key: str | None = None) -> dict[str, Searcher]:
-    openalex_key = openalex_key or _env("OPENALEX_API_KEY")
+def _openalex_key(keys: ApiKeys | None) -> str | None:
+    return (keys and keys.openalex) or _env("OPENALEX_API_KEY")
+
+
+def production_searchers(keys: ApiKeys | None = None) -> dict[str, Searcher]:
+    openalex_key = _openalex_key(keys)
+    s2_key = (keys and keys.semantic_scholar) or _env("SEMANTIC_SCHOLAR_API_KEY")
     ncbi_key, ncbi_email = _env("NCBI_API_KEY"), _env("NCBI_EMAIL")
 
     def pubmed(protocol: Protocol) -> SourceResult:
@@ -66,16 +79,28 @@ def production_searchers(openalex_key: str | None = None) -> dict[str, Searcher]
             query = build_clinicaltrials(protocol)
             return search_clinicaltrials(query, client, Throttle(CLINICALTRIALS_INTERVAL))
 
+    def arxiv(protocol: Protocol) -> SourceResult:
+        with httpx.Client(timeout=TIMEOUT) as client:
+            return search_arxiv(build_arxiv(protocol), client, Throttle(ARXIV_INTERVAL))
+
+    def semanticscholar(protocol: Protocol) -> SourceResult:
+        with httpx.Client(timeout=TIMEOUT) as client:
+            query = build_semantic_scholar(protocol)
+            throttle = Throttle(SEMANTIC_SCHOLAR_INTERVAL)
+            return search_semantic_scholar(query, client, throttle, api_key=s2_key)
+
     return {
         "pubmed": pubmed,
         "europepmc": europepmc,
         "openalex": openalex,
         "clinicaltrials": clinicaltrials,
+        "semanticscholar": semanticscholar,
+        "arxiv": arxiv,
     }
 
 
-def production_chaser(openalex_key: str | None = None) -> Chaser:
-    openalex_key = openalex_key or _env("OPENALEX_API_KEY")
+def production_chaser(keys: ApiKeys | None = None) -> Chaser:
+    openalex_key = _openalex_key(keys)
 
     def chase(seeds: Seeds) -> ChaseResult:
         with httpx.Client(timeout=TIMEOUT) as client:
@@ -101,10 +126,6 @@ def production_suggester() -> Suggester:
     return suggest
 
 
-def production_sources(openalex_key: str | None = None) -> Sources:
-    """Real sources; openalex_key (a user's own key) overrides OPENALEX_API_KEY."""
-    return Sources(
-        production_searchers(openalex_key),
-        production_chaser(openalex_key),
-        production_suggester(),
-    )
+def production_sources(keys: ApiKeys | None = None) -> Sources:
+    """Real sources; a user's own keys override the environment's."""
+    return Sources(production_searchers(keys), production_chaser(keys), production_suggester())

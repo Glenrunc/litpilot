@@ -63,13 +63,29 @@ filter: {{ openalex.filter }}{% endif %}</pre>
     <pre>{{ clinicaltrials.term or "(no searchable term)" }}{% if clinicaltrials.filter %}
 filter: {{ clinicaltrials.filter }}{% endif %}</pre>
     {% if clinicaltrials.notes %}<ul class="notes">{% for n in clinicaltrials.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+    <p><strong>Semantic Scholar</strong> (title and abstract):</p>
+    <pre>{{ semanticscholar.query }}{% if semanticscholar.year %}
+year: {{ semanticscholar.year }}{% endif %}</pre>
+    {% if semanticscholar.notes %}<ul class="notes">{% for n in semanticscholar.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+    <p><strong>arXiv</strong> (title and abstract, preprints):</p>
+    <pre>{{ arxiv.search_query }}</pre>
+    {% if arxiv.notes %}<ul class="notes">{% for n in arxiv.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
   </details>
-  <label class="key">Your OpenAlex API key (optional)
-    <input type="password" id="openalex-key" name="openalex_key" autocomplete="off"
-           spellcheck="false" placeholder="free from openalex.org/settings/api">
-  </label>
-  <p class="hint">Without a key, OpenAlex stops at 100 results. Your key is remembered in
-    this browser only, sent with each OpenAlex search and never stored on the server.</p>
+  <div class="row">
+    <label class="key">Your OpenAlex API key (optional)
+      <input type="password" id="openalex-key" name="openalex_key" autocomplete="off"
+             spellcheck="false" data-remember="openalex_key"
+             placeholder="free from openalex.org/settings/api">
+    </label>
+    <label class="key">Your Semantic Scholar API key (optional)
+      <input type="password" id="semantic-scholar-key" name="semantic_scholar_key"
+             autocomplete="off" spellcheck="false" data-remember="semantic_scholar_key"
+             placeholder="free from semanticscholar.org/product/api">
+    </label>
+  </div>
+  <p class="hint">Without a key, OpenAlex stops at 100 results and Semantic Scholar often
+    refuses requests at busy times. Your keys are remembered in this browser only, sent
+    with each search and never stored on the server.</p>
   {% include "_search_status.html" %}
 </section>
 

@@ -8,9 +8,11 @@ import pytest
 from sysrev_search.adapters.http import Throttle
 from sysrev_search.adapters.mesh import MeshClient
 from sysrev_search.domain.api_queries import (
+    build_arxiv,
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
+    build_semantic_scholar,
 )
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.mesh import MeshSuggestion
@@ -18,6 +20,7 @@ from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.entrypoints import production as main
+from sysrev_search.services.review import ApiKeys
 
 PROTOCOL = Protocol(
     title="t",
@@ -25,6 +28,7 @@ PROTOCOL = Protocol(
     concepts=(Concept(element="Context", label="c", free_text=("hospital*",)),),
 )
 RESULT = SourceResult("x", "q", 0, ())
+SIX_SOURCES = ["pubmed", "europepmc", "openalex", "clinicaltrials", "semanticscholar", "arxiv"]
 
 
 @pytest.fixture
@@ -38,7 +42,15 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
 
         return record
 
-    for name in ("search_pubmed", "search_europepmc", "search_openalex", "search_clinicaltrials"):
+    names = (
+        "search_pubmed",
+        "search_europepmc",
+        "search_openalex",
+        "search_clinicaltrials",
+        "search_semantic_scholar",
+        "search_arxiv",
+    )
+    for name in names:
         monkeypatch.setattr(main, name, spy(name))
     return seen
 
@@ -49,9 +61,10 @@ def test_searchers_are_wired_with_queries_and_keys(
     monkeypatch.setenv("OPENALEX_API_KEY", "oa-key")
     monkeypatch.setenv("NCBI_API_KEY", "ncbi-key")
     monkeypatch.setenv("NCBI_EMAIL", "me@example.org")
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_API_KEY", "s2-key")
     searchers = main.production_searchers()
-    assert list(searchers) == ["pubmed", "europepmc", "openalex", "clinicaltrials"]
-    assert [searchers[name](PROTOCOL) for name in searchers] == [RESULT] * 4
+    assert list(searchers) == SIX_SOURCES
+    assert [searchers[name](PROTOCOL) for name in searchers] == [RESULT] * 6
 
     pubmed = calls["search_pubmed"]
     term, client = pubmed["args"]
@@ -73,15 +86,27 @@ def test_searchers_are_wired_with_queries_and_keys(
     # The rate limit is undocumented: stay under about 50 requests a minute.
     assert (query, throttle.min_interval) == (build_clinicaltrials(PROTOCOL), 1.3)
 
+    s2 = calls["search_semantic_scholar"]
+    query, _, throttle = s2["args"]
+    # 1 request per second with a key.
+    assert (query, throttle.min_interval) == (build_semantic_scholar(PROTOCOL), 1.1)
+    assert s2["kwargs"] == {"api_key": "s2-key"}
+
+    query, _, throttle = calls["search_arxiv"]["args"]
+    # arXiv asks for one request every 3 seconds.
+    assert (query, throttle.min_interval) == (build_arxiv(PROTOCOL), 3.0)
+
 
 def test_missing_keys_use_slower_ncbi_rate_and_no_openalex_key(
     monkeypatch: pytest.MonkeyPatch, calls: dict[str, dict[str, Any]]
 ) -> None:
-    for name in ("OPENALEX_API_KEY", "NCBI_API_KEY", "NCBI_EMAIL"):
+    for name in ("OPENALEX_API_KEY", "NCBI_API_KEY", "NCBI_EMAIL", "SEMANTIC_SCHOLAR_API_KEY"):
         monkeypatch.setenv(name, "")
     searchers = main.production_searchers()
     searchers["pubmed"](PROTOCOL)
     searchers["openalex"](PROTOCOL)
+    searchers["semanticscholar"](PROTOCOL)
+    assert calls["search_semantic_scholar"]["kwargs"] == {"api_key": None}
     client = calls["search_pubmed"]["args"][1]
     assert (client.identity, client.throttle.min_interval) == ({"tool": "sysrev-search"}, 0.34)
     assert calls["search_openalex"]["kwargs"] == {"api_key": None}
@@ -98,7 +123,9 @@ def test_clients_have_timeout_and_openalex_throttle(
     europepmc_http = calls["search_europepmc"]["args"][1]
     openalex_query, openalex_http, openalex_throttle = calls["search_openalex"]["args"]
     registry_http = calls["search_clinicaltrials"]["args"][1]
-    for http in (pubmed_http, europepmc_http, openalex_http, registry_http):
+    s2_http = calls["search_semantic_scholar"]["args"][1]
+    arxiv_http = calls["search_arxiv"]["args"][1]
+    for http in (pubmed_http, europepmc_http, openalex_http, registry_http, s2_http, arxiv_http):
         assert isinstance(http, httpx.Client)
         assert http.timeout == httpx.Timeout(60.0)
     # 2 searches/s allowed when a query has more than 5 boolean operators.
@@ -166,7 +193,7 @@ def test_production_sources_bundle_the_searchers_chaser_and_suggester(
     monkeypatch.setattr(main, "suggest_mesh", lambda text, mesh: [text])
     monkeypatch.setattr(main, "chase_openalex", lambda *args, **kwargs: "chased")
     sources = main.production_sources()
-    assert list(sources.searchers) == ["pubmed", "europepmc", "openalex", "clinicaltrials"]
+    assert list(sources.searchers) == SIX_SOURCES
     assert sources.chaser(Seeds(dois=("10.1/a",))) == "chased"
     assert sources.suggester("x") == ["x"]
 
@@ -177,7 +204,7 @@ def test_a_user_key_overrides_the_server_key(
     chased: list[object] = []
     monkeypatch.setattr(main, "chase_openalex", lambda *a, **kw: chased.append(kw["api_key"]))
     monkeypatch.setenv("OPENALEX_API_KEY", "server-key")
-    user = main.production_sources("user-key")
+    user = main.production_sources(ApiKeys(openalex="user-key"))
     user.searchers["openalex"](PROTOCOL)
     assert calls["search_openalex"]["kwargs"] == {"api_key": "user-key"}
     user.chaser(Seeds(dois=("10.1/a",)))
@@ -186,3 +213,15 @@ def test_a_user_key_overrides_the_server_key(
     server.chaser(Seeds(dois=("10.1/a",)))
     assert chased == ["user-key", "server-key"]
     assert calls["search_openalex"]["kwargs"] == {"api_key": "server-key"}
+
+
+def test_a_user_semantic_scholar_key_overrides_the_server_key(
+    monkeypatch: pytest.MonkeyPatch, calls: dict[str, dict[str, Any]]
+) -> None:
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_API_KEY", "server-key")
+    main.production_sources(ApiKeys(semantic_scholar="user-key")).searchers["semanticscholar"](
+        PROTOCOL
+    )
+    assert calls["search_semantic_scholar"]["kwargs"] == {"api_key": "user-key"}
+    main.production_sources(ApiKeys(openalex="other")).searchers["semanticscholar"](PROTOCOL)
+    assert calls["search_semantic_scholar"]["kwargs"] == {"api_key": "server-key"}

@@ -27,6 +27,14 @@ Clock = Callable[[], datetime]
 
 
 @dataclass(frozen=True)
+class ApiKeys:
+    """A user's own API keys; None means the server's settings, if any."""
+
+    openalex: str | None = None
+    semantic_scholar: str | None = None
+
+
+@dataclass(frozen=True)
 class Sources:
     """The external services a review uses: searchers, citation search, MeSH suggestions."""
 

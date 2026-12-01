@@ -17,9 +17,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from sysrev_search import __version__
 from sysrev_search.domain.api_queries import (
+    build_arxiv,
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
+    build_semantic_scholar,
 )
 from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
 from sysrev_search.domain.dedup import MergedRecord
@@ -55,7 +57,8 @@ Typical workflow:
 1. create_review: describe the question (PICO, PCC or SPIDER concepts with free-text
    synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
    Embase, Scopus, Web of Science and Cochrane, to run in those databases.
-2. search_sources: searches PubMed, Europe PMC, OpenAlex and ClinicalTrials.gov directly.
+2. search_sources: searches PubMed, Europe PMC, OpenAlex, ClinicalTrials.gov, Semantic
+   Scholar and arXiv directly (choose the sources that fit the topic).
 3. import_export: imports exports the user downloaded from licensed databases.
 4. deduplicate, then export_records to a .ris or .csv file for Rayyan, Covidence or Zotero.
 5. After screening, chase_citations from the included studies, then export_records with
@@ -189,6 +192,7 @@ class ReviewTools:
         openalex = build_openalex(protocol)
         europepmc = build_europepmc(protocol)
         registry = build_clinicaltrials(protocol)
+        semantic_scholar = build_semantic_scholar(protocol)
         return {
             "review_id": review.id,
             "search_strings": [
@@ -199,14 +203,21 @@ class ReviewTools:
                 "openalex": {"search": openalex.search, "filter": openalex.filter},
                 "europepmc": {"query": europepmc.query},
                 "clinicaltrials": {"term": registry.term, "filter": registry.filter},
+                "semanticscholar": {
+                    "query": semantic_scholar.query,
+                    "year": semantic_scholar.year,
+                },
+                "arxiv": {"search_query": build_arxiv(protocol).search_query},
             },
         }
 
     def search_sources(self, review_id: str, sources: list[str] | None = None) -> dict[str, Any]:
         """Search the open sources directly and report what each returned.
 
-        sources defaults to all of: pubmed, europepmc, openalex, clinicaltrials. Replaces
-        earlier search results of this review. Can take several minutes.
+        sources defaults to all of: pubmed, europepmc, openalex, clinicaltrials,
+        semanticscholar, arxiv (arXiv covers preprints in physics, computer science,
+        quantitative biology and related fields). Replaces earlier search results of
+        this review. Can take several minutes.
         """
         review = self._review(review_id)
         names = sources or list(self.searchers)

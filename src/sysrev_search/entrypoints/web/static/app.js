@@ -14,21 +14,22 @@ document.addEventListener("click", (event) => {
   chip.disabled = true;
 });
 
-// The user's own OpenAlex key: kept in this browser only (localStorage), never on the
-// server, which receives it with each search and forgets it afterwards.
+// The user's own API keys: kept in this browser only (localStorage), never on the
+// server, which receives them with each search and forgets them afterwards.
 document.addEventListener("DOMContentLoaded", () => {
-  const field = document.getElementById("openalex-key");
-  if (!field) return;
-  try {
-    field.value = localStorage.getItem("openalex_key") || "";
-  } catch {
-    // Storage blocked (private window): the user types the key each time.
-  }
-  field.addEventListener("input", () => {
+  for (const field of document.querySelectorAll("input[data-remember]")) {
+    const name = field.dataset.remember;
     try {
-      localStorage.setItem("openalex_key", field.value.trim());
+      field.value = localStorage.getItem(name) || "";
     } catch {
-      // Storage blocked: the key still goes with this page's searches.
+      // Storage blocked (private window): the user types the key each time.
     }
-  });
+    field.addEventListener("input", () => {
+      try {
+        localStorage.setItem(name, field.value.trim());
+      } catch {
+        // Storage blocked: the key still goes with this page's searches.
+      }
+    });
+  }
 });

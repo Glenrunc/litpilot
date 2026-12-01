@@ -21,8 +21,8 @@
   {% endif %}
   {% if not review.searching %}
     <button class="primary" hx-post="/reviews/{{ review.id }}/search"
-            hx-target="#search-status" hx-swap="outerHTML" hx-include="#openalex-key">
-      {% if review.searches %}Search again{% else %}Search PubMed, Europe PMC, OpenAlex and ClinicalTrials.gov{% endif %}
+            hx-target="#search-status" hx-swap="outerHTML" hx-include="#openalex-key, #semantic-scholar-key">
+      {% if review.searches %}Search again{% else %}Search the open sources{% endif %}
     </button>
   {% else %}
     <p class="muted">Searching… this can take a few minutes for large result sets.</p>

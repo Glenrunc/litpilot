@@ -449,6 +449,11 @@ async def test_server_name_limits_and_full_open_source_queries() -> None:
             "T2DM) AND (HIIT)",
             "filter": "AREA[StudyFirstPostDate]RANGE[2015-01-01,2020-12-31]",
         },
+        "semanticscholar": {"query": '("type 2 diabetes" | T2DM) + (HIIT)', "year": "2015-2020"},
+        "arxiv": {
+            "search_query": '(ti:"type 2 diabetes" OR abs:"type 2 diabetes" OR ti:T2DM OR '
+            "abs:T2DM) AND (ti:HIIT OR abs:HIIT) AND submittedDate:[201501010000 TO 202012312359]"
+        },
     }
 
 
@@ -550,7 +555,10 @@ async def test_main_wires_a_working_store_and_the_production_sources(
         sources = await _error(
             client, "search_sources", review_id=created["review_id"], sources=["x"]
         )
-    assert "choose from ['pubmed', 'europepmc', 'openalex', 'clinicaltrials']" in sources
+    assert (
+        "choose from ['pubmed', 'europepmc', 'openalex', 'clinicaltrials', "
+        "'semanticscholar', 'arxiv']" in sources
+    )
 
 
 def test_main_keeps_existing_environment_over_env_file(

@@ -15,7 +15,7 @@ from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
 from sysrev_search.entrypoints.web.app import create_app
-from sysrev_search.services.review import ReviewStore, Searcher, Sources
+from sysrev_search.services.review import ApiKeys, ReviewStore, Searcher, Sources
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 TITLE = "Supervised exercise training in adults with type 2 diabetes"
@@ -79,7 +79,7 @@ def _chaser(seeds: Seeds) -> ChaseResult:
     return ChaseResult((seed,), unresolved, backward, forward, ("a chase note",))
 
 
-def _fixed(sources: Sources) -> Callable[[str | None], Sources]:
+def _fixed(sources: Sources) -> Callable[[ApiKeys], Sources]:
     """The same sources whatever OpenAlex key the user gives."""
     return lambda _key: sources
 
@@ -526,7 +526,11 @@ def test_review_page_shows_registry_query_and_search_button(client: TestClient) 
     page = client.get(_create(client)).text
     assert "<strong>ClinicalTrials.gov</strong> (trial registry, all fields)" in page
     assert "AREA[ConditionMeshTerm]&#34;Diabetes Mellitus, Type 2&#34;" in page
-    assert "Search PubMed, Europe PMC, OpenAlex and ClinicalTrials.gov" in page
+    assert "Search the open sources" in page
+    assert "<strong>Semantic Scholar</strong> (title and abstract)" in page
+    assert "<strong>arXiv</strong> (title and abstract, preprints)" in page
+    assert "(&#34;type 2 diabetes&#34; | T2DM) + (HIIT)" in page
+    assert "(ti:HIIT OR abs:HIIT)" in page
 
 
 def test_review_page_shows_placeholder_when_registry_query_is_empty(client: TestClient) -> None:
@@ -619,9 +623,9 @@ class KeyedSources:
     """Records the OpenAlex key each request asked for."""
 
     def __init__(self) -> None:
-        self.keys: list[str | None] = []
+        self.keys: list[ApiKeys] = []
 
-    def __call__(self, key: str | None) -> Sources:
+    def __call__(self, key: ApiKeys) -> Sources:
         self.keys.append(key)
         return Sources({"openalex": _searcher("openalex", "1")}, _chaser, _suggest)
 
@@ -629,22 +633,28 @@ class KeyedSources:
 def test_review_page_has_a_key_field_sent_with_search_and_chase(client: TestClient) -> None:
     page = client.get(_create(client)).text
     assert '<input type="password" id="openalex-key" name="openalex_key"' in page
-    assert page.count('hx-include="#openalex-key"') == 2
+    assert 'id="semantic-scholar-key" name="semantic_scholar_key"' in page
+    assert 'hx-include="#openalex-key, #semantic-scholar-key"' in page
+    assert 'hx-encoding="multipart/form-data" hx-include="#openalex-key"' in page
 
 
 def test_search_and_chase_use_the_key_the_user_gave(store: ReviewStore) -> None:
     keyed = KeyedSources()
     with TestClient(create_app(store, keyed, _run_now)) as test_client:
         url = _create(test_client)
-        searched = test_client.post(f"{url}/search", data={"openalex_key": " user-key "})
+        searched = test_client.post(
+            f"{url}/search",
+            data={"openalex_key": " user-key ", "semantic_scholar_key": "s2-user-key"},
+        )
         chased = test_client.post(
             f"{url}/chase", data={"seeds_text": "10.1/1", "openalex_key": "user-key"}
         )
         page = test_client.get(url).text
-    assert keyed.keys == ["user-key", "user-key"]
+    assert keyed.keys == [ApiKeys("user-key", "s2-user-key"), ApiKeys(openalex="user-key")]
     # The key is never sent back to the browser nor kept with the review.
     for html in (searched.text, chased.text, page):
         assert "user-key" not in html
+        assert "s2-user-key" not in html
     review = store.get("r1")
     assert review is not None
     assert "user-key" not in json.dumps(review.protocol.to_dict())
@@ -658,9 +668,9 @@ def test_blank_key_falls_back_to_the_server_settings(store: ReviewStore) -> None
         test_client.post(f"{url}/search")
         test_client.post(f"{url}/chase", data={"seeds_text": "10.1/1"})
         test_client.post("/suggest?concept=0", data=FORM)
-    assert keyed.keys == [None, None, None, None]
+    assert keyed.keys == [ApiKeys()] * 4
 
 
 def test_script_remembers_the_key_in_this_browser_only(client: TestClient) -> None:
     script = client.get("/static/app.js").text
-    assert 'localStorage.setItem("openalex_key"' in script
+    assert "localStorage.setItem(name, field.value.trim())" in script

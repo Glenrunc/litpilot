@@ -3,9 +3,11 @@
 from datetime import date
 
 from sysrev_search.domain.api_queries import (
+    build_arxiv,
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
+    build_semantic_scholar,
 )
 from sysrev_search.domain.prisma import REGISTER, CitationEntry, SearchReport, SourceEntry
 from sysrev_search.domain.query import DATABASE_LABELS, Database, build_search
@@ -21,6 +23,14 @@ DIRECT_SOURCES = {
     "clinicaltrials": (
         "ClinicalTrials.gov",
         "ClinicalTrials.gov API v2 (all fields), searched by sysrev-search",
+    ),
+    "semanticscholar": (
+        "Semantic Scholar",
+        "Semantic Scholar Graph API bulk search (title and abstract), searched by sysrev-search",
+    ),
+    "arxiv": (
+        "arXiv",
+        "arXiv API (title and abstract, stemmed), searched by sysrev-search",
     ),
 }
 REGISTER_SOURCES = frozenset({"clinicaltrials"})
@@ -60,6 +70,10 @@ def _direct_strategy(name: str, review: Review) -> str:
         return build_europepmc(protocol).query
     if name == "clinicaltrials":
         return build_clinicaltrials(protocol).term
+    if name == "semanticscholar":
+        return build_semantic_scholar(protocol).query
+    if name == "arxiv":
+        return build_arxiv(protocol).search_query
     return build_search(protocol, Database.PUBMED).query
 
 
