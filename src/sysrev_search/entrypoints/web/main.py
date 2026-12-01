@@ -10,11 +10,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
+from sysrev_search.adapters.clinicaltrials import search_clinicaltrials
 from sysrev_search.adapters.europepmc import search_europepmc
 from sysrev_search.adapters.http import Throttle
 from sysrev_search.adapters.openalex import chase_openalex, search_openalex
 from sysrev_search.adapters.pubmed import PubMedClient, search_pubmed
-from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.api_queries import (
+    build_clinicaltrials,
+    build_europepmc,
+    build_openalex,
+)
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.query import Database, build_search
@@ -27,6 +32,9 @@ TIMEOUT = 60.0
 # protocols) and 30/s for filter-only requests such as citation searching.
 OPENALEX_SEARCH_INTERVAL = 0.5
 OPENALEX_FILTER_INTERVAL = 0.05
+# ClinicalTrials.gov's rate limit is not stated in its API docs (not verified); stay
+# under about 50 requests a minute.
+CLINICALTRIALS_INTERVAL = 1.3
 
 
 def _env(name: str) -> str | None:
@@ -53,7 +61,17 @@ def production_searchers() -> dict[str, Searcher]:
             throttle = Throttle(OPENALEX_SEARCH_INTERVAL)
             return search_openalex(query, client, throttle, api_key=openalex_key)
 
-    return {"pubmed": pubmed, "europepmc": europepmc, "openalex": openalex}
+    def clinicaltrials(protocol: Protocol) -> SourceResult:
+        with httpx.Client(timeout=TIMEOUT) as client:
+            query = build_clinicaltrials(protocol)
+            return search_clinicaltrials(query, client, Throttle(CLINICALTRIALS_INTERVAL))
+
+    return {
+        "pubmed": pubmed,
+        "europepmc": europepmc,
+        "openalex": openalex,
+        "clinicaltrials": clinicaltrials,
+    }
 
 
 def production_chaser() -> Chaser:

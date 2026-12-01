@@ -13,6 +13,7 @@ from xml.sax.saxutils import escape
 from sysrev_search.domain.protocol import Limits
 
 TO_COMPLETE = "[to complete]"
+REGISTER = "register"
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class SourceEntry:
     hits: int | None = None  # hits reported by the source, when known
     strategy_note: str | None = None
     notes: tuple[str, ...] = ()
+    kind: str = "database"  # or REGISTER for trial registries (PRISMA-S item 3)
 
 
 @dataclass(frozen=True)
@@ -80,8 +82,23 @@ def _sources_table(report: SearchReport) -> list[str]:
         f"| {s.name} | {s.interface} | {_day(s.searched_on)} | "
         f"{'—' if s.hits is None else s.hits} | {s.records} |"
         for s in report.sources
+        if s.kind != REGISTER
     ]
     return lines
+
+
+def _registries_text(report: SearchReport) -> str:
+    registers = [s for s in report.sources if s.kind == REGISTER]
+    if not registers:
+        return f"{TO_COMPLETE} (none searched with sysrev-search)."
+    searched = "; ".join(
+        f"{s.name} ({s.interface}), searched on {_day(s.searched_on)}: {s.records} records"
+        for s in registers
+    )
+    return (
+        f"{searched}. Strategies are listed under item 8. {TO_COMPLETE} for any other "
+        "register (e.g. WHO ICTRP)."
+    )
 
 
 def _citation_text(citations: CitationEntry | None) -> str:
@@ -148,7 +165,7 @@ def to_markdown(report: SearchReport) -> str:
         "**2. Multi-database searching.** Each database above was searched separately. "
         f"{TO_COMPLETE} if a platform searched several databases at once (e.g. Ovid).",
         "",
-        f"**3. Study registries.** {TO_COMPLETE} (none searched with sysrev-search).",
+        f"**3. Study registries.** {_registries_text(report)}",
         "",
         f"**4. Online resources and browsing.** {TO_COMPLETE}",
         "",
@@ -237,10 +254,15 @@ def _column(x: int, boxes: list[list[str]]) -> tuple[str, int]:
     return "".join(parts), y
 
 
+def _origin(report: SearchReport) -> str:
+    has_register = any(s.kind == REGISTER for s in report.sources)
+    return "databases and registers" if has_register else "databases"
+
+
 def flow_svg(report: SearchReport) -> str:
     """Identification stage of the PRISMA 2020 flow diagram, as standalone SVG."""
     databases = [
-        f"Records identified from databases (n = {sum(report.identified.values())})",
+        f"Records identified from {_origin(report)} (n = {sum(report.identified.values())})",
         *(f"    {name} (n = {n})" for name, n in report.identified.items()),
     ]
     left, left_bottom = _column(

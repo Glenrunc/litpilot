@@ -13,7 +13,11 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import FormData
 
 from sysrev_search import __version__
-from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.api_queries import (
+    build_clinicaltrials,
+    build_europepmc,
+    build_openalex,
+)
 from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.export import to_csv, to_ris
@@ -47,7 +51,12 @@ from sysrev_search.services.review import (
 HERE = Path(__file__).parent
 NEW_REVIEW_ACTION = "/reviews"
 IMPORT_SOURCES = ("embase", "scopus", "wos", "cochrane", "pubmed", "psycinfo", "cinahl", "other")
-SOURCE_LABELS = {"pubmed": "PubMed", "europepmc": "Europe PMC", "openalex": "OpenAlex"}
+SOURCE_LABELS = {
+    "pubmed": "PubMed",
+    "europepmc": "Europe PMC",
+    "openalex": "OpenAlex",
+    "clinicaltrials": "ClinicalTrials.gov",
+}
 SHOWN_RECORDS = 100
 
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -114,6 +123,7 @@ def _render_review(request: Request, review: Review, error: str | None = None) -
         strings=build_all(review.protocol),
         openalex=build_openalex(review.protocol),
         europepmc=build_europepmc(review.protocol),
+        clinicaltrials=build_clinicaltrials(review.protocol),
         dedup=review.deduplicate(),
         candidates=review.chase_candidates(),
         error=error,

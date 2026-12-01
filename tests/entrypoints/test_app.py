@@ -484,3 +484,18 @@ def test_report_of_empty_review(client: TestClient) -> None:
 def test_report_of_unknown_review_is_404(client: TestClient) -> None:
     assert client.get("/reviews/nope/report.md").status_code == 404
     assert client.get("/reviews/nope/prisma.svg").status_code == 404
+
+
+def test_review_page_shows_registry_query_and_search_button(client: TestClient) -> None:
+    page = client.get(_create(client)).text
+    assert "<strong>ClinicalTrials.gov</strong> (trial registry, all fields)" in page
+    assert "AREA[ConditionMeshTerm]&#34;Diabetes Mellitus, Type 2&#34;" in page
+    assert "Search PubMed, Europe PMC, OpenAlex and ClinicalTrials.gov" in page
+
+
+def test_review_page_shows_placeholder_when_registry_query_is_empty(client: TestClient) -> None:
+    form = {**FORM, "c0_free_text": "diabet*", "c0_mesh": "", "c1_free_text": "hiit*"}
+    page = client.get(
+        client.post("/reviews", data=form, follow_redirects=False).headers["location"]
+    ).text
+    assert "(no searchable term)" in page

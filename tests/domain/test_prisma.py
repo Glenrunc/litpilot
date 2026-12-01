@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from sysrev_search.domain.prisma import (
+    REGISTER,
     TO_COMPLETE,
     CitationEntry,
     SearchReport,
@@ -259,3 +260,46 @@ def test_flow_svg_headings_are_adjacent_elements() -> None:
         '<text x="400" y="30" font-weight="bold">Identification via other methods</text>'
         '<rect x="20" y="50"'
     ) in flow_svg(_report())
+
+
+# ------------------------------------------------------------------- registers
+
+REGISTRY = SourceEntry(
+    name="ClinicalTrials.gov",
+    interface="ClinicalTrials.gov API v2",
+    strategy="(HIIT)",
+    searched_on=date(2026, 12, 1),
+    records=99,
+    hits=99,
+    kind=REGISTER,
+)
+
+
+def test_registers_are_reported_under_item_3_not_item_1() -> None:
+    text = to_markdown(_report(sources=(PUBMED, REGISTRY)))
+    item_1 = text[text.index("**1. ") : text.index("**2. ")]
+    assert "ClinicalTrials.gov" not in item_1
+    assert (
+        "**3. Study registries.** ClinicalTrials.gov (ClinicalTrials.gov API v2), searched on "
+        "2026-12-01: 99 records. Strategies are listed under item 8. [to complete] for any "
+        "other register (e.g. WHO ICTRP)." in text
+    )
+    assert "#### ClinicalTrials.gov\n\n```text\n(HIIT)\n```" in text
+    assert "ClinicalTrials.gov: 2026-12-01" in text
+
+
+def test_flow_diagram_names_registers_when_one_was_searched() -> None:
+    texts = [t for _, t in _texts(flow_svg(_report(sources=(PUBMED, REGISTRY))))]
+    assert "Records identified from databases and registers (n = 261)" in texts
+    assert "Records identified from databases (n = 261)" in [
+        t for _, t in _texts(flow_svg(_report()))
+    ]
+
+
+def test_several_registers_are_listed_in_item_3() -> None:
+    other = dataclasses.replace(REGISTRY, name="ISRCTN", interface="ISRCTN export", records=3)
+    text = to_markdown(_report(sources=(PUBMED, REGISTRY, other)))
+    assert (
+        "2026-12-01: 99 records; ISRCTN (ISRCTN export), searched on 2026-12-01: 3 records. "
+        in text
+    )

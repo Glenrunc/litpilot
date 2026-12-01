@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime
 
-from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.api_queries import build_clinicaltrials, build_europepmc, build_openalex
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.prisma import CitationEntry, SourceEntry
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
@@ -185,3 +185,32 @@ def test_finished_search_without_result_or_error_has_no_notes() -> None:
     review.searches = {"pubmed": SourceSearch(SearchStatus.DONE, finished_at=DAY1)}
     [entry] = build_report(review, TODAY, "1").sources
     assert (entry.records, entry.notes) == (0, ())
+
+
+def test_registry_search_is_reported_as_a_register() -> None:
+    review = Review(id="r", protocol=PROTOCOL)
+    result = SourceResult("clinicaltrials", "(T2DM)", 4, (Record("clinicaltrials", "NCT1", "t"),))
+    review.searches = {
+        "clinicaltrials": SourceSearch(SearchStatus.DONE, result, finished_at=DAY1),
+        "pubmed": SourceSearch(
+            SearchStatus.DONE, SourceResult("pubmed", "q", 0, ()), finished_at=DAY1
+        ),
+    }
+    registry, pubmed = build_report(review, TODAY, "1").sources
+    assert (registry.name, registry.interface, registry.kind, registry.hits, registry.records) == (
+        "ClinicalTrials.gov",
+        "ClinicalTrials.gov API v2 (all fields), searched by sysrev-search",
+        "register",
+        4,
+        1,
+    )
+    assert pubmed.kind == "database"
+
+
+def test_failed_registry_search_reports_the_generated_query() -> None:
+    review = Review(id="r", protocol=PROTOCOL)
+    review.searches = {
+        "clinicaltrials": SourceSearch(SearchStatus.FAILED, error="x", finished_at=DAY1)
+    }
+    [entry] = build_report(review, TODAY, "1").sources
+    assert (entry.strategy, entry.kind) == (build_clinicaltrials(PROTOCOL).term, "register")

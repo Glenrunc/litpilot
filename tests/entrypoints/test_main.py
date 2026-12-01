@@ -6,7 +6,11 @@ import httpx
 import pytest
 
 from sysrev_search.adapters.http import Throttle
-from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.api_queries import (
+    build_clinicaltrials,
+    build_europepmc,
+    build_openalex,
+)
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.query import Database, build_search
@@ -32,7 +36,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
 
         return record
 
-    for name in ("search_pubmed", "search_europepmc", "search_openalex"):
+    for name in ("search_pubmed", "search_europepmc", "search_openalex", "search_clinicaltrials"):
         monkeypatch.setattr(main, name, spy(name))
     return seen
 
@@ -44,8 +48,8 @@ def test_searchers_are_wired_with_queries_and_keys(
     monkeypatch.setenv("NCBI_API_KEY", "ncbi-key")
     monkeypatch.setenv("NCBI_EMAIL", "me@example.org")
     searchers = main.production_searchers()
-    assert list(searchers) == ["pubmed", "europepmc", "openalex"]
-    assert [searchers[name](PROTOCOL) for name in searchers] == [RESULT] * 3
+    assert list(searchers) == ["pubmed", "europepmc", "openalex", "clinicaltrials"]
+    assert [searchers[name](PROTOCOL) for name in searchers] == [RESULT] * 4
 
     pubmed = calls["search_pubmed"]
     term, client = pubmed["args"]
@@ -62,6 +66,10 @@ def test_searchers_are_wired_with_queries_and_keys(
     openalex = calls["search_openalex"]
     assert openalex["args"][0] == build_openalex(PROTOCOL)
     assert openalex["kwargs"] == {"api_key": "oa-key"}
+
+    query, _, throttle = calls["search_clinicaltrials"]["args"]
+    # The rate limit is undocumented: stay under about 50 requests a minute.
+    assert (query, throttle.min_interval) == (build_clinicaltrials(PROTOCOL), 1.3)
 
 
 def test_missing_keys_use_slower_ncbi_rate_and_no_openalex_key(
@@ -87,7 +95,8 @@ def test_clients_have_timeout_and_openalex_throttle(
     pubmed_http = calls["search_pubmed"]["args"][1].client
     europepmc_http = calls["search_europepmc"]["args"][1]
     openalex_query, openalex_http, openalex_throttle = calls["search_openalex"]["args"]
-    for http in (pubmed_http, europepmc_http, openalex_http):
+    registry_http = calls["search_clinicaltrials"]["args"][1]
+    for http in (pubmed_http, europepmc_http, openalex_http, registry_http):
         assert isinstance(http, httpx.Client)
         assert http.timeout == httpx.Timeout(60.0)
     # 2 searches/s allowed when a query has more than 5 boolean operators.

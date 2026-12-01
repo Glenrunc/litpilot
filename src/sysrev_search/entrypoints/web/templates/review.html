@@ -48,7 +48,7 @@
 </section>
 
 <section class="card" id="open-sources">
-  <h2>2. Search open sources directly</h2>
+  <h2>2. Search open sources and trial registries directly</h2>
   <details>
     <summary>Queries sent</summary>
     <p><strong>PubMed:</strong> the PubMed string above.</p>
@@ -59,6 +59,10 @@ filter: {{ openalex.filter }}{% endif %}</pre>
     <p><strong>Europe PMC:</strong></p>
     <pre>{{ europepmc.query }}</pre>
     {% if europepmc.notes %}<ul class="notes">{% for n in europepmc.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+    <p><strong>ClinicalTrials.gov</strong> (trial registry, all fields):</p>
+    <pre>{{ clinicaltrials.term or "(no searchable term)" }}{% if clinicaltrials.filter %}
+filter: {{ clinicaltrials.filter }}{% endif %}</pre>
+    {% if clinicaltrials.notes %}<ul class="notes">{% for n in clinicaltrials.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
   </details>
   {% include "_search_status.html" %}
 </section>
