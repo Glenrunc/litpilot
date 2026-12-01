@@ -46,6 +46,7 @@ Zotero).
 | RIS / CSV export for screening tools | Done |
 | PRISMA-S search report (16 items) and PRISMA 2020 flow diagram | Done |
 | Web interface (protocol editor, search, import, deduplication, export) | Done, in-memory MVP |
+| MCP server for Claude Code and Claude Desktop | Done |
 | Accounts and saved reviews | Planned |
 
 ## Run the web interface
@@ -63,6 +64,39 @@ directory (copy `.env.example`; `.env` is never committed):
 | `OPENALEX_API_KEY` | Free key from [openalex.org](https://openalex.org/settings/api). Without it, OpenAlex searches stop at 100 results. |
 | `NCBI_API_KEY` | Raises the PubMed rate limit from 3 to 10 requests per second. |
 | `NCBI_EMAIL` | Contact address NCBI may use if your requests cause problems. Not sent unless set. |
+
+## Use it from Claude Code or Claude Desktop (MCP)
+
+The `sysrev-search-mcp` command is an MCP server exposing the whole search phase as tools:
+`create_review`, `search_sources`, `import_export`, `deduplicate`, `export_records`,
+`chase_citations`, `prisma_report` and `check_known_studies`. Tools return summaries;
+full record lists are written to the files you name (absolute paths). API keys are read
+from the project's `.env` and never appear in request URLs or logs (OpenAlex gets its
+key in a header; HTTP request logging is off because NCBI only accepts its key in the URL).
+
+**Claude Code:**
+
+```bash
+claude mcp add sysrev-search -- uv --directory /absolute/path/to/sysrev-search run sysrev-search-mcp
+```
+
+**Claude Desktop:** add to `claude_desktop_config.json` (use the absolute path of `uv`
+if Claude Desktop does not find it, e.g. from `which uv`):
+
+```json
+{
+  "mcpServers": {
+    "sysrev-search": {
+      "command": "uv",
+      "args": ["--directory", "/absolute/path/to/sysrev-search", "run", "sysrev-search-mcp"]
+    }
+  }
+}
+```
+
+Then ask Claude, for example: "Build a PICO search for exercise in adults with type 2
+diabetes, search the open sources, deduplicate and export the records to
+~/review/records.ris".
 
 ## Example (Python API)
 

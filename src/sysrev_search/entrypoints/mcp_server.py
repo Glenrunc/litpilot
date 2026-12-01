@@ -1,0 +1,371 @@
+"""MCP server: the search phase of a systematic review as tools for Claude.
+
+Works in Claude Code and Claude Desktop (stdio transport). Run it with
+`uv --directory /path/to/sysrev-search run sysrev-search-mcp`; see the README for the
+registration commands. Tools return summaries, never thousands of records: full record
+lists go to files (RIS/CSV) written to absolute paths the caller chooses.
+"""
+
+import logging
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, Literal, NotRequired, TypedDict
+
+from dotenv import load_dotenv
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from sysrev_search import __version__
+from sysrev_search.domain.api_queries import (
+    build_clinicaltrials,
+    build_europepmc,
+    build_openalex,
+)
+from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
+from sysrev_search.domain.dedup import MergedRecord
+from sysrev_search.domain.export import screening_id, to_csv, to_ris
+from sysrev_search.domain.importers import ImportFormatError, parse_export
+from sysrev_search.domain.prisma import flow_svg, to_markdown
+from sysrev_search.domain.protocol import Protocol, ProtocolError
+from sysrev_search.domain.query import DATABASE_LABELS, build_all
+from sysrev_search.domain.record import Record
+from sysrev_search.domain.validation import check_known_studies
+from sysrev_search.entrypoints.production import production_chaser, production_searchers
+from sysrev_search.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
+from sysrev_search.services.report import build_report
+from sysrev_search.services.review import (
+    Chaser,
+    Clock,
+    NoSeedsError,
+    Review,
+    ReviewStore,
+    Searcher,
+    import_export,
+    start_chase,
+    start_search,
+    utc_now,
+)
+
+INSTRUCTIONS = """\
+Tools for the search phase of a systematic review.
+Typical workflow:
+1. create_review: describe the question (PICO, PCC or SPIDER concepts with free-text
+   synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
+   Embase, Scopus, Web of Science and Cochrane, to run in those databases.
+2. search_sources: searches PubMed, Europe PMC, OpenAlex and ClinicalTrials.gov directly.
+3. import_export: imports exports the user downloaded from licensed databases.
+4. deduplicate, then export_records to a .ris or .csv file for Rayyan, Covidence or Zotero.
+5. After screening, chase_citations from the included studies, then export_records with
+   which="citations".
+6. prisma_report: PRISMA-S search report and PRISMA flow diagram.
+Reviews are kept in memory for this server session. All file paths must be absolute.
+"""
+
+
+class ConceptInput(TypedDict):
+    element: str  # an element of the framework, e.g. "Population" for PICO
+    label: str
+    free_text: list[str]  # synonyms; trailing * truncates (root of at least 4 letters)
+    mesh: NotRequired[list[str]]
+    emtree: NotRequired[list[str]]
+
+
+class LimitsInput(TypedDict, total=False):
+    year_from: int
+    year_to: int
+    languages: list[str]
+
+
+def _run_now(job: Callable[[], None]) -> None:
+    job()
+
+
+def _absolute(path: str) -> Path:
+    resolved = Path(path).expanduser()
+    if not resolved.is_absolute():
+        raise ToolError(f"Use an absolute path, not {path!r}")
+    return resolved
+
+
+def _write(path: str, text: str, overwrite: bool) -> str:
+    target = _absolute(path)
+    if target.exists() and not overwrite:
+        raise ToolError(f"{target} already exists; pass overwrite=true to replace it")
+    if not target.parent.is_dir():
+        raise ToolError(f"Folder {target.parent} does not exist")
+    target.write_text(text, encoding="utf-8")
+    return str(target)
+
+
+def _read_export(path: str) -> str:
+    source = _absolute(path)
+    if not source.is_file():
+        raise ToolError(f"No file at {source}")
+    data = source.read_bytes()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ToolError(f"{source.name} is larger than 50 MB")
+    return decode_upload(data)
+
+
+def _summary(merged: MergedRecord, position: int) -> dict[str, Any]:
+    r = merged.record
+    return {
+        "id": screening_id(position),
+        "title": r.title,
+        "year": r.year,
+        "doi": r.doi,
+        "sources": list(merged.sources),
+    }
+
+
+class ReviewTools:
+    """The tool implementations; each public method becomes one MCP tool."""
+
+    def __init__(
+        self,
+        store: ReviewStore,
+        searchers: Mapping[str, Searcher],
+        chaser: Chaser,
+        now: Clock = utc_now,
+    ) -> None:
+        self.store = store
+        self.searchers = searchers
+        self.chaser = chaser
+        self.now = now
+
+    def _review(self, review_id: str) -> Review:
+        review = self.store.get(review_id)
+        if review is None:
+            raise ToolError(
+                f"Unknown review_id {review_id!r}: reviews are lost when the server restarts; "
+                "call create_review again"
+            )
+        return review
+
+    def create_review(
+        self,
+        title: str,
+        framework: Literal["PICO", "PCC", "SPIDER"],
+        concepts: list[ConceptInput],
+        limits: LimitsInput | None = None,
+    ) -> dict[str, Any]:
+        """Create a review from its question and return the search string for each database.
+
+        framework is PICO, PCC or SPIDER. Concepts are combined with AND and the terms of
+        one concept with OR. Search strings come with notes on what a database cannot
+        express. Run the strings in Embase, Scopus, Web of Science and Cochrane yourself,
+        then import the exports with import_export.
+        """
+        data = {"title": title, "framework": framework, "concepts": concepts, "limits": limits}
+        try:
+            protocol = Protocol.from_dict(data)
+        except ProtocolError as exc:
+            raise ToolError(str(exc)) from exc
+        review = self.store.create(protocol)
+        openalex = build_openalex(protocol)
+        europepmc = build_europepmc(protocol)
+        registry = build_clinicaltrials(protocol)
+        return {
+            "review_id": review.id,
+            "search_strings": [
+                {"database": DATABASE_LABELS[s.database], "query": s.query, "notes": list(s.notes)}
+                for s in build_all(protocol)
+            ],
+            "open_source_queries": {
+                "openalex": {"search": openalex.search, "filter": openalex.filter},
+                "europepmc": {"query": europepmc.query},
+                "clinicaltrials": {"term": registry.term, "filter": registry.filter},
+            },
+        }
+
+    def search_sources(self, review_id: str, sources: list[str] | None = None) -> dict[str, Any]:
+        """Search the open sources directly and report what each returned.
+
+        sources defaults to all of: pubmed, europepmc, openalex, clinicaltrials. Replaces
+        earlier search results of this review. Can take several minutes.
+        """
+        review = self._review(review_id)
+        names = sources or list(self.searchers)
+        unknown = [n for n in names if n not in self.searchers]
+        if unknown:
+            raise ToolError(f"Unknown sources {unknown}; choose from {list(self.searchers)}")
+        start_search(review, {n: self.searchers[n] for n in names}, _run_now, self.now)
+        results = {
+            name: {
+                "status": search.status.value,
+                "hits": search.result.total if search.result else None,
+                "retrieved": len(search.result.records) if search.result else 0,
+                "error": search.error,
+                "notes": list(search.result.notes) if search.result else [],
+            }
+            for name, search in review.searches.items()
+        }
+        return {"sources": results, **self._counts(review)}
+
+    def _counts(self, review: Review) -> dict[str, Any]:
+        dedup = review.deduplicate()
+        return {
+            "identified": dict(dedup.identified),
+            "duplicates_removed": dedup.duplicates_removed,
+            "to_screen": len(dedup.records),
+        }
+
+    def import_export(self, review_id: str, path: str, database: str) -> dict[str, Any]:
+        """Import an export file from a licensed database (RIS, PubMed MEDLINE, Web of
+        Science tab-delimited or Scopus CSV). database names its source, e.g. embase."""
+        review = self._review(review_id)
+        try:
+            imported = import_export(
+                review, Path(path).name, database, _read_export(path), self.now
+            )
+        except ImportFormatError as exc:
+            raise ToolError(f"Could not import {path}: {exc}") from exc
+        return {
+            "file": imported.filename,
+            "database": imported.source,
+            "format": imported.format,
+            "records": imported.count,
+            **self._counts(review),
+        }
+
+    def deduplicate(self, review_id: str, sample: int = 10) -> dict[str, Any]:
+        """Deduplicate every record of the review and return PRISMA counts plus the first
+        `sample` records. Use export_records for the full list."""
+        review = self._review(review_id)
+        dedup = review.deduplicate()
+        shown = dedup.records[: max(sample, 0)]
+        return {
+            **self._counts(review),
+            "merged_groups": len(dedup.merges),
+            "sample": [_summary(m, i) for i, m in enumerate(shown, 1)],
+        }
+
+    def export_records(
+        self,
+        review_id: str,
+        path: str,
+        which: Literal["search", "citations"] = "search",
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Write records to an absolute .ris or .csv path for screening tools.
+
+        which="search" exports the deduplicated search results; which="citations"
+        exports the new records found by chase_citations.
+        """
+        review = self._review(review_id)
+        suffix = Path(path).suffix.lower()
+        if suffix not in {".ris", ".csv"}:
+            raise ToolError(f"Path must end in .ris or .csv, not {suffix or 'no extension'!r}")
+        if which == "search":
+            records = review.deduplicate().records
+        else:
+            candidates = review.chase_candidates()
+            if candidates is None:
+                raise ToolError("No citation search yet: call chase_citations first")
+            records = candidates.records
+        text = to_ris(records) if suffix == ".ris" else to_csv(records)
+        return {"path": _write(path, text, overwrite), "records": len(records)}
+
+    def chase_citations(
+        self,
+        review_id: str,
+        identifiers: list[str] | None = None,
+        included_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Find works cited by, and citing, the included studies (OpenAlex), keeping only
+        records not already in the review.
+
+        Give DOIs/PMIDs in identifiers, and/or included_path: an export of the included
+        studies from the screening tool. Can take several minutes.
+        """
+        review = self._review(review_id)
+        seeds = parse_seeds(" ".join(identifiers or []))
+        try:
+            if included_path:
+                text = _read_export(included_path)
+                seeds = seeds + seeds_from_records(parse_export(text, "included"))
+            start_chase(review, seeds, self.chaser, _run_now, self.now)
+        except (ImportFormatError, NoSeedsError) as exc:
+            raise ToolError(str(exc)) from exc
+        chase = review.chase
+        candidates = review.chase_candidates()
+        if chase is None or chase.result is None or candidates is None:
+            error = chase.error if chase is not None else None
+            raise ToolError(error or "Citation search did not finish")
+        return {
+            "seeds_given": chase.seeds.count,
+            "seeds_found": len(chase.result.seeds),
+            "unresolved": list(chase.result.unresolved),
+            "cited_by_included": len(chase.result.backward),
+            "citing_included": len(chase.result.forward),
+            "new_records": len(candidates.records),
+            "notes": list(chase.result.notes),
+        }
+
+    def prisma_report(
+        self,
+        review_id: str,
+        markdown_path: str | None = None,
+        svg_path: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Return the PRISMA-S search report (Markdown) and optionally write it and the
+        PRISMA flow diagram (SVG) to absolute paths. Items the tool cannot know are
+        marked [to complete]."""
+        review = self._review(review_id)
+        report = build_report(review, self.now().date(), __version__)
+        markdown = to_markdown(report)
+        written = []
+        if markdown_path:
+            written.append(_write(markdown_path, markdown, overwrite))
+        if svg_path:
+            written.append(_write(svg_path, flow_svg(report), overwrite))
+        return {"markdown": markdown, "written": written}
+
+    def check_known_studies(self, review_id: str, identifiers: list[str]) -> dict[str, Any]:
+        """Check which known relevant studies (DOIs or PMIDs) the review's records contain,
+        a recommended way to validate a search strategy."""
+        review = self._review(review_id)
+        seeds = parse_seeds(" ".join(identifiers))
+        if seeds.count == 0:
+            raise ToolError("Give at least one DOI or PMID")
+        known = [Record("known", d, "", doi=d) for d in seeds.dois]
+        known += [Record("known", p, "", pmid=p) for p in seeds.pmids]
+        check = check_known_studies(known, review.records())
+        return {
+            "known": len(known),
+            "found": len(check.found),
+            "recall": check.recall,
+            "missing": [r.doi or r.pmid for r in check.missing],
+            "unrecognised": list(seeds.unrecognised),
+        }
+
+
+TOOL_NAMES = (
+    "create_review",
+    "search_sources",
+    "import_export",
+    "deduplicate",
+    "export_records",
+    "chase_citations",
+    "prisma_report",
+    "check_known_studies",
+)
+
+
+def create_server(
+    store: ReviewStore, searchers: Mapping[str, Searcher], chaser: Chaser, now: Clock = utc_now
+) -> MCPServer:
+    tools = ReviewTools(store, searchers, chaser, now)
+    server = MCPServer("sysrev-search", instructions=INSTRUCTIONS)
+    for name in TOOL_NAMES:
+        server.tool()(getattr(tools, name))
+    return server
+
+
+def main(env_file: Path = Path(".env")) -> None:
+    """Entry point of `sysrev-search-mcp`: stdio server with the real sources."""
+    load_dotenv(env_file, override=False)
+    # httpx logs every request URL at INFO; NCBI only accepts its API key in the URL.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    create_server(ReviewStore(), production_searchers(), production_chaser()).run("stdio")
