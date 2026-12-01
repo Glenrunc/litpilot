@@ -1,7 +1,7 @@
 """FastAPI application: routes parse input, call services and render templates."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -33,13 +33,12 @@ from sysrev_search.entrypoints.web.forms import (
 )
 from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
-    Chaser,
     Clock,
     NoSeedsError,
     Review,
     ReviewBusyError,
     ReviewStore,
-    Searcher,
+    Sources,
     Submit,
     import_export,
     start_chase,
@@ -72,21 +71,16 @@ router = APIRouter()
 @dataclass(frozen=True)
 class Deps:
     store: ReviewStore
-    searchers: Mapping[str, Searcher]
-    chaser: Chaser
+    sources: Sources
     submit: Submit
     now: Clock
 
 
 def create_app(
-    store: ReviewStore,
-    searchers: Mapping[str, Searcher],
-    chaser: Chaser,
-    submit: Submit,
-    now: Clock = utc_now,
+    store: ReviewStore, sources: Sources, submit: Submit, now: Clock = utc_now
 ) -> FastAPI:
     app = FastAPI(title="sysrev-search", docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.deps = Deps(store, searchers, chaser, submit, now)
+    app.state.deps = Deps(store, sources, submit, now)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     app.include_router(router)
     return app
@@ -247,7 +241,7 @@ async def download_protocol(request: Request, review_id: str) -> Response:
 async def run_search(request: Request, review_id: str) -> HTMLResponse:
     review = _review(request, review_id)
     deps = _deps(request)
-    start_search(review, deps.searchers, deps.submit, deps.now)
+    start_search(review, deps.sources.searchers, deps.submit, deps.now)
     return _render_status(request, review)
 
 
@@ -273,7 +267,7 @@ async def run_chase(
             records = parse_export(decode_upload(data), "included")
             seeds = seeds + seeds_from_records(records)
         deps = _deps(request)
-        start_chase(review, seeds, deps.chaser, deps.submit, deps.now)
+        start_chase(review, seeds, deps.sources.chaser, deps.submit, deps.now)
     except (ImportFormatError, NoSeedsError) as exc:
         return _render_chase(request, review, str(exc))
     return _render_chase(request, review)

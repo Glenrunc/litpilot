@@ -22,7 +22,7 @@ from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.review import Chaser, Searcher
+from sysrev_search.services.review import Chaser, Searcher, Sources
 
 TIMEOUT = 60.0
 # OpenAlex allows 2 requests/s for searches with more than 5 boolean operators (most
@@ -80,3 +80,7 @@ def production_chaser() -> Chaser:
             return chase_openalex(seeds, client, throttle, api_key=openalex_key)
 
     return chase
+
+
+def production_sources() -> Sources:
+    return Sources(production_searchers(), production_chaser())

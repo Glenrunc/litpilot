@@ -24,6 +24,14 @@ Submit = Callable[[Callable[[], None]], object]
 Clock = Callable[[], datetime]
 
 
+@dataclass(frozen=True)
+class Sources:
+    """The external services a review uses: open-source searchers and citation search."""
+
+    searchers: Mapping[str, Searcher]
+    chaser: Chaser
+
+
 def utc_now() -> datetime:
     return datetime.now(UTC)
 

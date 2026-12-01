@@ -14,7 +14,7 @@ from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
 from sysrev_search.entrypoints.web.app import create_app
-from sysrev_search.services.review import ReviewStore, Searcher
+from sysrev_search.services.review import ReviewStore, Searcher, Sources
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 TITLE = "Supervised exercise training in adults with type 2 diabetes"
@@ -70,7 +70,7 @@ def store() -> ReviewStore:
 @pytest.fixture
 def client(store: ReviewStore) -> Iterator[TestClient]:
     searchers = {"pubmed": _searcher("pubmed", "1"), "openalex": _failing}
-    with TestClient(create_app(store, searchers, _chaser, _run_now)) as test_client:
+    with TestClient(create_app(store, Sources(searchers, _chaser), _run_now)) as test_client:
         yield test_client
 
 
@@ -203,7 +203,7 @@ def test_search_shows_status_and_results(client: TestClient) -> None:
 
 def test_running_search_polls(store: ReviewStore) -> None:
     jobs: list[Callable[[], None]] = []
-    app = create_app(store, {"pubmed": _searcher("pubmed", "1")}, _chaser, jobs.append)
+    app = create_app(store, Sources({"pubmed": _searcher("pubmed", "1")}, _chaser), jobs.append)
     with TestClient(app) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/search").text
@@ -389,7 +389,7 @@ def test_oversized_seed_file_is_refused(
 
 def test_running_chase_polls_and_disables_button(store: ReviewStore) -> None:
     jobs: list[Callable[[], None]] = []
-    app = create_app(store, {}, _chaser, jobs.append)
+    app = create_app(store, Sources({}, _chaser), jobs.append)
     with TestClient(app) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
@@ -404,7 +404,7 @@ def test_failed_chase_shows_error(store: ReviewStore) -> None:
     def failing(_: Seeds) -> ChaseResult:
         raise SourceError("openalex: HTTP 500: boom")
 
-    with TestClient(create_app(store, {}, failing, _run_now)) as test_client:
+    with TestClient(create_app(store, Sources({}, failing), _run_now)) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
     assert "openalex: HTTP 500: boom" in fragment
@@ -447,7 +447,7 @@ def test_download_content_types_and_unknown_format_message(client: TestClient) -
 def test_report_and_diagram_downloads(store: ReviewStore) -> None:
     fixed = datetime(2026, 11, 2, 10, 0, tzinfo=UTC)
     app = create_app(
-        store, {"pubmed": _searcher("pubmed", "1")}, _chaser, _run_now, now=lambda: fixed
+        store, Sources({"pubmed": _searcher("pubmed", "1")}, _chaser), _run_now, now=lambda: fixed
     )
     with TestClient(app) as test_client:
         location = _create(test_client)

@@ -7,7 +7,7 @@ lists go to files (RIS/CSV) written to absolute paths the caller chooses.
 """
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
@@ -30,16 +30,15 @@ from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.query import DATABASE_LABELS, build_all
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.validation import check_known_studies
-from sysrev_search.entrypoints.production import production_chaser, production_searchers
+from sysrev_search.entrypoints.production import production_sources
 from sysrev_search.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
 from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
-    Chaser,
     Clock,
     NoSeedsError,
     Review,
     ReviewStore,
-    Searcher,
+    Sources,
     import_export,
     start_chase,
     start_search,
@@ -121,16 +120,10 @@ def _summary(merged: MergedRecord, position: int) -> dict[str, Any]:
 class ReviewTools:
     """The tool implementations; each public method becomes one MCP tool."""
 
-    def __init__(
-        self,
-        store: ReviewStore,
-        searchers: Mapping[str, Searcher],
-        chaser: Chaser,
-        now: Clock = utc_now,
-    ) -> None:
+    def __init__(self, store: ReviewStore, sources: Sources, now: Clock = utc_now) -> None:
         self.store = store
-        self.searchers = searchers
-        self.chaser = chaser
+        self.searchers = sources.searchers
+        self.chaser = sources.chaser
         self.now = now
 
     def _review(self, review_id: str) -> Review:
@@ -353,10 +346,8 @@ TOOL_NAMES = (
 )
 
 
-def create_server(
-    store: ReviewStore, searchers: Mapping[str, Searcher], chaser: Chaser, now: Clock = utc_now
-) -> MCPServer:
-    tools = ReviewTools(store, searchers, chaser, now)
+def create_server(store: ReviewStore, sources: Sources, now: Clock = utc_now) -> MCPServer:
+    tools = ReviewTools(store, sources, now)
     server = MCPServer("sysrev-search", instructions=INSTRUCTIONS)
     for name in TOOL_NAMES:
         server.tool()(getattr(tools, name))
@@ -368,4 +359,4 @@ def main(env_file: Path = Path(".env")) -> None:
     load_dotenv(env_file, override=False)
     # httpx logs every request URL at INFO; NCBI only accepts its API key in the URL.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    create_server(ReviewStore(), production_searchers(), production_chaser()).run("stdio")
+    create_server(ReviewStore(), production_sources()).run("stdio")

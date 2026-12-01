@@ -121,3 +121,9 @@ def test_chaser_is_wired_with_openalex_key(monkeypatch: pytest.MonkeyPatch) -> N
     assert http.timeout == httpx.Timeout(60.0)
     assert isinstance(throttle, Throttle)
     assert throttle.min_interval == 0.05
+
+
+def test_production_sources_bundle_the_searchers_and_chaser() -> None:
+    sources = main.production_sources()
+    assert list(sources.searchers) == ["pubmed", "europepmc", "openalex", "clinicaltrials"]
+    assert callable(sources.chaser)

@@ -17,7 +17,7 @@ from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, SourceResult
 from sysrev_search.entrypoints import mcp_server
 from sysrev_search.entrypoints.mcp_server import TOOL_NAMES, create_server
-from sysrev_search.services.review import ReviewStore
+from sysrev_search.services.review import ReviewStore, Sources
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 TITLE = "Supervised exercise training in adults with type 2 diabetes"
@@ -69,7 +69,7 @@ def _server() -> MCPServer:
     ids = iter(f"r{i}" for i in range(1, 50))
     store = ReviewStore(new_id=lambda: next(ids))
     searchers = {"pubmed": _pubmed, "openalex": _openalex, "europepmc": _failing}
-    return create_server(store, searchers, _chaser, now=lambda: NOON)
+    return create_server(store, Sources(searchers, _chaser), now=lambda: NOON)
 
 
 async def _call(client: Client, tool: str, **arguments: object) -> dict[str, Any]:
@@ -291,7 +291,7 @@ async def test_failed_chase_is_a_tool_error() -> None:
     def failing(_: Seeds) -> ChaseResult:
         raise SourceError("openalex: HTTP 500: boom")
 
-    server = create_server(ReviewStore(new_id=lambda: "r1"), {}, failing)
+    server = create_server(ReviewStore(new_id=lambda: "r1"), Sources({}, failing))
     async with Client(server) as client:
         await _call(client, "create_review", **PROTOCOL)
         message = await _error(client, "chase_citations", review_id="r1", identifiers=["10.1/a"])
@@ -377,7 +377,7 @@ def _many(_: Protocol) -> SourceResult:
 
 def _dated_server() -> MCPServer:
     store = ReviewStore(new_id=lambda: "r1")
-    return create_server(store, {"pubmed": _many}, _chaser, now=lambda: OTHER_DAY)
+    return create_server(store, Sources({"pubmed": _many}, _chaser), now=lambda: OTHER_DAY)
 
 
 @pytest.mark.anyio
@@ -542,7 +542,9 @@ def test_main_keeps_existing_environment_over_env_file(
 
 
 def _tools() -> mcp_server.ReviewTools:
-    tools = mcp_server.ReviewTools(ReviewStore(new_id=lambda: "r1"), {"pubmed": _many}, _chaser)
+    tools = mcp_server.ReviewTools(
+        ReviewStore(new_id=lambda: "r1"), Sources({"pubmed": _many}, _chaser)
+    )
     tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
     tools.search_sources("r1")
     return tools
@@ -580,7 +582,8 @@ async def test_main_uses_the_production_chaser(
 ) -> None:
     servers: list[MCPServer] = []
     monkeypatch.setattr(MCPServer, "run", lambda self, transport="stdio", **_: servers.append(self))
-    monkeypatch.setattr(mcp_server, "production_chaser", lambda: _chaser)
+    real = mcp_server.production_sources()
+    monkeypatch.setattr(mcp_server, "production_sources", lambda: Sources(real.searchers, _chaser))
     mcp_server.main(tmp_path / "absent.env")
     async with Client(servers[0]) as client:
         created = await _call(client, "create_review", **PROTOCOL)
