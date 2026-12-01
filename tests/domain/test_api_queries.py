@@ -1,6 +1,12 @@
 """Expected queries were checked against the live APIs in November 2026 (see module doc)."""
 
-from sysrev_search.domain.api_queries import build_clinicaltrials, build_europepmc, build_openalex
+from sysrev_search.domain.api_queries import (
+    build_arxiv,
+    build_clinicaltrials,
+    build_europepmc,
+    build_openalex,
+    build_semantic_scholar,
+)
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
 
 DIABETES = Concept(
@@ -175,4 +181,102 @@ def test_clinicaltrials_lists_every_dropped_truncated_term() -> None:
     assert note == (
         "o: truncated terms left out (ClinicalTrials.gov has no truncation): glycaem*, glycem*; "
         "add full word forms if needed"
+    )
+
+
+# ------------------------------------------------------------------------- arXiv
+# Checked live (December 2026): arXiv matches word stems and applies '*' to stemmed index
+# terms, so 'hospital*' finds 92 records against 4,741 for 'hospital'; '*' inside a
+# phrase is ignored ("language model*" = "language model") or matches nothing
+# ("physical activit*": 0).
+
+ARXIV_STEM_NOTE = (
+    "arXiv matches word stems ('transformer' also finds 'transforms'): results are "
+    "broader than the search string"
+)
+ARXIV_PHRASE_NOTE = (
+    "Truncated phrase 'physical activit*' searched as the phrase 'physical activit': arXiv "
+    "ignores truncation inside phrases; add the full word forms you need"
+)
+
+
+def test_arxiv_full() -> None:
+    query = build_arxiv(_protocol(Limits(year_from=2010, year_to=2024, languages=("english",))))
+    assert query.search_query == (
+        '(ti:"type 2 diabetes" OR abs:"type 2 diabetes" OR ti:T2DM OR abs:T2DM) AND '
+        '(ti:exercise OR abs:exercise OR ti:"physical activit" OR abs:"physical activit") '
+        "AND submittedDate:[201001010000 TO 202412312359]"
+    )
+    assert query.notes == (
+        "type 2 diabetes: MeSH/Emtree headings not used in arXiv (free text only)",
+        ARXIV_PHRASE_NOTE,
+        "Year limit applied to the date the first version was submitted to arXiv",
+        "Language limit not applied: arXiv has no language field",
+        ARXIV_STEM_NOTE,
+    )
+
+
+def test_arxiv_truncated_word_is_sent_with_and_without_the_wildcard() -> None:
+    concept = Concept(element="Population", label="kids", free_text=("child*",))
+    query = build_arxiv(_protocol(None, concept))
+    assert query.search_query == "(ti:child* OR abs:child* OR ti:child OR abs:child)"
+    assert query.notes == (
+        "Truncated term 'child*' searched as 'child*' and 'child': arXiv truncation is "
+        "unreliable (its index is stemmed); add the full word forms you need",
+        ARXIV_STEM_NOTE,
+    )
+
+
+def test_arxiv_hyphenated_word_is_quoted() -> None:
+    concept = Concept(element="Population", label="p", free_text=("non-insulin-dependent",))
+    query = build_arxiv(_protocol(None, concept))
+    assert query.search_query == '(ti:"non-insulin-dependent" OR abs:"non-insulin-dependent")'
+    assert query.notes == (ARXIV_STEM_NOTE,)
+
+
+def test_arxiv_open_year_ranges() -> None:
+    since = build_arxiv(_protocol(Limits(year_from=2023), DIABETES))
+    until = build_arxiv(_protocol(Limits(year_to=2020), DIABETES))
+    assert since.search_query.endswith(" AND submittedDate:[202301010000 TO 999912312359]")
+    assert until.search_query.endswith(" AND submittedDate:[199101010000 TO 202012312359]")
+
+
+# ------------------------------------------------------------- Semantic Scholar
+# Checked live (December 2026): '+' AND, '|' OR, quoted phrases, trailing '*' and
+# parentheses work; '*' inside a phrase finds almost nothing ("type 2 diabet*": 90).
+
+
+def test_semantic_scholar_full() -> None:
+    limits = Limits(year_from=2010, year_to=2024, languages=("english",))
+    query = build_semantic_scholar(_protocol(limits))
+    assert query.query == '("type 2 diabetes" | T2DM) + (exercise | (physical + activit*))'
+    assert query.year == "2010-2024"
+    assert query.notes == (
+        "type 2 diabetes: MeSH/Emtree headings not used in Semantic Scholar (free text only)",
+        PHRASE_NOTE,
+        "Language limit not applied: Semantic Scholar has no language filter",
+    )
+
+
+def test_semantic_scholar_open_year_ranges_and_no_limits() -> None:
+    since = build_semantic_scholar(_protocol(Limits(year_from=2023), EXERCISE))
+    until = build_semantic_scholar(_protocol(Limits(year_to=2020), EXERCISE))
+    none = build_semantic_scholar(_protocol(None, EXERCISE))
+    assert (since.year, until.year, none.year) == ("2023-", "-2020", None)
+    assert none.notes == (PHRASE_NOTE,)
+
+
+def test_semantic_scholar_hyphenated_word_is_quoted() -> None:
+    concept = Concept(
+        element="Population", label="p", free_text=("non-insulin-dependent", "non-insulin*")
+    )
+    query = build_semantic_scholar(_protocol(None, concept))
+    assert query.query == '("non-insulin-dependent" | non-insulin*)'
+
+
+def test_arxiv_truncated_hyphenated_word_is_not_quoted() -> None:
+    concept = Concept(element="Population", label="p", free_text=("non-insulin*",))
+    query = build_arxiv(_protocol(None, concept))
+    assert query.search_query == (
+        "(ti:non-insulin* OR abs:non-insulin* OR ti:non-insulin OR abs:non-insulin)"
     )

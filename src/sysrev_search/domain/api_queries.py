@@ -17,6 +17,17 @@ ClinicalTrials.gov (API v2, checked December 2026) has no truncation: "diabet*" 
 studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. Truncated
 terms are therefore left out (with a note) rather than sent as roots that match nothing.
 MeSH headings are searched in the condition and intervention MeSH fields.
+
+arXiv (checked December 2026) matches word stems and applies '*' to the stemmed index
+terms, which makes truncation unreliable: "hospital*" finds 92 records against 4,741 for
+"hospital", "activit*" 622 against 155,955 for "activity". A truncated word is therefore
+sent both with and without its '*', and '*' is dropped from phrases (arXiv ignores it
+there or matches nothing). Notes ask the user to add full word forms.
+
+Semantic Scholar's bulk search (checked December 2026) matches title and abstract, with
+'+' (AND), '|' (OR), quoted phrases, trailing '*' and parentheses. Like OpenAlex, it
+cannot truncate inside a phrase ("type 2 diabet*" finds 90 papers). Unquoted hyphenated
+words are split, so they are quoted.
 """
 
 from dataclasses import dataclass
@@ -54,6 +65,19 @@ class OpenAlexQuery:
 class ClinicalTrialsQuery:
     term: str  # value of query.term; empty when no concept has a searchable term
     filter: str | None  # value of filter.advanced, or None
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ArxivQuery:
+    search_query: str
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SemanticScholarQuery:
+    query: str
+    year: str | None  # value of year=, e.g. "2010-2024", "2023-" or "-2020"
     notes: tuple[str, ...]
 
 
@@ -174,4 +198,88 @@ def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
         notes.append("Language limit not applied: registry records are in English")
     return ClinicalTrialsQuery(
         term=" AND ".join(concepts), filter=year_filter, notes=tuple(dict.fromkeys(notes))
+    )
+
+
+# ------------------------------------------------------------------------- arXiv
+
+ARXIV_FIELDS = ("ti", "abs")
+_ARXIV_FIRST_YEAR = 1991
+_ARXIV_LAST_YEAR = 9999
+
+
+def _arxiv_term(term: str, notes: list[str]) -> list[str]:
+    """The arXiv forms of one free-text term, to search in each field."""
+    if " " in term:
+        phrase = term.replace("*", "")
+        if phrase != term:
+            notes.append(
+                f"Truncated phrase {term!r} searched as the phrase {phrase!r}: arXiv ignores "
+                "truncation inside phrases; add the full word forms you need"
+            )
+        return [f'"{phrase}"']
+    if "-" in term and "*" not in term:
+        return [f'"{term}"']
+    if "*" in term:
+        root = term.removesuffix("*")
+        notes.append(
+            f"Truncated term {term!r} searched as {term!r} and {root!r}: arXiv truncation is "
+            "unreliable (its index is stemmed); add the full word forms you need"
+        )
+        return [term, root]
+    return [term]
+
+
+def _arxiv_concept(concept: Concept, notes: list[str]) -> str:
+    forms = [form for term in concept.free_text for form in _arxiv_term(term, notes)]
+    parts = [f"{field}:{form}" for form in forms for field in ARXIV_FIELDS]
+    return "(" + " OR ".join(parts) + ")"
+
+
+def build_arxiv(protocol: Protocol) -> ArxivQuery:
+    notes = _heading_notes(protocol.concepts, "arXiv")
+    parts = [_arxiv_concept(c, notes) for c in protocol.concepts]
+    limits = protocol.limits
+    if limits.year_from is not None or limits.year_to is not None:
+        start = limits.year_from if limits.year_from is not None else _ARXIV_FIRST_YEAR
+        end = limits.year_to if limits.year_to is not None else _ARXIV_LAST_YEAR
+        parts.append(f"submittedDate:[{start}01010000 TO {end}12312359]")
+        notes.append("Year limit applied to the date the first version was submitted to arXiv")
+    if limits.languages:
+        notes.append("Language limit not applied: arXiv has no language field")
+    notes.append(
+        "arXiv matches word stems ('transformer' also finds 'transforms'): results are "
+        "broader than the search string"
+    )
+    return ArxivQuery(search_query=" AND ".join(parts), notes=tuple(dict.fromkeys(notes)))
+
+
+# ------------------------------------------------------------- Semantic Scholar
+
+
+def _semantic_scholar_term(term: str, notes: list[str]) -> str:
+    if " " in term and "*" in term:
+        notes.append(_PHRASE_NOTE.format(term=term))
+        return "(" + " + ".join(term.split()) + ")"
+    if " " in term or ("-" in term and "*" not in term):
+        return f'"{term}"'
+    return term
+
+
+def build_semantic_scholar(protocol: Protocol) -> SemanticScholarQuery:
+    notes = _heading_notes(protocol.concepts, "Semantic Scholar")
+    concepts = [
+        "(" + " | ".join(_semantic_scholar_term(t, notes) for t in c.free_text) + ")"
+        for c in protocol.concepts
+    ]
+    limits = protocol.limits
+    year = None
+    if limits.year_from is not None or limits.year_to is not None:
+        start = "" if limits.year_from is None else str(limits.year_from)
+        end = "" if limits.year_to is None else str(limits.year_to)
+        year = f"{start}-{end}"
+    if limits.languages:
+        notes.append("Language limit not applied: Semantic Scholar has no language filter")
+    return SemanticScholarQuery(
+        query=" + ".join(concepts), year=year, notes=tuple(dict.fromkeys(notes))
     )
