@@ -89,6 +89,27 @@ def test_get_retries_with_retry_after_then_backoff() -> None:
     assert (len(seen), clock.sleeps) == (3, [7.0, 2.0])
 
 
+def test_get_fails_at_once_when_told_to_retry_after_more_than_a_minute() -> None:
+    # OpenAlex answers an exhausted daily budget with Retry-After of several hours;
+    # sleeping that long would leave the search "running" until the next day.
+    body = '{"error": "Rate limit exceeded", "message": "Resets at midnight UTC."}'
+    client, seen = _sequence(httpx.Response(429, headers={"Retry-After": "30832"}, text=body))
+    throttle, clock = _throttle()
+    with pytest.raises(SourceError) as exc_info:
+        get(client, "https://api.test/x", {}, throttle, "src")
+    assert str(exc_info.value) == f"src: HTTP 429: {body}"
+    assert (len(seen), clock.sleeps) == (1, [])
+
+
+def test_get_still_waits_a_retry_after_of_exactly_a_minute() -> None:
+    client, _ = _sequence(
+        httpx.Response(429, headers={"Retry-After": "60"}), httpx.Response(200, text="ok")
+    )
+    throttle, clock = _throttle()
+    assert get(client, "https://api.test/x", {}, throttle, "src").text == "ok"
+    assert clock.sleeps == [60.0]
+
+
 def test_get_gives_up_after_max_retries() -> None:
     client, seen = _sequence(*[httpx.Response(500, text="boom")] * (MAX_RETRIES + 1))
     throttle, clock = _throttle()

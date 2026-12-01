@@ -10,6 +10,9 @@ from sysrev_search.domain.sources import SourceError
 USER_AGENT = "sysrev-search (systematic review search tool)"
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 MAX_RETRIES = 3
+# A longer Retry-After (OpenAlex sends hours when a daily budget is spent) is reported
+# as an error at once instead of leaving the search waiting.
+MAX_RETRY_AFTER = 60.0
 
 
 class Throttle:
@@ -48,7 +51,8 @@ def get(
 ) -> httpx.Response:
     """GET with throttling; retry 429/5xx and network errors up to MAX_RETRIES times.
 
-    Raise SourceError when the last attempt still fails.
+    Raise SourceError when the last attempt still fails, or at once when the server asks
+    to wait longer than MAX_RETRY_AFTER.
     """
 
     def send() -> httpx.Response:
@@ -66,7 +70,10 @@ def get(
             continue
         if response.status_code not in RETRY_STATUSES:
             break
-        throttle.sleep(_retry_delay(response, attempt))
+        delay = _retry_delay(response, attempt)
+        if delay > MAX_RETRY_AFTER:
+            break
+        throttle.sleep(delay)
     else:
         response = send()
     if response.is_error:
