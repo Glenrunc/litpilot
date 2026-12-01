@@ -155,7 +155,8 @@ def test_limit_applies_to_all_batches_together() -> None:
 def test_api_key_is_sent_with_every_chase_request() -> None:
     fake = FakeOpenAlex({"doi:10.1/a": [SEED_DOI], "openalex_id:W2|W3|W5": [_work("W2")]})
     chase_openalex(Seeds(dois=("10.1/a",)), fake.client(), _throttle(), api_key="secret")
-    assert [r.url.params.get("api_key") for r in fake.requests] == ["secret"] * 3
+    assert [r.headers.get("Authorization") for r in fake.requests] == ["Bearer secret"] * 3
+    assert all("secret" not in str(r.url) for r in fake.requests)
 
 
 def test_default_limit_is_50000_and_error_names_openalex() -> None:

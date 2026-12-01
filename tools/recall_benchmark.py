@@ -96,9 +96,10 @@ def count_hits(protocol: Protocol, client: httpx.Client) -> dict[str, int]:
     params = {"search.title_and_abstract.exact": query.search, "per_page": "1", "select": "id"}
     if query.filter:
         params["filter"] = query.filter
-    if key := os.environ.get("OPENALEX_API_KEY"):
-        params["api_key"] = key
-    openalex = client.get("https://api.openalex.org/works", params=params).json()["meta"]["count"]
+    key = os.environ.get("OPENALEX_API_KEY")
+    auth = {"Authorization": f"Bearer {key}"} if key else {}
+    openalex = client.get("https://api.openalex.org/works", params=params, headers=auth)
+    openalex = openalex.json()["meta"]["count"]
     return {"pubmed": pubmed, "europepmc": int(epmc), "openalex": openalex}
 
 
@@ -195,7 +196,8 @@ def openalex_budget(client: httpx.Client) -> str:
     key = os.environ.get("OPENALEX_API_KEY")
     if not key:
         return "no OPENALEX_API_KEY set"
-    data = client.get("https://api.openalex.org/rate-limit", params={"api_key": key}).json()
+    auth = {"Authorization": f"Bearer {key}"}
+    data = client.get("https://api.openalex.org/rate-limit", headers=auth).json()
     data.pop("api_key", None)
     return json.dumps(data, indent=2)
 

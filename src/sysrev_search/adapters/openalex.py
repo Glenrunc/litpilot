@@ -67,7 +67,9 @@ def _fetch(
     """Follow the cursor through every page; return (reported total, works)."""
     params = {**params, "per_page": str(PER_PAGE), "cursor": "*"}
     if api_key:
-        params["api_key"] = api_key
+        # In a header, never in the URL, so the key cannot end up in request logs. The
+        # client must therefore be dedicated to OpenAlex (one is created per search).
+        client.headers["Authorization"] = f"Bearer {api_key}"
     works: list[dict[str, Any]] = []
     total = 0
     while True:

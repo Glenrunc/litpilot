@@ -126,7 +126,6 @@ def test_follows_cursor_with_api_key_and_hides_key_from_query() -> None:
             "cursor": cursor,
             "select": SELECT,
             "filter": "publication_year:2020",
-            "api_key": "secret",
         }
         for cursor in ("*", "C2", "C3")
     ]
@@ -182,3 +181,21 @@ def test_http_error_names_openalex() -> None:
     with pytest.raises(SourceError) as exc_info:
         search_openalex(QUERY, client, _throttle())
     assert str(exc_info.value) == "openalex: HTTP 400: bad"
+
+
+# ------------------------------------------- security: API key never in a URL or log
+
+
+def test_api_key_goes_in_authorization_header_not_url() -> None:
+    client, seen = _serve(_page(1, _page1()["results"][:1], None))
+    search_openalex(QUERY, client, _throttle(), api_key="secret")
+    request = seen[0]
+    assert "api_key" not in request.url.params
+    assert "secret" not in str(request.url)
+    assert request.headers["Authorization"] == "Bearer secret"
+
+
+def test_no_authorization_header_without_key() -> None:
+    client, seen = _serve(_page(1, [], None))
+    search_openalex(QUERY, client, _throttle())
+    assert "Authorization" not in seen[0].headers
