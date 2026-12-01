@@ -1,0 +1,67 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/B9vQkamX4WWfbknMRHXEEToAFnc</id>
+  <title>arXiv Query: search_query=ti:"systematic review" AND abs:screening AND abs:"large language model"&amp;id_list=&amp;start=0&amp;max_results=2</title>
+  <updated>2026-12-01T12:12:23Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=ti:%22systematic+review%22+AND+(abs:screening+AND+abs:%22large+language+model%22)&amp;start=0&amp;max_results=2&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <opensearch:totalResults>33</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2307.06464v1</id>
+    <title>Assessing the Ability of ChatGPT to Screen Articles for Systematic Reviews</title>
+    <updated>2023-07-12T21:39:42Z</updated>
+    <link href="https://arxiv.org/abs/2307.06464v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2307.06464v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>By organizing knowledge within a research field, Systematic Reviews (SR) provide valuable leads to steer research. Evidence suggests that SRs have become first-class artifacts in software engineering. However, the tedious manual effort associated with the screening phase of SRs renders these studies a costly and error-prone endeavor. While screening has traditionally been considered not amenable to automation, the advent of generative AI-driven chatbots, backed with large language models is set to disrupt the field. In this report, we propose an approach to leverage these novel technological developments for automating the screening of SRs. We assess the consistency, classification performance, and generalizability of ChatGPT in screening articles for SRs and compare these figures with those of traditional classifiers used in SR automation. Our results indicate that ChatGPT is a viable option to automate the SR processes, but requires careful considerations from developers when integrating ChatGPT into their SR tools.</summary>
+    <category term="cs.SE" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-07-12T21:39:42Z</published>
+    <arxiv:primary_category term="cs.SE"/>
+    <author>
+      <name>Eugene Syriani</name>
+    </author>
+    <author>
+      <name>Istvan David</name>
+    </author>
+    <author>
+      <name>Gauransh Kumar</name>
+    </author>
+    <arxiv:doi>10.1016/j.cola.2024.101287</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1016/j.cola.2024.101287" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2308.06610v1</id>
+    <title>Bio-SIEVE: Exploring Instruction Tuning Large Language Models for Systematic Review Automation</title>
+    <updated>2023-08-12T16:56:55Z</updated>
+    <link href="https://arxiv.org/abs/2308.06610v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2308.06610v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Medical systematic reviews can be very costly and resource intensive. We explore how Large Language Models (LLMs) can support and be trained to perform literature screening when provided with a detailed set of selection criteria. Specifically, we instruction tune LLaMA and Guanaco models to perform abstract screening for medical systematic reviews. Our best model, Bio-SIEVE, outperforms both ChatGPT and trained traditional approaches, and generalises better across medical domains. However, there remains the challenge of adapting the model to safety-first scenarios. We also explore the impact of multi-task training with Bio-SIEVE-Multi, including tasks such as PICO extraction and exclusion reasoning, but find that it is unable to match single-task Bio-SIEVE's performance. We see Bio-SIEVE as an important step towards specialising LLMs for the biomedical systematic review process and explore its future developmental opportunities. We release our models, code and a list of DOIs to reconstruct our dataset for reproducibility.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-08-12T16:56:55Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Ambrose Robinson</name>
+    </author>
+    <author>
+      <name>William Thorne</name>
+    </author>
+    <author>
+      <name>Ben P. Wu</name>
+    </author>
+    <author>
+      <name>Abdullah Pandor</name>
+    </author>
+    <author>
+      <name>Munira Essat</name>
+    </author>
+    <author>
+      <name>Mark Stevenson</name>
+    </author>
+    <author>
+      <name>Xingyi Song</name>
+    </author>
+  </entry>
+</feed>

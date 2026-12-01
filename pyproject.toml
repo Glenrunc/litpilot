@@ -9,6 +9,7 @@ license = "LicenseRef-Proprietary"
 license-files = ["LICENSE"]
 
 dependencies = [
+    "defusedxml>=0.7.1",
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
     "jinja2>=3.1.6",
