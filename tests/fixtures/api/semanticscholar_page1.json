@@ -1,0 +1,98 @@
+{
+ "total": 41,
+ "token": "page-2-token",
+ "data": [
+  {
+   "paperId": "07a64251b90a91a0d20597457108a9aa9c1845e1",
+   "externalIds": {
+    "PubMedCentral": "11822324",
+    "DOI": "10.2196/62865",
+    "CorpusId": 273999104,
+    "PubMed": "39879615"
+   },
+   "title": "Exploring the Credibility of Large Language Models for Mental Health Support: Protocol for a Scoping Review",
+   "venue": "JMIR Research Protocols",
+   "year": 2024,
+   "openAccessPdf": {
+    "url": "https://www.researchprotocols.org/2025/1/e62865/PDF",
+    "status": "GOLD",
+    "license": "CCBY",
+    "disclaimer": "Notice: Paper or abstract available at https://pmc.ncbi.nlm.nih.gov/articles/PMC11822324, which is subject to the license by the author or copyright owner provided with this content. Please go to the source to verify the license and copyright information for your use."
+   },
+   "publicationTypes": [
+    "Review",
+    "JournalArticle"
+   ],
+   "journal": {
+    "name": "JMIR Research Protocols",
+    "volume": "14"
+   },
+   "authors": [
+    {
+     "authorId": "2386217975",
+     "name": "Dipak Gautam"
+    },
+    {
+     "authorId": "2126833",
+     "name": "P. Kellmeyer"
+    }
+   ],
+   "abstract": "Background The rapid evolution of large language models (LLMs), such as Bidirectional Encoder Representations from Transformers (BERT; Google) and GPT (OpenAI), has introduced significant advancements in natural language processing. These models are increasingly integrated into various applications, including mental health support. However, the credibility of LLMs in providing reliable and explainable mental health information and support remains underexplored. Objective This scoping review systematically maps the factors influencing the credibility of LLMs in mental health support, including reliability, explainability, and ethical considerations. The review is expected to offer critical insights for practitioners, researchers, and policy makers, guiding future research and policy development. These findings will contribute to the responsible integration of LLMs into mental health care, with a focus on maintaining ethical standards and user trust. Methods This review follows PRISMA-ScR (Preferred Reporting Items for Systematic Reviews and Meta-Analyses extension for Scoping Reviews) guidelines and the Joanna Briggs Institute (JBI) methodology. Eligibility criteria include studies that apply transformer-based generative language models in mental health support, such as BERT and GPT. Sources include PsycINFO, MEDLINE via PubMed, Web of Science, IEEE Xplore, and ACM Digital Library. A systematic search of studies from 2019 onward will be conducted and updated until October 2024. Data will be synthesized qualitatively. The Population, Concept, and Context framework will guide the inclusion criteria. Two independent reviewers will screen and extract data, resolving discrepancies through discussion. Data will be synthesized and presented descriptively. Results As of September 2024, this study is currently in progress, with the systematic search completed and the screening phase ongoing. We expect to complete data extraction by early November 2024 and synthesis by late November 2024. Conclusions This scoping review will map the current evidence on the credibility of LLMs in mental health support. It will identify factors influencing the reliability, explainability, and ethical considerations of these models, providing insights for practitioners, researchers, policy makers, and users. These findings will fill a critical gap in the literature and inform future research, practice, and policy development, ensuring the responsible integration of LLMs in mental health services. International Registered Report Identifier (IRRID) DERR1-10.2196/62865"
+  },
+  {
+   "paperId": "0c746ce8d11993ee8ebfbdaed3531f2ea769d72f",
+   "externalIds": {
+    "DOI": "10.1093/bjd/ljae040",
+    "CorpusId": 267572807,
+    "PubMed": "38330217"
+   },
+   "title": "Ethical Considerations for Artificial Intelligence in Dermatology: A Scoping Review.",
+   "venue": "British Journal of Dermatology",
+   "year": 2024,
+   "openAccessPdf": {
+    "url": "",
+    "status": "CLOSED",
+    "license": null,
+    "disclaimer": "Notice: Paper or abstract available at https://api.unpaywall.org/v2/10.1093/bjd/ljae040?email=<INSERT_YOUR_EMAIL> or https://doi.org/10.1093/bjd/ljae040, which is subject to the license by the author or copyright owner provided with this content. Please go to the source to verify the license and copyright information for your use."
+   },
+   "publicationTypes": [
+    "JournalArticle",
+    "Review"
+   ],
+   "journal": {
+    "name": "The British journal of dermatology"
+   },
+   "authors": [
+    {
+     "authorId": "2258443795",
+     "name": "Emily R. Gordon"
+    },
+    {
+     "authorId": "1380748798",
+     "name": "M. Trager"
+    },
+    {
+     "authorId": "1906652",
+     "name": "D. Kontos"
+    },
+    {
+     "authorId": "2254460615",
+     "name": "C. Weng"
+    },
+    {
+     "authorId": "2238868325",
+     "name": "L. Geskin"
+    },
+    {
+     "authorId": "31610821",
+     "name": "L. Dugdale"
+    },
+    {
+     "authorId": "2804909",
+     "name": "F. Samie"
+    }
+   ],
+   "abstract": "The field of dermatology is experiencing the rapid deployment of artificial intelligence (AI), from mobile applications for skin cancer detection to large language models like ChatGPT that can answer generalist or specialist questions about skin diagnoses. With these new applications, ethical concerns have emerged. In this scoping review, we aim to identify the applications of AI to the field of dermatology and to understand their ethical implications. We utilized a multifaceted search approach, searching PubMed, Medline, Cochrane, and Google Scholar for primary literature according to the Preferred Reporting Items for Systematic Reviews and Meta-analysis (PRISMA) Extension for Scoping Reviews. Our advanced query included terms related to dermatology, artificial intelligence, and ethical considerations. Our search yielded a total of 202 papers. After initial screening, 68 studies were included. Thirty-two related to clinical image analysis and raised ethical concerns for misdiagnosis, data security, violations of privacy, and replacement of dermatologist jobs. Seventeen discussed limited skin of color representation in datasets leading to potential misdiagnosis in the general population. Nine articles about teledermatology raised ethical concerns, including the exacerbation of health disparities, lack of standardized regulations, informed consent for AI use, and privacy challenges. Seven addressed inaccuracies of responses of large language models. Seven examined attitudes and trust towards AI, with most patients requesting supplemental assessment by a physician to ensure reliability and accountability. Benefits of artificial intelligence integration into clinical practice include increased patient access, improved clinical decision making, efficiency, and many others. However, safeguards must be implemented to ensure ethical applications of artificial intelligence."
+  }
+ ]
+}
