@@ -15,7 +15,7 @@ from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.sources import SourceResult
-from sysrev_search.entrypoints.web import main
+from sysrev_search.entrypoints import production as main
 
 PROTOCOL = Protocol(
     title="t",

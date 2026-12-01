@@ -42,7 +42,7 @@ from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError
 from sysrev_search.domain.validation import check_known_studies
-from sysrev_search.entrypoints.web.main import production_chaser, production_searchers
+from sysrev_search.entrypoints.production import production_chaser, production_searchers
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "benchmarks" / "recall"
