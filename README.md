@@ -22,7 +22,8 @@ Zotero).
 2. **Get a search string for each database**, in that database's exact syntax.
    Licensed databases (Embase, Scopus, Web of Science, Cochrane) cannot be queried on
    your behalf: you paste the string, run it and export the results.
-3. **Search open sources directly**: OpenAlex, PubMed and Europe PMC (more planned).
+3. **Search open sources directly**: OpenAlex, PubMed, Europe PMC and the ClinicalTrials.gov
+   trial registry (unpublished trials, PRISMA-S item 3).
    PubMed searches beyond NCBI's 9,999-record limit are split by publication date.
 4. **Import the exports**: RIS, PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV.
 5. **Remove duplicates** across all sources, with a log of every merge.
@@ -40,6 +41,7 @@ Zotero).
 | Import of database exports (RIS, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
+| Search of the ClinicalTrials.gov trial registry | Done |
 | Citation searching (backward and forward, via OpenAlex) | Done |
 | RIS / CSV export for screening tools | Done |
 | PRISMA-S search report (16 items) and PRISMA 2020 flow diagram | Done |
