@@ -28,6 +28,42 @@ Run it with `uv run python tools/recall_benchmark.py` (`--count-only` for hit co
 `--budget` for the remaining OpenAlex budget). Results are written to `results/`, one
 review at a time, so an interrupted run resumes where it stopped.
 
+## Results (1 December 2026)
+
+Full table: [`results/2026-12-01.md`](results/2026-12-01.md) (raw data in the `.json`).
+16 reviews, 496 included studies with a PubMed record. CD012069 was measured on
+30 November with the same protocol and measurement code.
+
+| | Recall, all included studies | Mean recall per review | Records to screen |
+|---|---:|---:|---:|
+| PubMed only | 95% (470/496) | 96% | 59,412 |
+| PubMed + Europe PMC + OpenAlex | 95% (472/496) | 96% | 124,977 |
+| + citation searching | 97% (482/496) | 98% | + 22,882 |
+
+What this shows:
+
+- **A quick protocol written from the title finds about 95% of the studies Cochrane
+  included.** 13 of 16 reviews reach at least 95%, 9 reach 100%.
+- **The one clear failure is the protocol, not the code:** for blue-light filtering
+  intraocular lenses (CD011977, 70%), the 8 studies still missed never mention blue light
+  in their title or abstract. They compare intraocular lens models, and are included
+  because one arm used a blue-light filtering lens, named only by product: AcrySof
+  Natural (SN60AT) or AcrySof IQ (SN60WF). Only a searcher who knows these product names
+  finds them, a case for domain synonym help and for an expert check of the protocol.
+- **Europe PMC and OpenAlex give identical recall on almost every review**, because both
+  are searched with the same free-text logic; PubMed does better where MeSH headings
+  catch studies the free text misses (CD011768: 100% versus 80%). On this gold standard,
+  which only contains PubMed-indexed studies, the two extra sources add almost nothing;
+  their value for studies outside PubMed is not measured here.
+- **Volume is the cost.** The Cochrane experts' MEDLINE strategies returned 28,730
+  candidate records for these reviews (and found 100% of the gold standard, by
+  construction). The quick PubMed protocols return 59,412 (2.1 times more) for 95%
+  recall; adding Europe PMC and OpenAlex brings 124,977 unique records (4.3 times).
+  The protocols use no study-design filter.
+- **Citation searching adds 2 points of recall (10 studies) for 22,882 more records**,
+  about 2,300 records per study found. It needs prioritisation (for example ranking
+  records cited by several included studies first) before it is worth the screening.
+
 ## Limitations
 
 - The gold standard only contains included studies indexed in PubMed: studies that

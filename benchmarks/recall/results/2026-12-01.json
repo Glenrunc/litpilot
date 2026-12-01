@@ -1,0 +1,370 @@
+[
+  {
+    "topic": "CD000996",
+    "title": "Inhaled corticosteroids for bronchiectasis",
+    "included": 6,
+    "gold_resolved": 6,
+    "hits": {
+      "pubmed": 767,
+      "europepmc": 643,
+      "openalex": 1617
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 1.0,
+      "openalex": 1.0
+    },
+    "recall_search": 1.0,
+    "to_screen": 1799,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 352,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD001261",
+    "title": "Vaccines for preventing typhoid fever",
+    "included": 22,
+    "gold_resolved": 22,
+    "hits": {
+      "pubmed": 6643,
+      "europepmc": 4327,
+      "openalex": 8147
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 1.0,
+      "openalex": 1.0
+    },
+    "recall_search": 1.0,
+    "to_screen": 11128,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 1060,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD004414",
+    "title": "Interventions for preventing occupational irritant hand dermatitis",
+    "included": 7,
+    "gold_resolved": 7,
+    "hits": {
+      "pubmed": 4433,
+      "europepmc": 3421,
+      "openalex": 7946
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 0.8571428571428571,
+      "openalex": 0.8571428571428571
+    },
+    "recall_search": 1.0,
+    "to_screen": 9778,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 204,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD006468",
+    "title": "Anticoagulation for people with cancer and central venous catheters",
+    "included": 12,
+    "gold_resolved": 12,
+    "hits": {
+      "pubmed": 773,
+      "europepmc": 715,
+      "openalex": 2013
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 1.0,
+      "openalex": 1.0
+    },
+    "recall_search": 1.0,
+    "to_screen": 2227,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 838,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD007867",
+    "title": "Prescribed hypocaloric nutrition support for critically\u2010ill adults",
+    "included": 9,
+    "gold_resolved": 9,
+    "hits": {
+      "pubmed": 531,
+      "europepmc": 502,
+      "openalex": 982
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 0.7777777777777778,
+      "europepmc": 0.7777777777777778,
+      "openalex": 0.7777777777777778
+    },
+    "recall_search": 0.8888888888888888,
+    "to_screen": 1077,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 1516,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD009642",
+    "title": "Continuous intravenous perioperative lidocaine infusion for postoperative pain and recovery in adults",
+    "included": 50,
+    "gold_resolved": 50,
+    "hits": {
+      "pubmed": 4626,
+      "europepmc": 3853,
+      "openalex": 9335
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 0.98,
+      "europepmc": 0.98,
+      "openalex": 0.98
+    },
+    "recall_search": 0.98,
+    "to_screen": 10427,
+    "recall_with_citations": 0.98,
+    "citation_new_records": 2524,
+    "missing_after_all": [
+      "11094004"
+    ]
+  },
+  {
+    "topic": "CD010239",
+    "title": "Lower versus higher oxygen concentrations titrated to target oxygen saturations during resuscitation of preterm infants at birth",
+    "included": 10,
+    "gold_resolved": 10,
+    "hits": {
+      "pubmed": 3631,
+      "europepmc": 6357,
+      "openalex": 5263
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 0.9,
+      "openalex": 0.9
+    },
+    "recall_search": 1.0,
+    "to_screen": 10467,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 654,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD010558",
+    "title": "Psychological therapies for treatment\u2010resistant depression in adults",
+    "included": 10,
+    "gold_resolved": 10,
+    "hits": {
+      "pubmed": 2023,
+      "europepmc": 1760,
+      "openalex": 4270
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 0.9,
+      "europepmc": 0.8,
+      "openalex": 0.8
+    },
+    "recall_search": 0.9,
+    "to_screen": 5005,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 955,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD010753",
+    "title": "Antidepressants for insomnia in adults",
+    "included": 20,
+    "gold_resolved": 20,
+    "hits": {
+      "pubmed": 3480,
+      "europepmc": 4702,
+      "openalex": 9895
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 0.9,
+      "europepmc": 0.95,
+      "openalex": 0.95
+    },
+    "recall_search": 0.95,
+    "to_screen": 10809,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 1567,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD011571",
+    "title": "Antistreptococcal interventions for guttate and chronic plaque psoriasis",
+    "included": 6,
+    "gold_resolved": 6,
+    "hits": {
+      "pubmed": 1723,
+      "europepmc": 1040,
+      "openalex": 2693
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 1.0,
+      "openalex": 1.0
+    },
+    "recall_search": 1.0,
+    "to_screen": 3492,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 263,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD011768",
+    "title": "Educational interventions for improving primary caregiver complementary feeding practices for children aged 24 months and under",
+    "included": 25,
+    "gold_resolved": 25,
+    "hits": {
+      "pubmed": 14996,
+      "europepmc": 5626,
+      "openalex": 20541
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 0.8,
+      "openalex": 0.8
+    },
+    "recall_search": 1.0,
+    "to_screen": 31432,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 2116,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD011977",
+    "title": "Blue\u2010light filtering intraocular lenses (IOLs) for protecting macular health",
+    "included": 37,
+    "gold_resolved": 37,
+    "hits": {
+      "pubmed": 375,
+      "europepmc": 502,
+      "openalex": 900
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 0.7027027027027027,
+      "europepmc": 0.7027027027027027,
+      "openalex": 0.7027027027027027
+    },
+    "recall_search": 0.7027027027027027,
+    "to_screen": 969,
+    "recall_with_citations": 0.7837837837837838,
+    "citation_new_records": 580,
+    "missing_after_all": [
+      "15682919",
+      "17445897",
+      "17912933",
+      "18464801",
+      "19491981",
+      "19662914",
+      "19781467",
+      "22205829"
+    ]
+  },
+  {
+    "topic": "CD012069",
+    "title": "Methylphenidate for attention deficit hyperactivity disorder (ADHD) in children and adolescents \u2013 assessment of adverse events in non\u2010randomised studies",
+    "included": 245,
+    "gold_resolved": 245,
+    "hits": {
+      "pubmed": 6848,
+      "europepmc": 5586,
+      "openalex": 9939
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 0.9673469387755103,
+      "europepmc": 0.8408163265306122,
+      "openalex": 0.8448979591836735
+    },
+    "recall_search": 0.9673469387755103,
+    "to_screen": 11557,
+    "recall_with_citations": 0.9836734693877551,
+    "citation_new_records": 8766,
+    "missing_after_all": [
+      "20443179",
+      "20686158",
+      "21827513",
+      "24990656"
+    ]
+  },
+  {
+    "topic": "CD012164",
+    "title": "Subfascial endoscopic perforator surgery (SEPS) for treating venous leg ulcers",
+    "included": 3,
+    "gold_resolved": 3,
+    "hits": {
+      "pubmed": 761,
+      "europepmc": 689,
+      "openalex": 1430
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 1.0,
+      "openalex": 1.0
+    },
+    "recall_search": 1.0,
+    "to_screen": 1619,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 216,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD012455",
+    "title": "Melatonin for the promotion of sleep in adults in the intensive care unit",
+    "included": 5,
+    "gold_resolved": 5,
+    "hits": {
+      "pubmed": 384,
+      "europepmc": 350,
+      "openalex": 667
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 1.0,
+      "europepmc": 1.0,
+      "openalex": 1.0
+    },
+    "recall_search": 1.0,
+    "to_screen": 729,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 428,
+    "missing_after_all": []
+  },
+  {
+    "topic": "CD012551",
+    "title": "Non\u2010pharmacological interventions for treating chronic prostatitis/chronic pelvic pain syndrome",
+    "included": 29,
+    "gold_resolved": 29,
+    "hits": {
+      "pubmed": 7418,
+      "europepmc": 3975,
+      "openalex": 8514
+    },
+    "errors": {},
+    "recall_by_source": {
+      "pubmed": 0.9655172413793104,
+      "europepmc": 0.9310344827586207,
+      "openalex": 0.9310344827586207
+    },
+    "recall_search": 0.9655172413793104,
+    "to_screen": 12462,
+    "recall_with_citations": 1.0,
+    "citation_new_records": 843,
+    "missing_after_all": []
+  }
+]
