@@ -18,7 +18,9 @@ Zotero).
 
 1. **Describe the question once**: PICO, PCC or SPIDER concepts with free-text synonyms
    and MeSH / Emtree headings, year range and languages. The protocol is saved as JSON,
-   which makes the search reproducible.
+   which makes the search reproducible. For each concept, the tool suggests MeSH headings
+   and their official synonyms from the NLM's MeSH database; nothing is added until you
+   click it.
 2. **Get a search string for each database**, in that database's exact syntax.
    Licensed databases (Embase, Scopus, Web of Science, Cochrane) cannot be queried on
    your behalf: you paste the string, run it and export the results.
@@ -37,6 +39,7 @@ Zotero).
 | Step | Status |
 |---|---|
 | Review protocol (PICO / PCC / SPIDER, limits, JSON) | Done |
+| MeSH heading and synonym suggestions (NLM) | Done |
 | Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane | Done, live validation pending |
 | Import of database exports (RIS, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
@@ -62,13 +65,13 @@ directory (copy `.env.example`; `.env` is never committed):
 | Variable | Effect |
 |---|---|
 | `OPENALEX_API_KEY` | Free key from [openalex.org](https://openalex.org/settings/api). Without it, OpenAlex searches stop at 100 results. |
-| `NCBI_API_KEY` | Raises the PubMed rate limit from 3 to 10 requests per second. |
+| `NCBI_API_KEY` | Raises the PubMed and MeSH rate limit from 3 to 10 requests per second. |
 | `NCBI_EMAIL` | Contact address NCBI may use if your requests cause problems. Not sent unless set. |
 
 ## Use it from Claude Code or Claude Desktop (MCP)
 
 The `sysrev-search-mcp` command is an MCP server exposing the whole search phase as tools:
-`create_review`, `search_sources`, `import_export`, `deduplicate`, `export_records`,
+`suggest_terms`, `create_review`, `search_sources`, `import_export`, `deduplicate`, `export_records`,
 `chase_citations`, `prisma_report` and `check_known_studies`. Tools return summaries;
 full record lists are written to the files you name (absolute paths). API keys are read
 from the project's `.env` and never appear in request URLs or logs (OpenAlex gets its
