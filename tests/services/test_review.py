@@ -174,6 +174,20 @@ def test_search_already_running_is_not_restarted() -> None:
     assert len(jobs) == 1
 
 
+def test_rerunning_some_sources_keeps_the_results_of_the_others() -> None:
+    def broken(_: Protocol) -> SourceResult:
+        raise SourceError("b: network error")
+
+    review = _review()
+    start_search(review, {"a": lambda _: _result("a", "1"), "b": broken}, _run_now)
+    start_search(review, {"b": lambda _: _result("b", "2")}, _run_now)
+    assert {name: s.status for name, s in review.searches.items()} == {
+        "a": SearchStatus.DONE,
+        "b": SearchStatus.DONE,
+    }
+    assert [r.key for r in review.records()] == ["a:1", "b:2"]
+
+
 def test_records_combine_searches_and_imports_and_deduplicate() -> None:
     review = _review()
     start_search(

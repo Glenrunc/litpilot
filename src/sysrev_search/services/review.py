@@ -176,11 +176,12 @@ def _attempt[T](name: str, job: Callable[[], T]) -> tuple[T | None, str | None]:
 def start_search(
     review: Review, searchers: Mapping[str, Searcher], submit: Submit, now: Clock = utc_now
 ) -> None:
-    """Search every source in the background; one failing source does not stop the others."""
+    """Search the given sources in the background; one failing source does not stop the
+    others. Results of sources not given are kept, so a failed source can be rerun alone."""
     if review.searching:
         return
     searches = {name: SourceSearch() for name in searchers}
-    review.searches = searches
+    review.searches = {**review.searches, **searches}
     protocol = review.protocol
 
     def run() -> None:
