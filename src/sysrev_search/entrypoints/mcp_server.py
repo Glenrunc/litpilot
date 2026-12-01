@@ -7,6 +7,8 @@ lists go to files (RIS/CSV) written to absolute paths the caller chooses.
 """
 
 import logging
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
@@ -43,6 +45,7 @@ from sysrev_search.services.review import (
     Review,
     ReviewStore,
     Sources,
+    Submit,
     import_export,
     start_chase,
     start_search,
@@ -58,7 +61,9 @@ Typical workflow:
    synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
    Embase, Scopus, Web of Science and Cochrane, to run in those databases.
 2. search_sources: searches PubMed, Europe PMC, OpenAlex, ClinicalTrials.gov, Semantic
-   Scholar and arXiv directly (choose the sources that fit the topic).
+   Scholar and arXiv directly (choose the sources that fit the topic). It runs in the
+   background: call search_status until searching is false. If a source failed, rerun
+   it alone with search_sources(sources=[...]); the other results are kept.
 3. import_export: imports exports the user downloaded from licensed databases.
 4. deduplicate, then export_records to a .ris or .csv file for Rayyan, Covidence or Zotero.
 5. After screening, chase_citations from the included studies, then export_records with
@@ -82,8 +87,16 @@ class LimitsInput(TypedDict, total=False):
     languages: list[str]
 
 
+POLL_SECONDS = 1.0
+MAX_WAIT_SECONDS = 120
+
+
 def _run_now(job: Callable[[], None]) -> None:
     job()
+
+
+def _in_background(job: Callable[[], None]) -> None:
+    threading.Thread(target=job, daemon=True).start()
 
 
 def _absolute(path: str) -> Path:
@@ -127,12 +140,21 @@ def _summary(merged: MergedRecord, position: int) -> dict[str, Any]:
 class ReviewTools:
     """The tool implementations; each public method becomes one MCP tool."""
 
-    def __init__(self, store: ReviewStore, sources: Sources, now: Clock = utc_now) -> None:
+    def __init__(
+        self,
+        store: ReviewStore,
+        sources: Sources,
+        now: Clock = utc_now,
+        submit: Submit = _in_background,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.store = store
         self.searchers = sources.searchers
         self.chaser = sources.chaser
         self.suggester = sources.suggester
         self.now = now
+        self.submit = submit
+        self.sleep = sleep
 
     def _review(self, review_id: str) -> Review:
         review = self.store.get(review_id)
@@ -211,20 +233,38 @@ class ReviewTools:
             },
         }
 
-    def search_sources(self, review_id: str, sources: list[str] | None = None) -> dict[str, Any]:
-        """Search the open sources directly and report what each returned.
+    def search_sources(
+        self, review_id: str, sources: list[str] | None = None, wait_seconds: int = 30
+    ) -> dict[str, Any]:
+        """Start searching the open sources directly, wait up to wait_seconds (at most
+        120), and report each source's status, hits and errors so far.
 
         sources defaults to all of: pubmed, europepmc, openalex, clinicaltrials,
         semanticscholar, arxiv (arXiv covers preprints in physics, computer science,
-        quantitative biology and related fields). Replaces earlier search results of
-        this review. Can take several minutes.
+        quantitative biology and related fields). Results of sources not listed are
+        kept, so a failed source can be rerun alone. A full search can take several
+        minutes: while searching is true, call search_status.
         """
         review = self._review(review_id)
         names = sources or list(self.searchers)
         unknown = [n for n in names if n not in self.searchers]
         if unknown:
             raise ToolError(f"Unknown sources {unknown}; choose from {list(self.searchers)}")
-        start_search(review, {n: self.searchers[n] for n in names}, _run_now, self.now)
+        if review.searching:
+            raise ToolError("A search is already running for this review; call search_status")
+        start_search(review, {n: self.searchers[n] for n in names}, self.submit, self.now)
+        return self._search_report(review, wait_seconds)
+
+    def search_status(self, review_id: str, wait_seconds: int = 60) -> dict[str, Any]:
+        """Wait up to wait_seconds (at most 120) for the running search to finish, then
+        report each source's status, hits and errors, and the PRISMA counts so far."""
+        return self._search_report(self._review(review_id), wait_seconds)
+
+    def _search_report(self, review: Review, wait_seconds: int) -> dict[str, Any]:
+        waited = 0.0
+        while review.searching and waited < min(wait_seconds, MAX_WAIT_SECONDS):
+            self.sleep(POLL_SECONDS)
+            waited += POLL_SECONDS
         results = {
             name: {
                 "status": search.status.value,
@@ -235,7 +275,7 @@ class ReviewTools:
             }
             for name, search in review.searches.items()
         }
-        return {"sources": results, **self._counts(review)}
+        return {"searching": review.searching, "sources": results, **self._counts(review)}
 
     def _counts(self, review: Review) -> dict[str, Any]:
         dedup = review.deduplicate()
@@ -380,6 +420,7 @@ TOOL_NAMES = (
     "suggest_terms",
     "create_review",
     "search_sources",
+    "search_status",
     "import_export",
     "deduplicate",
     "export_records",
@@ -389,8 +430,14 @@ TOOL_NAMES = (
 )
 
 
-def create_server(store: ReviewStore, sources: Sources, now: Clock = utc_now) -> MCPServer:
-    tools = ReviewTools(store, sources, now)
+def create_server(
+    store: ReviewStore,
+    sources: Sources,
+    now: Clock = utc_now,
+    submit: Submit = _in_background,
+    sleep: Callable[[float], None] = time.sleep,
+) -> MCPServer:
+    tools = ReviewTools(store, sources, now, submit, sleep)
     server = MCPServer("sysrev-search", instructions=INSTRUCTIONS)
     for name in TOOL_NAMES:
         server.tool()(getattr(tools, name))

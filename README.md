@@ -89,8 +89,11 @@ Each person uses their own free OpenAlex and Semantic Scholar keys; nobody needs
 ## Use it from Claude Code or Claude Desktop (MCP)
 
 The `sysrev-search-mcp` command is an MCP server exposing the whole search phase as tools:
-`suggest_terms`, `create_review`, `search_sources`, `import_export`, `deduplicate`, `export_records`,
-`chase_citations`, `prisma_report` and `check_known_studies`. Tools return summaries;
+`suggest_terms`, `create_review`, `search_sources`, `search_status`, `import_export`,
+`deduplicate`, `export_records`, `chase_citations`, `prisma_report` and
+`check_known_studies`. Searches run in the background: `search_sources` returns after at
+most 2 minutes and `search_status` reports progress, so a slow source never blocks the
+conversation. A failed source can be rerun alone; the other results are kept. Tools return summaries;
 full record lists are written to the files you name (absolute paths). The server runs on
 each user's own computer with their own keys, read from the environment or the project's
 `.env`, and never appear in request URLs or logs (OpenAlex gets its

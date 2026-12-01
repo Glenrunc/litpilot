@@ -2,6 +2,8 @@
 
 import logging
 import os
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -80,11 +82,17 @@ def _chaser(seeds: Seeds) -> ChaseResult:
     return ChaseResult((seed,), seeds.unrecognised, (), forward, ("chase note",))
 
 
+def _run_now(job: Callable[[], None]) -> None:
+    job()
+
+
 def _server() -> MCPServer:
     ids = iter(f"r{i}" for i in range(1, 50))
     store = ReviewStore(new_id=lambda: next(ids))
     searchers = {"pubmed": _pubmed, "openalex": _openalex, "europepmc": _failing}
-    return create_server(store, Sources(searchers, _chaser, _suggest), now=lambda: NOON)
+    return create_server(
+        store, Sources(searchers, _chaser, _suggest), now=lambda: NOON, submit=_run_now
+    )
 
 
 async def _call(client: Client, tool: str, **arguments: object) -> dict[str, Any]:
@@ -103,7 +111,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_nine_tools_with_instructions() -> None:
+async def test_lists_the_ten_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -112,6 +120,7 @@ async def test_lists_the_nine_tools_with_instructions() -> None:
         "suggest_terms",
         "create_review",
         "search_sources",
+        "search_status",
         "import_export",
         "deduplicate",
         "export_records",
@@ -404,7 +413,7 @@ def _many(_: Protocol) -> SourceResult:
 def _dated_server() -> MCPServer:
     store = ReviewStore(new_id=lambda: "r1")
     sources = Sources({"pubmed": _many}, _chaser, _suggest)
-    return create_server(store, sources, now=lambda: OTHER_DAY)
+    return create_server(store, sources, now=lambda: OTHER_DAY, submit=_run_now)
 
 
 @pytest.mark.anyio
@@ -578,7 +587,9 @@ def test_main_keeps_existing_environment_over_env_file(
 
 def _tools() -> mcp_server.ReviewTools:
     tools = mcp_server.ReviewTools(
-        ReviewStore(new_id=lambda: "r1"), Sources({"pubmed": _many}, _chaser, _suggest)
+        ReviewStore(new_id=lambda: "r1"),
+        Sources({"pubmed": _many}, _chaser, _suggest),
+        submit=_run_now,
     )
     tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
     tools.search_sources("r1")
@@ -668,3 +679,146 @@ async def test_suggest_terms_errors_are_tool_errors() -> None:
         blank = await _error(client, "suggest_terms", text="  ")
     assert failed == "Error executing tool suggest_terms: mesh: HTTP 500: boom"
     assert blank == "Error executing tool suggest_terms: Give a concept or term to look up"
+
+
+# ------------------------------------------------------------- background searching
+
+
+class Deferred:
+    """Holds submitted jobs; each sleep runs the oldest one, like time passing."""
+
+    def __init__(self, finish_after: int = 1) -> None:
+        self.jobs: list[Callable[[], None]] = []
+        self.slept: list[float] = []
+        self.finish_after = finish_after
+
+    def submit(self, job: Callable[[], None]) -> None:
+        self.jobs.append(job)
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        if len(self.slept) >= self.finish_after and self.jobs:
+            self.jobs.pop(0)()
+
+
+def _deferred_server(deferred: Deferred) -> MCPServer:
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex, "europepmc": _failing}
+    sources = Sources(searchers, _chaser, _suggest)
+    return create_server(store, sources, submit=deferred.submit, sleep=deferred.sleep)
+
+
+@pytest.mark.anyio
+async def test_search_runs_in_background_and_status_waits_for_it() -> None:
+    deferred = Deferred(finish_after=3)
+    async with Client(_deferred_server(deferred)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        started = await _call(client, "search_sources", review_id="r1", wait_seconds=0)
+        busy = await _error(client, "search_sources", review_id="r1")
+        status = await _call(client, "search_status", review_id="r1", wait_seconds=10)
+    assert started["searching"] is True
+    assert {n: s["status"] for n, s in started["sources"].items()} == {
+        "pubmed": "pending",
+        "openalex": "pending",
+        "europepmc": "pending",
+    }
+    assert started["identified"] == {}
+    assert busy == (
+        "Error executing tool search_sources: A search is already running for this review; "
+        "call search_status"
+    )
+    assert deferred.slept == [1.0, 1.0, 1.0]
+    assert status["searching"] is False
+    assert status["sources"]["europepmc"]["error"] == "europepmc: HTTP 500: down"
+    assert (status["identified"], status["to_screen"]) == ({"pubmed": 1, "openalex": 2}, 2)
+
+
+@pytest.mark.anyio
+async def test_status_stops_waiting_after_wait_seconds_capped_at_120() -> None:
+    deferred = Deferred(finish_after=1000)
+    async with Client(_deferred_server(deferred)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1", wait_seconds=3)
+        after_three = len(deferred.slept)
+        status = await _call(client, "search_status", review_id="r1", wait_seconds=500)
+    assert after_three == 3
+    assert len(deferred.slept) == 3 + 120
+    assert status["searching"] is True
+
+
+@pytest.mark.anyio
+async def test_default_waits_are_30_seconds_to_start_and_60_for_status() -> None:
+    deferred = Deferred(finish_after=1000)
+    async with Client(_deferred_server(deferred)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        after_start = len(deferred.slept)
+        await _call(client, "search_status", review_id="r1")
+    assert (after_start, len(deferred.slept)) == (30, 90)
+
+
+@pytest.mark.anyio
+async def test_finished_search_is_reported_without_waiting() -> None:
+    deferred = Deferred()
+    async with Client(_deferred_server(deferred)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1", wait_seconds=5)
+        slept_during_search = len(deferred.slept)
+        status = await _call(client, "search_status", review_id="r1", wait_seconds=60)
+    assert (slept_during_search, len(deferred.slept)) == (1, 1)
+    assert status["searching"] is False
+
+
+@pytest.mark.anyio
+async def test_rerunning_one_source_keeps_the_others() -> None:
+    calls = {"europepmc": 0}
+
+    def flaky(protocol: Protocol) -> SourceResult:
+        calls["europepmc"] += 1
+        if calls["europepmc"] == 1:
+            return _failing(protocol)
+        records = (Record("europepmc", "E1", "A third study title long enough to compare"),)
+        return SourceResult("europepmc", "EP Q", 1, records)
+
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex, "europepmc": flaky}
+    server = create_server(store, Sources(searchers, _chaser, _suggest), submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        rerun = await _call(client, "search_sources", review_id="r1", sources=["europepmc"])
+    assert {n: s["status"] for n, s in rerun["sources"].items()} == {
+        "pubmed": "done",
+        "openalex": "done",
+        "europepmc": "done",
+    }
+    assert rerun["identified"] == {"pubmed": 1, "openalex": 2, "europepmc": 1}
+
+
+def test_default_submit_runs_the_job_in_another_thread() -> None:
+    ran_in: list[threading.Thread] = []
+    finished = threading.Event()
+
+    def job() -> None:
+        ran_in.append(threading.current_thread())
+        finished.set()
+
+    mcp_server._in_background(job)
+    assert finished.wait(5)
+    assert ran_in[0] is not threading.current_thread()
+    assert ran_in[0].daemon is True
+
+
+def test_direct_default_waits_are_30_and_60_seconds() -> None:
+    deferred = Deferred(finish_after=1000)
+    tools = mcp_server.ReviewTools(
+        ReviewStore(new_id=lambda: "r1"),
+        Sources({"pubmed": _many}, _chaser, _suggest),
+        submit=deferred.submit,
+        sleep=deferred.sleep,
+    )
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    tools.search_sources("r1")
+    after_start = len(deferred.slept)
+    tools.search_status("r1")
+    assert (after_start, len(deferred.slept)) == (30, 90)
