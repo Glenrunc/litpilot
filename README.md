@@ -68,19 +68,39 @@ directory (copy `.env.example`; `.env` is never committed):
 | `NCBI_API_KEY` | Raises the PubMed and MeSH rate limit from 3 to 10 requests per second. |
 | `NCBI_EMAIL` | Contact address NCBI may use if your requests cause problems. Not sent unless set. |
 
+### API keys are personal
+
+Each person uses their own free OpenAlex key; nobody needs yours.
+
+- **On your own computer**, put your key in `.env`. It stays on your machine.
+- **In the web interface**, each user can paste their key in the review page. It is kept
+  in their browser only, sent with each OpenAlex search and never stored or logged on the
+  server. When given, it replaces the server's `OPENALEX_API_KEY`.
+- **If you host the web interface for other people**, do not set `OPENALEX_API_KEY` (or
+  `NCBI_API_KEY`) on the server: every user without their own key would otherwise use
+  yours and spend its daily budget.
+
 ## Use it from Claude Code or Claude Desktop (MCP)
 
 The `sysrev-search-mcp` command is an MCP server exposing the whole search phase as tools:
 `suggest_terms`, `create_review`, `search_sources`, `import_export`, `deduplicate`, `export_records`,
 `chase_citations`, `prisma_report` and `check_known_studies`. Tools return summaries;
-full record lists are written to the files you name (absolute paths). API keys are read
-from the project's `.env` and never appear in request URLs or logs (OpenAlex gets its
+full record lists are written to the files you name (absolute paths). The server runs on
+each user's own computer with their own keys, read from the environment or the project's
+`.env`, and never appear in request URLs or logs (OpenAlex gets its
 key in a header; HTTP request logging is off because NCBI only accepts its key in the URL).
 
 **Claude Code:**
 
 ```bash
 claude mcp add sysrev-search -- uv --directory /absolute/path/to/sysrev-search run sysrev-search-mcp
+```
+
+To pass your key in the registration instead of `.env` (it is stored in your own Claude
+Code settings):
+
+```bash
+claude mcp add -e OPENALEX_API_KEY=your-key sysrev-search -- uv --directory /absolute/path/to/sysrev-search run sysrev-search-mcp
 ```
 
 **Claude Desktop:** add to `claude_desktop_config.json` (use the absolute path of `uv`
