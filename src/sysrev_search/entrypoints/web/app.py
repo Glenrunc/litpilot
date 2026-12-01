@@ -1,7 +1,7 @@
 """FastAPI application: routes parse input, call services and render templates."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -71,16 +71,21 @@ templates.env.globals |= {
 router = APIRouter()
 
 
+# Sources for the OpenAlex key a user gave, or None for the server's own settings.
+# Each user can bring their own free key; it is used for one request and never stored.
+SourcesFor = Callable[[str | None], Sources]
+
+
 @dataclass(frozen=True)
 class Deps:
     store: ReviewStore
-    sources: Sources
+    sources: SourcesFor
     submit: Submit
     now: Clock
 
 
 def create_app(
-    store: ReviewStore, sources: Sources, submit: Submit, now: Clock = utc_now
+    store: ReviewStore, sources: SourcesFor, submit: Submit, now: Clock = utc_now
 ) -> FastAPI:
     app = FastAPI(title="sysrev-search", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.deps = Deps(store, sources, submit, now)
@@ -218,7 +223,8 @@ async def suggest_terms(request: Request, concept: int) -> HTMLResponse:
     error = None
     if text:
         try:
-            suggestions = await run_in_threadpool(_deps(request).sources.suggester, text)
+            suggester = _deps(request).sources(None).suggester
+            suggestions = await run_in_threadpool(suggester, text)
             views = _suggestion_views(suggestions, free_text, mesh)
         except SourceError as exc:
             error = str(exc)
@@ -281,10 +287,13 @@ async def download_protocol(request: Request, review_id: str) -> Response:
 
 
 @router.post("/reviews/{review_id}/search", response_class=HTMLResponse)
-async def run_search(request: Request, review_id: str) -> HTMLResponse:
+async def run_search(
+    request: Request, review_id: str, openalex_key: Annotated[str, Form()] = ""
+) -> HTMLResponse:
     review = _review(request, review_id)
     deps = _deps(request)
-    start_search(review, deps.sources.searchers, deps.submit, deps.now)
+    searchers = deps.sources(openalex_key.strip() or None).searchers
+    start_search(review, searchers, deps.submit, deps.now)
     return _render_status(request, review)
 
 
@@ -299,6 +308,7 @@ async def run_chase(
     review_id: str,
     seeds_text: Annotated[str, Form()] = "",
     file: Annotated[UploadFile | None, File()] = None,
+    openalex_key: Annotated[str, Form()] = "",
 ) -> HTMLResponse:
     review = _review(request, review_id)
     seeds = parse_seeds(seeds_text)
@@ -310,7 +320,8 @@ async def run_chase(
             records = parse_export(decode_upload(data), "included")
             seeds = seeds + seeds_from_records(records)
         deps = _deps(request)
-        start_chase(review, seeds, deps.sources.chaser, deps.submit, deps.now)
+        chaser = deps.sources(openalex_key.strip() or None).chaser
+        start_chase(review, seeds, chaser, deps.submit, deps.now)
     except (ImportFormatError, NoSeedsError) as exc:
         return _render_chase(request, review, str(exc))
     return _render_chase(request, review)

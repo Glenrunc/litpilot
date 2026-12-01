@@ -87,3 +87,4 @@ button.chip.heading { font-weight: 600; }
 button.chip:disabled { border-color: var(--line); color: var(--muted); cursor: default; }
 button.chip:disabled::before { content: "✓ "; }
 p.scope { margin: 0.25rem 0; font-size: 0.85rem; }
+label.key { max-width: 28rem; margin-top: 0.75rem; }

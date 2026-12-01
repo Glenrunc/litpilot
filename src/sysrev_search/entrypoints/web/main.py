@@ -10,4 +10,4 @@ from sysrev_search.entrypoints.web.app import create_app
 from sysrev_search.services.review import ReviewStore
 
 executor = ThreadPoolExecutor(max_workers=4)
-app = create_app(ReviewStore(), production_sources(), executor.submit)
+app = create_app(ReviewStore(), production_sources, executor.submit)

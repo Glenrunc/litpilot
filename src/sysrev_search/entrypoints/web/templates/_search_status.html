@@ -21,7 +21,7 @@
   {% endif %}
   {% if not review.searching %}
     <button class="primary" hx-post="/reviews/{{ review.id }}/search"
-            hx-target="#search-status" hx-swap="outerHTML">
+            hx-target="#search-status" hx-swap="outerHTML" hx-include="#openalex-key">
       {% if review.searches %}Search again{% else %}Search PubMed, Europe PMC, OpenAlex and ClinicalTrials.gov{% endif %}
     </button>
   {% else %}

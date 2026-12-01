@@ -79,6 +79,11 @@ def _chaser(seeds: Seeds) -> ChaseResult:
     return ChaseResult((seed,), unresolved, backward, forward, ("a chase note",))
 
 
+def _fixed(sources: Sources) -> Callable[[str | None], Sources]:
+    """The same sources whatever OpenAlex key the user gives."""
+    return lambda _key: sources
+
+
 def _run_now(fn: Callable[[], None]) -> None:
     fn()
 
@@ -93,7 +98,7 @@ def store() -> ReviewStore:
 def client(store: ReviewStore) -> Iterator[TestClient]:
     searchers = {"pubmed": _searcher("pubmed", "1"), "openalex": _failing}
     with TestClient(
-        create_app(store, Sources(searchers, _chaser, _suggest), _run_now)
+        create_app(store, _fixed(Sources(searchers, _chaser, _suggest)), _run_now)
     ) as test_client:
         yield test_client
 
@@ -228,7 +233,7 @@ def test_search_shows_status_and_results(client: TestClient) -> None:
 def test_running_search_polls(store: ReviewStore) -> None:
     jobs: list[Callable[[], None]] = []
     app = create_app(
-        store, Sources({"pubmed": _searcher("pubmed", "1")}, _chaser, _suggest), jobs.append
+        store, _fixed(Sources({"pubmed": _searcher("pubmed", "1")}, _chaser, _suggest)), jobs.append
     )
     with TestClient(app) as test_client:
         location = _create(test_client)
@@ -415,7 +420,7 @@ def test_oversized_seed_file_is_refused(
 
 def test_running_chase_polls_and_disables_button(store: ReviewStore) -> None:
     jobs: list[Callable[[], None]] = []
-    app = create_app(store, Sources({}, _chaser, _suggest), jobs.append)
+    app = create_app(store, _fixed(Sources({}, _chaser, _suggest)), jobs.append)
     with TestClient(app) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
@@ -430,7 +435,9 @@ def test_failed_chase_shows_error(store: ReviewStore) -> None:
     def failing(_: Seeds) -> ChaseResult:
         raise SourceError("openalex: HTTP 500: boom")
 
-    with TestClient(create_app(store, Sources({}, failing, _suggest), _run_now)) as test_client:
+    with TestClient(
+        create_app(store, _fixed(Sources({}, failing, _suggest)), _run_now)
+    ) as test_client:
         location = _create(test_client)
         fragment = test_client.post(f"{location}/chase", data={"seeds_text": "10.1/1"}).text
     assert "openalex: HTTP 500: boom" in fragment
@@ -474,7 +481,7 @@ def test_report_and_diagram_downloads(store: ReviewStore) -> None:
     fixed = datetime(2026, 11, 2, 10, 0, tzinfo=UTC)
     app = create_app(
         store,
-        Sources({"pubmed": _searcher("pubmed", "1")}, _chaser, _suggest),
+        _fixed(Sources({"pubmed": _searcher("pubmed", "1")}, _chaser, _suggest)),
         _run_now,
         now=lambda: fixed,
     )
@@ -603,3 +610,57 @@ def test_script_is_served(client: TestClient) -> None:
     response = client.get("/static/app.js")
     assert response.status_code == 200
     assert "chip.dataset.target" in response.text
+
+
+# ------------------------------------------------- per-user OpenAlex API key
+
+
+class KeyedSources:
+    """Records the OpenAlex key each request asked for."""
+
+    def __init__(self) -> None:
+        self.keys: list[str | None] = []
+
+    def __call__(self, key: str | None) -> Sources:
+        self.keys.append(key)
+        return Sources({"openalex": _searcher("openalex", "1")}, _chaser, _suggest)
+
+
+def test_review_page_has_a_key_field_sent_with_search_and_chase(client: TestClient) -> None:
+    page = client.get(_create(client)).text
+    assert '<input type="password" id="openalex-key" name="openalex_key"' in page
+    assert page.count('hx-include="#openalex-key"') == 2
+
+
+def test_search_and_chase_use_the_key_the_user_gave(store: ReviewStore) -> None:
+    keyed = KeyedSources()
+    with TestClient(create_app(store, keyed, _run_now)) as test_client:
+        url = _create(test_client)
+        searched = test_client.post(f"{url}/search", data={"openalex_key": " user-key "})
+        chased = test_client.post(
+            f"{url}/chase", data={"seeds_text": "10.1/1", "openalex_key": "user-key"}
+        )
+        page = test_client.get(url).text
+    assert keyed.keys == ["user-key", "user-key"]
+    # The key is never sent back to the browser nor kept with the review.
+    for html in (searched.text, chased.text, page):
+        assert "user-key" not in html
+    review = store.get("r1")
+    assert review is not None
+    assert "user-key" not in json.dumps(review.protocol.to_dict())
+
+
+def test_blank_key_falls_back_to_the_server_settings(store: ReviewStore) -> None:
+    keyed = KeyedSources()
+    with TestClient(create_app(store, keyed, _run_now)) as test_client:
+        url = _create(test_client)
+        test_client.post(f"{url}/search", data={"openalex_key": "  "})
+        test_client.post(f"{url}/search")
+        test_client.post(f"{url}/chase", data={"seeds_text": "10.1/1"})
+        test_client.post("/suggest?concept=0", data=FORM)
+    assert keyed.keys == [None, None, None, None]
+
+
+def test_script_remembers_the_key_in_this_browser_only(client: TestClient) -> None:
+    script = client.get("/static/app.js").text
+    assert 'localStorage.setItem("openalex_key"' in script

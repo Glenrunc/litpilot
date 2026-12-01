@@ -64,6 +64,12 @@ filter: {{ openalex.filter }}{% endif %}</pre>
 filter: {{ clinicaltrials.filter }}{% endif %}</pre>
     {% if clinicaltrials.notes %}<ul class="notes">{% for n in clinicaltrials.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
   </details>
+  <label class="key">Your OpenAlex API key (optional)
+    <input type="password" id="openalex-key" name="openalex_key" autocomplete="off"
+           spellcheck="false" placeholder="free from openalex.org/settings/api">
+  </label>
+  <p class="hint">Without a key, OpenAlex stops at 100 results. Your key is remembered in
+    this browser only, sent with each OpenAlex search and never stored on the server.</p>
   {% include "_search_status.html" %}
 </section>
 
@@ -102,7 +108,7 @@ filter: {{ clinicaltrials.filter }}{% endif %}</pre>
     they cite and the works citing them (OpenAlex), and keeps only those not already in
     this review: screen these new records too.</p>
   <form hx-post="/reviews/{{ review.id }}/chase" hx-target="#chase-status" hx-swap="outerHTML"
-        hx-encoding="multipart/form-data" class="row">
+        hx-encoding="multipart/form-data" hx-include="#openalex-key" class="row">
     <label class="grow">DOIs or PMIDs of the included studies (one per line)
       <textarea name="seeds_text" rows="4" placeholder="10.1056/NEJMoa2001017&#10;31978945"></textarea>
     </label>

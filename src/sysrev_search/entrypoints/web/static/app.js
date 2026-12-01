@@ -13,3 +13,22 @@ document.addEventListener("click", (event) => {
   }
   chip.disabled = true;
 });
+
+// The user's own OpenAlex key: kept in this browser only (localStorage), never on the
+// server, which receives it with each search and forgets it afterwards.
+document.addEventListener("DOMContentLoaded", () => {
+  const field = document.getElementById("openalex-key");
+  if (!field) return;
+  try {
+    field.value = localStorage.getItem("openalex_key") || "";
+  } catch {
+    // Storage blocked (private window): the user types the key each time.
+  }
+  field.addEventListener("input", () => {
+    try {
+      localStorage.setItem("openalex_key", field.value.trim());
+    } catch {
+      // Storage blocked: the key still goes with this page's searches.
+    }
+  });
+});

@@ -169,3 +169,20 @@ def test_production_sources_bundle_the_searchers_chaser_and_suggester(
     assert list(sources.searchers) == ["pubmed", "europepmc", "openalex", "clinicaltrials"]
     assert sources.chaser(Seeds(dois=("10.1/a",))) == "chased"
     assert sources.suggester("x") == ["x"]
+
+
+def test_a_user_key_overrides_the_server_key(
+    monkeypatch: pytest.MonkeyPatch, calls: dict[str, dict[str, Any]]
+) -> None:
+    chased: list[object] = []
+    monkeypatch.setattr(main, "chase_openalex", lambda *a, **kw: chased.append(kw["api_key"]))
+    monkeypatch.setenv("OPENALEX_API_KEY", "server-key")
+    user = main.production_sources("user-key")
+    user.searchers["openalex"](PROTOCOL)
+    assert calls["search_openalex"]["kwargs"] == {"api_key": "user-key"}
+    user.chaser(Seeds(dois=("10.1/a",)))
+    server = main.production_sources()
+    server.searchers["openalex"](PROTOCOL)
+    server.chaser(Seeds(dois=("10.1/a",)))
+    assert chased == ["user-key", "server-key"]
+    assert calls["search_openalex"]["kwargs"] == {"api_key": "server-key"}

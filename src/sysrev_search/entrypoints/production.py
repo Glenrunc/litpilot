@@ -1,6 +1,7 @@
 """Production wiring shared by the entry points: real HTTP clients and API keys.
 
-Environment (all optional): OPENALEX_API_KEY, NCBI_API_KEY, NCBI_EMAIL.
+Environment (all optional): OPENALEX_API_KEY, NCBI_API_KEY, NCBI_EMAIL. An OpenAlex key
+given by a user (web interface) takes precedence over OPENALEX_API_KEY.
 """
 
 import datetime
@@ -40,8 +41,8 @@ def _env(name: str) -> str | None:
     return os.environ.get(name) or None
 
 
-def production_searchers() -> dict[str, Searcher]:
-    openalex_key = _env("OPENALEX_API_KEY")
+def production_searchers(openalex_key: str | None = None) -> dict[str, Searcher]:
+    openalex_key = openalex_key or _env("OPENALEX_API_KEY")
     ncbi_key, ncbi_email = _env("NCBI_API_KEY"), _env("NCBI_EMAIL")
 
     def pubmed(protocol: Protocol) -> SourceResult:
@@ -73,8 +74,8 @@ def production_searchers() -> dict[str, Searcher]:
     }
 
 
-def production_chaser() -> Chaser:
-    openalex_key = _env("OPENALEX_API_KEY")
+def production_chaser(openalex_key: str | None = None) -> Chaser:
+    openalex_key = openalex_key or _env("OPENALEX_API_KEY")
 
     def chase(seeds: Seeds) -> ChaseResult:
         with httpx.Client(timeout=TIMEOUT) as client:
@@ -100,5 +101,10 @@ def production_suggester() -> Suggester:
     return suggest
 
 
-def production_sources() -> Sources:
-    return Sources(production_searchers(), production_chaser(), production_suggester())
+def production_sources(openalex_key: str | None = None) -> Sources:
+    """Real sources; openalex_key (a user's own key) overrides OPENALEX_API_KEY."""
+    return Sources(
+        production_searchers(openalex_key),
+        production_chaser(openalex_key),
+        production_suggester(),
+    )
