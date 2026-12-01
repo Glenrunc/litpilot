@@ -6,6 +6,7 @@
 | `crossref_1record.ris` | Real RIS from doi.org content negotiation for 10.1056/NEJMoa2001017. |
 | `embase_2records.ris` | Hand-written in Embase RIS style (T1/A1/Y1/N2/JF tags). Not a real export. |
 | `scopus_3records.csv` | Hand-written in Scopus CSV style. Not a real export; EIDs are made up. |
+| `api/clinicaltrials_page1.json`, `api/clinicaltrials_page2.json` | Real ClinicalTrials.gov API v2 pages (2 studies each). The opaque `nextPageToken` values were replaced by `token-page-2` and `token-page-3`, because the secret scanner flags them as API keys. |
 | `wos_2records.txt` | Hand-written in Web of Science tab-delimited style. Not a real export; UTs are made up. |
 
 The hand-written files must be replaced by, or checked against, real exports before

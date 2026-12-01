@@ -1,6 +1,6 @@
 """Expected queries were checked against the live APIs in November 2026 (see module doc)."""
 
-from sysrev_search.domain.api_queries import build_europepmc, build_openalex
+from sysrev_search.domain.api_queries import build_clinicaltrials, build_europepmc, build_openalex
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
 
 DIABETES = Concept(
@@ -101,4 +101,78 @@ def test_europepmc_without_limits() -> None:
     assert (query.query, query.notes) == (
         "TITLE_ABS:(exercise OR (physical AND activit*))",
         (PHRASE_NOTE,),
+    )
+
+
+# ------------------------------------------------------------- ClinicalTrials.gov
+
+
+def test_clinicaltrials_full() -> None:
+    query = build_clinicaltrials(
+        _protocol(Limits(year_from=2010, year_to=2024, languages=("english",)))
+    )
+    assert query.term == (
+        '(AREA[ConditionMeshTerm]"Diabetes Mellitus, Type 2" OR '
+        'AREA[InterventionMeshTerm]"Diabetes Mellitus, Type 2" OR "type 2 diabetes" OR T2DM) '
+        "AND (exercise)"
+    )
+    assert query.filter == "AREA[StudyFirstPostDate]RANGE[2010-01-01,2024-12-31]"
+    assert query.notes == (
+        "exercise: truncated terms left out (ClinicalTrials.gov has no truncation): "
+        "physical activit*; add full word forms if needed",
+        "Year limit applied to the date the study was first posted",
+        "Language limit not applied: registry records are in English",
+    )
+
+
+def test_clinicaltrials_open_year_ranges() -> None:
+    from_only = build_clinicaltrials(_protocol(Limits(year_from=2015), EXERCISE)).filter
+    to_only = build_clinicaltrials(_protocol(Limits(year_to=2020), EXERCISE)).filter
+    assert (from_only, to_only) == (
+        "AREA[StudyFirstPostDate]RANGE[2015-01-01,MAX]",
+        "AREA[StudyFirstPostDate]RANGE[MIN,2020-12-31]",
+    )
+
+
+def test_clinicaltrials_concept_with_only_truncated_terms_is_left_out() -> None:
+    truncated = Concept(element="Outcome", label="glucose", free_text=("glucos*",))
+    query = build_clinicaltrials(_protocol(Limits(), EXERCISE, truncated))
+    assert query.term == "(exercise)"
+    assert query.notes[-1] == (
+        "glucose: no term usable without truncation, concept left out of the "
+        "ClinicalTrials.gov query (broader search)"
+    )
+
+
+def test_clinicaltrials_mesh_keeps_a_truncated_concept() -> None:
+    concept = Concept(
+        element="Population", label="d", free_text=("diabet*",), mesh=("Diabetes Mellitus",)
+    )
+    query = build_clinicaltrials(_protocol(Limits(), concept))
+    assert query.term == (
+        '(AREA[ConditionMeshTerm]"Diabetes Mellitus" OR '
+        'AREA[InterventionMeshTerm]"Diabetes Mellitus")'
+    )
+
+
+def test_clinicaltrials_nothing_searchable_gives_empty_term() -> None:
+    concept = Concept(element="Population", label="d", free_text=("diabet*",))
+    query = build_clinicaltrials(_protocol(Limits(), concept))
+    assert (query.term, query.filter) == ("", None)
+
+
+def test_clinicaltrials_emtree_is_noted() -> None:
+    concept = Concept(
+        element="Population", label="d", free_text=("diabetes",), emtree=("diabetes mellitus",)
+    )
+    query = build_clinicaltrials(_protocol(Limits(), concept))
+    assert query.notes == ("d: Emtree headings not used in ClinicalTrials.gov",)
+
+
+def test_clinicaltrials_lists_every_dropped_truncated_term() -> None:
+    concept = Concept(element="Outcome", label="o", free_text=("glucose", "glycaem*", "glycem*"))
+    note = build_clinicaltrials(_protocol(Limits(), concept)).notes[0]
+    assert note == (
+        "o: truncated terms left out (ClinicalTrials.gov has no truncation): glycaem*, glycem*; "
+        "add full word forms if needed"
     )

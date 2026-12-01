@@ -12,6 +12,11 @@ OpenAlex and Europe PMC need their own syntax, checked against the live APIs
   wildcards allowed), as the default stemmed search rejects wildcards;
 - Europe PMC's MESH field returns a small fraction of PubMed's MeSH hits
   (3,552 versus 205,318 for "Diabetes Mellitus, Type 2"), so headings are not used.
+
+ClinicalTrials.gov (API v2, checked December 2026) has no truncation: "diabet*" finds 82
+studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. Truncated
+terms are therefore left out (with a note) rather than sent as roots that match nothing.
+MeSH headings are searched in the condition and intervention MeSH fields.
 """
 
 from dataclasses import dataclass
@@ -42,6 +47,13 @@ _PHRASE_NOTE = (
 class OpenAlexQuery:
     search: str  # value of search.title_and_abstract.exact
     filter: str | None  # value of filter=, or None
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ClinicalTrialsQuery:
+    term: str  # value of query.term; empty when no concept has a searchable term
+    filter: str | None  # value of filter.advanced, or None
     notes: tuple[str, ...]
 
 
@@ -118,3 +130,48 @@ def build_europepmc(protocol: Protocol) -> EuropePmcQuery:
         languages = " OR ".join(f'LANG:"{code}"' for code in codes)
         parts.append(f"({languages})" if len(codes) > 1 else languages)
     return EuropePmcQuery(query=" AND ".join(parts), notes=tuple(dict.fromkeys(notes)))
+
+
+def _registry_concept(concept: Concept, notes: list[str]) -> str | None:
+    parts = [
+        f'AREA[{field}]"{heading}"'
+        for heading in concept.mesh
+        for field in ("ConditionMeshTerm", "InterventionMeshTerm")
+    ]
+    kept = [t for t in concept.free_text if "*" not in t]
+    dropped = [t for t in concept.free_text if "*" in t]
+    parts += [f'"{t}"' if " " in t else t for t in kept]
+    if dropped:
+        notes.append(
+            f"{concept.label}: truncated terms left out (ClinicalTrials.gov has no "
+            f"truncation): {', '.join(dropped)}; add full word forms if needed"
+        )
+    if not parts:
+        notes.append(
+            f"{concept.label}: no term usable without truncation, concept left out of the "
+            "ClinicalTrials.gov query (broader search)"
+        )
+        return None
+    return "(" + " OR ".join(parts) + ")"
+
+
+def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
+    notes: list[str] = []
+    concepts = [q for c in protocol.concepts if (q := _registry_concept(c, notes)) is not None]
+    notes += [
+        f"{c.label}: Emtree headings not used in ClinicalTrials.gov"
+        for c in protocol.concepts
+        if c.emtree
+    ]
+    limits = protocol.limits
+    year_filter = None
+    if limits.year_from is not None or limits.year_to is not None:
+        start = f"{limits.year_from}-01-01" if limits.year_from is not None else "MIN"
+        end = f"{limits.year_to}-12-31" if limits.year_to is not None else "MAX"
+        year_filter = f"AREA[StudyFirstPostDate]RANGE[{start},{end}]"
+        notes.append("Year limit applied to the date the study was first posted")
+    if limits.languages:
+        notes.append("Language limit not applied: registry records are in English")
+    return ClinicalTrialsQuery(
+        term=" AND ".join(concepts), filter=year_filter, notes=tuple(dict.fromkeys(notes))
+    )
