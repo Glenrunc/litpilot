@@ -1,8 +1,9 @@
 """Parse database export files (already decoded to text) into Records.
 
-Supported: RIS (Embase, Scopus, Crossref, most tools), PubMed MEDLINE (.nbib/.txt),
-Web of Science tab-delimited, Scopus CSV. Parsing is pure: reading and decoding files
-is the caller's job.
+Supported: RIS (Embase, Scopus, Crossref, most tools), BibTeX (ACM Digital Library,
+dblp, Google Scholar, reference managers), PubMed MEDLINE (.nbib/.txt), Web of Science
+tab-delimited, Scopus CSV. Parsing is pure: reading and decoding files is the caller's
+job.
 """
 
 import csv
@@ -10,6 +11,16 @@ import functools
 import io
 import re
 from collections.abc import Callable
+
+from bibtexparser.entrypoint import parse_string as parse_bibtex_string
+from bibtexparser.middlewares import (
+    MergeNameParts,
+    NormalizeFieldKeys,
+    SeparateCoAuthors,
+    SplitNameParts,
+)
+from bibtexparser.model import Entry
+from pylatexenc.latex2text import LatexNodes2Text
 
 from sysrev_search.domain.record import (
     Record,
@@ -228,8 +239,74 @@ def parse_scopus_csv(text: str, source: str = "scopus") -> list[Record]:
 
 # ----------------------------------------------------------------------------- dispatch
 
+_LATEX = LatexNodes2Text()
+_DASHES = str.maketrans({"\u2013": "-", "\u2014": "-"})
+
+
+def _bib_text(entry: Entry, key: str) -> str | None:
+    """Field value with LaTeX markup ({\\'e}, {LLM}, \\&) turned into plain text."""
+    field = entry.fields_dict.get(key)
+    return clean(_LATEX.latex_to_text(str(field.value))) if field is not None else None
+
+
+def _bib_authors(entry: Entry) -> tuple[str, ...]:
+    """'Last, First' names, as in the other formats; braces keep corporate names whole."""
+    field = entry.fields_dict.get("author")
+    if field is None:
+        return ()
+    return tuple(name for a in field.value if (name := clean(_LATEX.latex_to_text(a))))
+
+
+def _bib_doi(entry: Entry) -> str | None:
+    doi = normalise_doi(_bib_text(entry, "doi"))
+    if doi is None and (url := entry.fields_dict.get("url")) is not None:
+        doi = normalise_doi(str(url.value))  # dblp gives the DOI only as a doi.org url
+    return doi
+
+
+def _bib_record(entry: Entry, source: str) -> Record:
+    pages = _bib_text(entry, "pages")
+    return Record(
+        source=source,
+        source_id=entry.key,
+        title=_bib_text(entry, "title") or "",
+        authors=_bib_authors(entry),
+        year=parse_year(_bib_text(entry, "year")),
+        journal=_bib_text(entry, "journal") or _bib_text(entry, "booktitle"),
+        volume=_bib_text(entry, "volume"),
+        issue=_bib_text(entry, "number"),
+        pages=pages.translate(_DASHES) if pages else None,
+        doi=_bib_doi(entry),
+        pmid=normalise_pmid(_bib_text(entry, "pmid")),
+        abstract=_bib_text(entry, "abstract"),
+        keywords=_split((_bib_text(entry, "keywords") or "").replace(";", ",") or None, ","),
+    )
+
+
+def parse_bibtex(text: str, source: str) -> list[Record]:
+    """Parse BibTeX; any entry that cannot be read stops the import, so no record is lost
+    without the user knowing."""
+    library = parse_bibtex_string(
+        _strip_bom(text),
+        append_middleware=[
+            NormalizeFieldKeys(),
+            SeparateCoAuthors(),
+            SplitNameParts(),
+            MergeNameParts(style="last"),
+        ],
+    )
+    if library.failed_blocks:
+        line = (library.failed_blocks[0].start_line or 0) + 1  # bibtexparser counts from 0
+        raise ImportFormatError(
+            f"BibTeX entry starting on line {line} could not be read; fix or remove it "
+            "and import the file again (no record was imported)"
+        )
+    return [_bib_record(entry, source) for entry in library.entries]
+
+
 _PARSERS: dict[str, Callable[[str, str], list[Record]]] = {
     "ris": parse_ris,
+    "bibtex": parse_bibtex,
     "nbib": parse_nbib,
     "wos": parse_wos,
     "scopus_csv": parse_scopus_csv,
@@ -237,7 +314,7 @@ _PARSERS: dict[str, Callable[[str, str], list[Record]]] = {
 
 
 def detect_format(text: str) -> str:
-    """Return 'ris', 'nbib', 'wos' or 'scopus_csv' from the start of the export."""
+    """Return 'ris', 'bibtex', 'nbib', 'wos' or 'scopus_csv' from the start of the export."""
     first_line = next((line for line in _strip_bom(text).splitlines() if line.strip()), "")
     if _RIS_LINE.match(first_line.rstrip()):
         return "ris"
@@ -248,8 +325,11 @@ def detect_format(text: str) -> str:
     columns = {cell.strip() for cell in next(csv.reader([first_line]), [])}
     if {"Title", "EID"} <= columns:
         return "scopus_csv"
+    lines = (line.strip() for line in _strip_bom(text).splitlines())
+    if next((line for line in lines if line and not line.startswith("%")), "").startswith("@"):
+        return "bibtex"
     raise ImportFormatError(
-        "Unrecognised export format: expected RIS, PubMed MEDLINE, "
+        "Unrecognised export format: expected RIS, BibTeX, PubMed MEDLINE, "
         "Web of Science tab-delimited or Scopus CSV"
     )
 

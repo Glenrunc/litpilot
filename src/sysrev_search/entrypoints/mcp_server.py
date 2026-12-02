@@ -310,8 +310,9 @@ class ReviewTools:
         }
 
     def import_export(self, review_id: str, path: str, database: str) -> dict[str, Any]:
-        """Import an export file from a licensed database (RIS, PubMed MEDLINE, Web of
-        Science tab-delimited or Scopus CSV). database names its source, e.g. embase."""
+        """Import an export file from a database (RIS, BibTeX, PubMed MEDLINE, Web of
+        Science tab-delimited or Scopus CSV). database names its source, e.g. embase,
+        acm or ieee."""
         review = self._review(review_id)
         try:
             imported = import_export(

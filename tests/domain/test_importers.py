@@ -5,6 +5,7 @@ import pytest
 from sysrev_search.domain.importers import (
     ImportFormatError,
     detect_format,
+    parse_bibtex,
     parse_export,
     parse_nbib,
     parse_ris,
@@ -286,6 +287,9 @@ def test_scopus_without_title_column_is_rejected(text: str) -> None:
         ("embase_2records.ris", "ris"),
         ("scopus_3records.csv", "scopus_csv"),
         ("wos_2records.txt", "wos"),
+        ("crossref_acm_1record.bib", "bibtex"),
+        ("datacite_arxiv_1record.bib", "bibtex"),
+        ("acm_dblp_3records.bib", "bibtex"),
     ],
 )
 def test_detect_format_on_fixtures(name: str, expected: str) -> None:
@@ -303,7 +307,7 @@ def test_detect_format_rejects_unknown(text: str) -> None:
     with pytest.raises(ImportFormatError) as exc_info:
         detect_format(text)
     assert str(exc_info.value) == (
-        "Unrecognised export format: expected RIS, PubMed MEDLINE, "
+        "Unrecognised export format: expected RIS, BibTeX, PubMed MEDLINE, "
         "Web of Science tab-delimited or Scopus CSV"
     )
 
@@ -383,3 +387,122 @@ def test_wos_rows_shorter_than_header() -> None:
 @pytest.mark.parametrize(("text", "expected"), [("PT\tTI\n", "wos"), ("Title,EID\n", "scopus_csv")])
 def test_detect_format_minimal_headers(text: str, expected: str) -> None:
     assert detect_format(text) == expected
+
+
+# ------------------------------------------------------------------------ BibTeX
+
+
+def test_bibtex_real_crossref_record_of_an_acm_paper() -> None:
+    [record] = parse_bibtex(_fixture("crossref_acm_1record.bib"), "acm")
+    assert record == Record(
+        source="acm",
+        source_id="Bender_2021",
+        title="On the Dangers of Stochastic Parrots: Can Language Models Be Too Big? 🦜",
+        authors=(
+            "Bender, Emily M.",
+            "Gebru, Timnit",
+            "McMillan-Major, Angelina",
+            "Shmitchell, Shmargaret",
+        ),
+        year=2021,
+        journal="Proceedings of the 2021 ACM Conference on Fairness, Accountability, and "
+        "Transparency",
+        pages="610-623",
+        doi="10.1145/3442188.3445922",
+    )
+
+
+def test_bibtex_real_datacite_record_of_an_arxiv_preprint() -> None:
+    [record] = parse_bibtex(_fixture("datacite_arxiv_1record.bib"), "arxiv-export")
+    assert record.source_id == "https://doi.org/10.48550/arxiv.2307.06464"
+    assert record.title == (
+        "Assessing the Ability of ChatGPT to Screen Articles for Systematic Reviews"
+    )
+    assert record.authors == ("Syriani, Eugene", "David, Istvan", "Kumar, Gauransh")
+    assert (record.year, record.journal, record.doi) == (
+        2023,
+        None,
+        "10.48550/arxiv.2307.06464",
+    )
+    assert record.keywords[:2] == (
+        "Software Engineering (cs.SE)",
+        "Computation and Language (cs.CL)",
+    )
+
+
+def test_bibtex_acm_and_dblp_styles_decode_latex_and_names() -> None:
+    acm, dblp, minimal = parse_bibtex(_fixture("acm_dblp_3records.bib"), "acm")
+    assert acm == Record(
+        source="acm",
+        source_id="10.1145/0000001.0000002",
+        title="Redacting Personal Data from Prompts to LLM Coding Assistants",
+        authors=("Müller, Anna", "van der Berg, Pieter", "World Health Organization"),
+        year=2024,
+        journal="Proceedings of the 33rd ACM SIGSOFT International Symposium on Software "
+        "Testing and Analysis",
+        pages="1203-1214",
+        doi="10.1145/0000001.0000002",
+        abstract="Developers paste client data into prompts. We evaluate redaction & "
+        "pseudonymisation on 50% of a corpus.",
+        keywords=("privacy", "large language models", "data anonymisation"),
+    )
+    assert dblp == Record(
+        source="acm",
+        source_id="DBLP:journals/corr/abs-2401-00001",
+        title="Pseudonymisation Pipelines for LLM Agents",
+        authors=("García, José", "Wei, Li"),
+        year=2024,
+        journal="CoRR",
+        volume="abs/2401.00001",
+        doi="10.48550/arxiv.2401.00001",  # no doi field: taken from the doi.org url
+    )
+    assert minimal == Record(
+        source="acm",
+        source_id="minimal",
+        title="A record with nothing else",
+        issue="7",
+        pmid="12345678",
+    )
+
+
+def test_bibtex_url_that_is_not_a_doi_is_ignored() -> None:
+    text = "@misc{k, title={T}, url={https://example.org/~paper}}"
+    [record] = parse_bibtex(text, "x")
+    assert (record.doi, record.title) == (None, "T")
+
+
+def test_bibtex_entry_that_cannot_be_read_stops_the_import() -> None:
+    text = "@article{ok, title={Fine}}\n\n@article{broken, title = {never closed\n"
+    with pytest.raises(ImportFormatError) as exc_info:
+        parse_bibtex(text, "x")
+    assert str(exc_info.value) == (
+        "BibTeX entry starting on line 3 could not be read; fix or remove it and import "
+        "the file again (no record was imported)"
+    )
+
+
+def test_bibtex_without_entries_gives_empty_list() -> None:
+    assert parse_bibtex("% only a comment\n@comment{nothing}\n", "x") == []
+
+
+def test_detect_format_finds_bibtex_after_comment_lines() -> None:
+    assert detect_format("\n% Encoding: UTF-8\n\n@article{k, title={T}}\n") == "bibtex"
+
+
+def test_parse_export_dispatches_bibtex_with_source() -> None:
+    records = parse_export(_fixture("acm_dblp_3records.bib"), "dblp")
+    assert [r.key for r in records] == [
+        "dblp:10.1145/0000001.0000002",
+        "dblp:DBLP:journals/corr/abs-2401-00001",
+        "dblp:minimal",
+    ]
+
+
+def test_bibtex_entry_without_title_gets_an_empty_title() -> None:
+    [record] = parse_bibtex("@misc{k, year={2020}}", "x")
+    assert (record.title, record.year) == ("", 2020)
+
+
+def test_bibtex_unreadable_first_entry_is_reported_on_line_1() -> None:
+    with pytest.raises(ImportFormatError, match="starting on line 1 could not"):
+        parse_bibtex("@article{broken, title = {never closed\n", "x")

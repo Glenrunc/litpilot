@@ -33,7 +33,7 @@
 <section class="card" id="strings">
   <h2>1. Search strings</h2>
   <p class="hint">Paste each string into the database's advanced search, run it, export
-    all results (RIS, MEDLINE, tab-delimited or CSV) and import the file in step 3.</p>
+    all results (RIS, BibTeX, MEDLINE, tab-delimited or CSV) and import the file in step 3.</p>
   {% for s in strings %}
     <div class="string">
       <div class="row spread">
@@ -97,7 +97,7 @@ year: {{ semanticscholar.year }}{% endif %}</pre>
         {% for s in IMPORT_SOURCES %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
       </select>
     </label>
-    <label class="grow">Export file (RIS, PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV)
+    <label class="grow">Export file (RIS, BibTeX, PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV)
       <input type="file" name="file" required>
     </label>
     <button type="submit" class="primary">Import</button>

@@ -30,7 +30,8 @@ Zotero).
    PubMed searches beyond NCBI's 9,999-record limit are split by publication date.
    arXiv matches word stems and cannot truncate reliably, so its notes ask you to add
    full word forms.
-4. **Import the exports**: RIS, PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV.
+4. **Import the exports**: RIS, BibTeX (ACM Digital Library, dblp), PubMed MEDLINE, Web of
+   Science tab-delimited, Scopus CSV.
 5. **Remove duplicates** across all sources, with a log of every merge.
 6. **Chase citations** backwards and forwards from the included studies (OpenAlex), keeping
    only records not already in the review.
@@ -44,7 +45,7 @@ Zotero).
 | Review protocol (PICO / PCC / SPIDER, limits, JSON) | Done |
 | MeSH heading and synonym suggestions (NLM) | Done |
 | Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane | Done, live validation pending |
-| Import of database exports (RIS, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
+| Import of database exports (RIS, BibTeX, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
 | Direct search of Semantic Scholar and arXiv | Done |
