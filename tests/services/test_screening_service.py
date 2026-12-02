@@ -14,6 +14,7 @@ from sysrev_search.services.screening import (
     Stage,
     draw_audit,
     included,
+    pass_decisions,
     pending,
     record_decisions,
     screening_status,
@@ -159,11 +160,11 @@ def test_audit_samples_decided_records_and_measures_human_agreement() -> None:
     verdicts = {"db:1": IN, "db:2": IN, "db:3": OUT, "db:4": OUT, "db:5": OUT}
     _decide(review, FIRST, verdicts)
     _decide(review, SECOND, verdicts)
-    sample = draw_audit(review, TA, 3)
+    sample = _keys(draw_audit(review, TA, 3))
     assert review.audit["title_abstract"] == sample
     assert len(sample) == 3
     assert set(sample) <= set(verdicts)  # db:6 has no final verdict yet
-    assert draw_audit(review, TA, 3) == sample  # reproducible for one review and stage
+    assert _keys(draw_audit(review, TA, 3)) == sample  # reproducible for one review and stage
     assert sorted(_keys(pending(review, TA, HUMAN))) == sorted(sample)
     outside = next(k for k in verdicts if k not in sample)
     with pytest.raises(ScreeningError, match=rf"^'{outside}' is not in the audit sample"):
@@ -180,3 +181,16 @@ def test_human_pass_needs_an_audit_sample_and_audit_needs_final_verdicts() -> No
         pending(review, TA, HUMAN)
     with pytest.raises(ScreeningError, match=r"^No record has a final verdict yet"):
         draw_audit(review, TA, 10)
+
+
+def test_pass_decisions_on_a_record_for_the_resolver() -> None:
+    review = _review(2)
+    _decide(review, FIRST, {"db:1": IN})
+    _decide(review, SECOND, {"db:1": OUT})
+    [merged, other] = review.deduplicate().records
+    decisions = pass_decisions(review, TA, merged)
+    assert {r: (d.verdict, d.reason) for r, d in decisions.items()} == {
+        "first": (IN, "reason for db:1"),
+        "second": (OUT, "reason for db:1"),
+    }
+    assert pass_decisions(review, TA, other) == {}

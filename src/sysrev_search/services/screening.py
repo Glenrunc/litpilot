@@ -49,14 +49,20 @@ def _key(merged: MergedRecord) -> str:
     return merged.members[0]
 
 
+def _decision(
+    review: Review, stage: Stage, reviewer: Reviewer, merged: MergedRecord
+) -> ScreeningDecision | None:
+    """The reviewer's decision on any of the merged record's source records."""
+    decisions = review.screening.get(stage, {}).get(reviewer, {})
+    return next((decisions[k] for k in merged.members if k in decisions), None)
+
+
 def _verdicts(
     review: Review, stage: Stage, reviewer: Reviewer, pool: Sequence[MergedRecord]
 ) -> dict[str, Verdict]:
-    decisions = review.screening.get(stage, {}).get(reviewer, {})
     found: dict[str, Verdict] = {}
     for merged in pool:
-        decision = next((decisions[k] for k in merged.members if k in decisions), None)
-        if decision is not None:
+        if (decision := _decision(review, stage, reviewer, merged)) is not None:
             found[_key(merged)] = decision.verdict
     return found
 
@@ -161,15 +167,17 @@ def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
     )
 
 
-def draw_audit(review: Review, stage: Stage, size: int) -> list[str]:
+def draw_audit(review: Review, stage: Stage, size: int) -> list[MergedRecord]:
     """A reproducible random sample of records with a final verdict, for a human audit;
     it replaces any earlier sample of the stage."""
-    final = _final(review, stage, _pool(review, stage))
+    pool = _pool(review, stage)
+    final = _final(review, stage, pool)
     if not final:
         raise ScreeningError("No record has a final verdict yet: finish both passes first")
     sample = audit_sample(final, size, seed=f"{review.id}:{stage}")
     review.audit[stage] = sample
-    return sample
+    by_key = {_key(m): m for m in pool}
+    return [by_key[key] for key in sample]
 
 
 def included(review: Review, stage: Stage) -> list[MergedRecord]:
@@ -177,3 +185,14 @@ def included(review: Review, stage: Stage) -> list[MergedRecord]:
     pool = _pool(review, stage)
     final = _final(review, stage, pool)
     return [m for m in pool if final.get(_key(m)) == Verdict.INCLUDE]
+
+
+def pass_decisions(
+    review: Review, stage: Stage, merged: MergedRecord
+) -> dict[str, ScreeningDecision]:
+    """The first and second passes' decisions on a record, for the resolver."""
+    found: dict[str, ScreeningDecision] = {}
+    for reviewer in (Reviewer.FIRST, Reviewer.SECOND):
+        if (decision := _decision(review, stage, reviewer, merged)) is not None:
+            found[reviewer.value] = decision
+    return found

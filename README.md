@@ -91,7 +91,8 @@ Each person uses their own free OpenAlex and Semantic Scholar keys; nobody needs
 
 The `sysrev-search-mcp` command is an MCP server exposing the whole search phase as tools:
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
-`import_export`, `deduplicate`, `export_records`, `chase_citations`, `prisma_report` and
+`import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
+`record_screening`, `screening_status`, `screening_audit`, `prisma_report` and
 `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/sysrev-search/reviews`
 (default `~/.local/share/sysrev-search/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
@@ -101,6 +102,18 @@ full record lists are written to the files you name (absolute paths). The server
 each user's own computer with their own keys, read from the environment or the project's
 `.env`, and never appear in request URLs or logs (OpenAlex gets its
 key in a header; HTTP request logging is off because NCBI only accepts its key in the URL).
+
+**Screening in two independent passes.** Claude (or a person) screens the records in two
+blinded passes, `reviewer="first"` and `reviewer="second"`, ideally run in separate
+subagents: `screening_batch` gives each pass only the records it has not decided and
+never the other pass's decisions, and `record_screening` stores each include/exclude
+decision with its reason. `screening_status` reports agreement and Cohen's kappa; a
+`resolver` pass settles the disagreements, seeing both decisions; `screening_audit` draws
+a reproducible random sample for a human check (`reviewer="human"`), whose agreement with
+the final verdicts is reported too. The same steps run on full text (`stage="full_text"`)
+for the records included on title and abstract, and `export_records` with
+`which="included_full_text"` gives the included studies. Decisions are saved with the
+review and follow their records through a new deduplication.
 
 **Claude Code:**
 

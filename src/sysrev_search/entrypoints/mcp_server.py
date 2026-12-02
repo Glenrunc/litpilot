@@ -36,6 +36,7 @@ from sysrev_search.domain.prisma import flow_svg, to_markdown
 from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.query import DATABASE_LABELS, build_all
 from sysrev_search.domain.record import Record
+from sysrev_search.domain.screening import Agreement, Verdict
 from sysrev_search.domain.sources import SourceError
 from sysrev_search.domain.validation import check_known_studies
 from sysrev_search.entrypoints.production import production_sources
@@ -53,6 +54,17 @@ from sysrev_search.services.review import (
     start_search,
     utc_now,
 )
+from sysrev_search.services.screening import (
+    Reviewer,
+    ScreeningError,
+    Stage,
+    draw_audit,
+    included,
+    pass_decisions,
+    pending,
+    record_decisions,
+    screening_status,
+)
 
 INSTRUCTIONS = """\
 Tools for the search phase of a systematic review.
@@ -67,9 +79,17 @@ Typical workflow:
    background: call search_status until searching is false. If a source failed, rerun
    it alone with search_sources(sources=[...]); the other results are kept.
 3. import_export: imports exports the user downloaded from licensed databases.
-4. deduplicate, then export_records to a .ris or .csv file for Rayyan, Covidence or Zotero.
-5. After screening, chase_citations from the included studies, then export_records with
-   which="citations".
+4. deduplicate, then export_records to a .ris or .csv file for Rayyan, Covidence or Zotero,
+   or screen here (4b).
+4b. Screening in two independent passes: run reviewer="first" and reviewer="second" in
+   separate contexts (e.g. two subagents) that never see each other's decisions; each
+   loops screening_batch -> record_screening until nothing remains. Then
+   reviewer="resolver" settles the disagreements, screening_status gives Cohen's kappa,
+   and screening_audit draws a sample for a human (reviewer="human"). Repeat with
+   stage="full_text" on the included records; export_records with
+   which="included_full_text" gives the included studies.
+5. chase_citations from the included studies; its new records join title/abstract
+   screening (or export_records with which="citations").
 6. prisma_report: PRISMA-S search report and PRISMA flow diagram.
 Reviews are saved on this computer and survive restarts: list_reviews finds their
 review_id. All file paths must be absolute.
@@ -82,6 +102,12 @@ class ConceptInput(TypedDict):
     free_text: list[str]  # synonyms; trailing * truncates (root of at least 4 letters)
     mesh: NotRequired[list[str]]
     emtree: NotRequired[list[str]]
+
+
+class ScreeningInput(TypedDict):
+    record_id: str  # as given by screening_batch
+    decision: Literal["include", "exclude"]
+    reason: str  # the eligibility criterion that decided it
 
 
 class LimitsInput(TypedDict, total=False):
@@ -127,6 +153,30 @@ def _read_export(path: str) -> str:
     if len(data) > MAX_UPLOAD_BYTES:
         raise ToolError(f"{source.name} is larger than 50 MB")
     return decode_upload(data)
+
+
+def _screening_record(merged: MergedRecord) -> dict[str, Any]:
+    r = merged.record
+    return {
+        "record_id": merged.members[0],
+        "title": r.title,
+        "abstract": r.abstract,
+        "year": r.year,
+        "journal": r.journal,
+        "keywords": list(r.keywords),
+        "doi": r.doi,
+        "sources": list(merged.sources),
+    }
+
+
+def _agreement(agreement: Agreement) -> dict[str, Any]:
+    return {
+        "compared": agreement.compared,
+        "agreed": agreement.agreed,
+        "percent": agreement.percent,
+        "kappa": agreement.kappa,
+        "disagreements": list(agreement.disagreements),
+    }
 
 
 def _summary(merged: MergedRecord, position: int) -> dict[str, Any]:
@@ -345,13 +395,16 @@ class ReviewTools:
         self,
         review_id: str,
         path: str,
-        which: Literal["search", "citations"] = "search",
+        which: Literal[
+            "search", "citations", "included_title_abstract", "included_full_text"
+        ] = "search",
         overwrite: bool = False,
     ) -> dict[str, Any]:
         """Write records to an absolute .ris or .csv path for screening tools.
 
         which="search" exports the deduplicated search results; which="citations"
-        exports the new records found by chase_citations.
+        exports the new records found by chase_citations; which="included_title_abstract"
+        or "included_full_text" exports the records included at that screening stage.
         """
         review = self._review(review_id)
         suffix = Path(path).suffix.lower()
@@ -359,6 +412,8 @@ class ReviewTools:
             raise ToolError(f"Path must end in .ris or .csv, not {suffix or 'no extension'!r}")
         if which == "search":
             records = review.deduplicate().records
+        elif which.startswith("included_"):
+            records = included(review, Stage(which.removeprefix("included_")))
         else:
             candidates = review.chase_candidates()
             if candidates is None:
@@ -366,6 +421,94 @@ class ReviewTools:
             records = candidates.records
         text = to_ris(records) if suffix == ".ris" else to_csv(records)
         return {"path": _write(path, text, overwrite), "records": len(records)}
+
+    def screening_batch(
+        self,
+        review_id: str,
+        reviewer: Literal["first", "second", "resolver", "human"],
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+        size: int = 20,
+    ) -> dict[str, Any]:
+        """Next records (at most size, up to 100) the reviewer has not decided yet.
+
+        first and second are independent passes: each sees the records only, never the
+        other pass's decisions. resolver gets only the records they disagree on, with both
+        decisions and reasons. human gets the audit sample, without any decision. Judge
+        each record against the protocol's eligibility criteria, then call
+        record_screening. full_text covers the records included on title and abstract:
+        read their full text (DOI or arXiv) before deciding.
+        """
+        review = self._review(review_id)
+        try:
+            todo = pending(review, Stage(stage), Reviewer(reviewer))
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        shown = todo[: max(1, min(size, 100))]
+        records = []
+        for merged in shown:
+            entry = _screening_record(merged)
+            if reviewer == "resolver":
+                entry["decisions"] = {
+                    name: {"decision": d.verdict.value, "reason": d.reason}
+                    for name, d in pass_decisions(review, Stage(stage), merged).items()
+                }
+            records.append(entry)
+        return {"stage": stage, "reviewer": reviewer, "remaining": len(todo), "records": records}
+
+    def record_screening(
+        self,
+        review_id: str,
+        reviewer: Literal["first", "second", "resolver", "human"],
+        decisions: list[ScreeningInput],
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+    ) -> dict[str, Any]:
+        """Record the reviewer's include/exclude decisions, each with its reason. A record
+        decided again keeps the latest decision. Returns the stage's screening status."""
+        review = self._review(review_id)
+        entries = [(d["record_id"], Verdict(d["decision"]), d["reason"]) for d in decisions]
+        try:
+            record_decisions(review, Stage(stage), Reviewer(reviewer), entries, self.now)
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        return self.screening_status(review_id, stage)
+
+    def screening_status(
+        self, review_id: str, stage: Literal["title_abstract", "full_text"] = "title_abstract"
+    ) -> dict[str, Any]:
+        """Progress of each pass, agreement and Cohen's kappa between the first and second
+        passes, unresolved disagreements, final include/exclude counts, and the human
+        audit's agreement with the final verdicts."""
+        status = screening_status(self._review(review_id), Stage(stage))
+        return {
+            "stage": stage,
+            "records": status.records,
+            "decided": dict(status.decided),
+            "agreement": _agreement(status.agreement),
+            "unresolved": status.unresolved,
+            "included": status.included,
+            "excluded": status.excluded,
+            "undecided": status.undecided,
+            "human": _agreement(status.human) if status.human else None,
+        }
+
+    def screening_audit(
+        self,
+        review_id: str,
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+        size: int = 50,
+    ) -> dict[str, Any]:
+        """Draw a reproducible random sample of records with a final verdict for a human
+        audit (replacing any earlier sample of the stage). Show them to the user without
+        the decisions, then record theirs with reviewer="human"."""
+        review = self._review(review_id)
+        try:
+            sample = draw_audit(review, Stage(stage), size)
+        except (ScreeningError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        records = [_screening_record(m) for m in sample]
+        return {"stage": stage, "sample_size": len(sample), "records": records}
 
     def chase_citations(
         self,
@@ -453,6 +596,10 @@ TOOL_NAMES = (
     "deduplicate",
     "export_records",
     "chase_citations",
+    "screening_batch",
+    "record_screening",
+    "screening_status",
+    "screening_audit",
     "prisma_report",
     "check_known_studies",
 )

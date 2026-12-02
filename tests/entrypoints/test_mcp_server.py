@@ -118,7 +118,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_eleven_tools_with_instructions() -> None:
+async def test_lists_the_fifteen_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -133,6 +133,10 @@ async def test_lists_the_eleven_tools_with_instructions() -> None:
         "deduplicate",
         "export_records",
         "chase_citations",
+        "screening_batch",
+        "record_screening",
+        "screening_status",
+        "screening_audit",
         "prisma_report",
         "check_known_studies",
     ]
@@ -925,3 +929,237 @@ async def test_list_reviews_without_saved_reviews_is_empty() -> None:
     async with Client(_server()) as client:
         listed = await _call(client, "list_reviews")
     assert listed == {"reviews": []}
+
+
+# ------------------------------------------------------------------------ screening
+# _server() gives two records to screen: pubmed:1 (merged with openalex:W1) and
+# openalex:W2.
+
+
+async def _screen(client: Client, reviewer: str, decisions: dict[str, str]) -> dict[str, Any]:
+    entries = [
+        {"record_id": key, "decision": verdict, "reason": f"{reviewer} on {key}"}
+        for key, verdict in decisions.items()
+    ]
+    return await _call(
+        client, "record_screening", review_id="r1", reviewer=reviewer, decisions=entries
+    )
+
+
+@pytest.mark.anyio
+async def test_double_pass_screening_with_resolver_audit_and_export(tmp_path: Path) -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        batch = await _call(client, "screening_batch", review_id="r1", reviewer="first", size=1)
+        await _screen(client, "first", {"pubmed:1": "include", "openalex:W2": "include"})
+        second = await _call(client, "screening_batch", review_id="r1", reviewer="second")
+        await _screen(client, "second", {"pubmed:1": "include", "openalex:W2": "exclude"})
+        status = await _call(client, "screening_status", review_id="r1")
+        resolver = await _call(client, "screening_batch", review_id="r1", reviewer="resolver")
+        await _screen(client, "resolver", {"openalex:W2": "exclude"})
+        settled = await _call(client, "screening_status", review_id="r1")
+        audit = await _call(client, "screening_audit", review_id="r1", size=5)
+        await _screen(client, "human", {"pubmed:1": "include", "openalex:W2": "include"})
+        audited = await _call(client, "screening_status", review_id="r1")
+        exported = await _call(
+            client,
+            "export_records",
+            review_id="r1",
+            path=str(tmp_path / "included.ris"),
+            which="included_title_abstract",
+        )
+    assert batch["remaining"] == 2
+    assert [r["record_id"] for r in batch["records"]] == ["pubmed:1"]
+    assert batch["records"][0]["title"] == TITLE
+    assert batch["records"][0]["doi"] == "10.1/a"
+    # Blinded: the second pass sees the records, never the first pass's decisions.
+    assert [r["record_id"] for r in second["records"]] == ["pubmed:1", "openalex:W2"]
+    assert all("decisions" not in r for r in second["records"])
+    assert status["agreement"] == {
+        "compared": 2,
+        "agreed": 1,
+        "percent": 50.0,
+        "kappa": 0.0,
+        "disagreements": ["openalex:W2"],
+    }
+    assert (status["unresolved"], status["included"], status["undecided"]) == (1, 1, 1)
+    assert resolver["records"][0]["record_id"] == "openalex:W2"
+    assert resolver["records"][0]["decisions"] == {
+        "first": {"decision": "include", "reason": "first on openalex:W2"},
+        "second": {"decision": "exclude", "reason": "second on openalex:W2"},
+    }
+    assert (settled["unresolved"], settled["included"], settled["excluded"]) == (0, 1, 1)
+    assert sorted(r["record_id"] for r in audit["records"]) == ["openalex:W2", "pubmed:1"]
+    assert all("decisions" not in r for r in audit["records"])
+    assert audited["human"]["compared"] == 2
+    assert audited["human"]["agreed"] == 1
+    assert exported["records"] == 1
+    assert "TI  - " + TITLE in (tmp_path / "included.ris").read_text()
+
+
+@pytest.mark.anyio
+async def test_screening_errors_are_tool_errors() -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        unknown = await _error(
+            client,
+            "record_screening",
+            review_id="r1",
+            reviewer="first",
+            decisions=[{"record_id": "x:1", "decision": "include", "reason": "r"}],
+        )
+        no_audit = await _error(client, "screening_batch", review_id="r1", reviewer="human")
+        early_audit = await _error(client, "screening_audit", review_id="r1")
+    assert (
+        unknown == "Error executing tool record_screening: Unknown record 'x:1' for title_abstract"
+    )
+    assert no_audit == "Error executing tool screening_batch: No audit sample yet: draw one first"
+    assert early_audit == (
+        "Error executing tool screening_audit: No record has a final verdict yet: finish both "
+        "passes first"
+    )
+
+
+@pytest.mark.anyio
+async def test_full_text_stage_and_full_text_export(tmp_path: Path) -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        full = await _call(
+            client, "screening_batch", review_id="r1", reviewer="first", stage="full_text"
+        )
+        for reviewer in ("first", "second"):
+            await _call(
+                client,
+                "record_screening",
+                review_id="r1",
+                reviewer=reviewer,
+                stage="full_text",
+                decisions=[{"record_id": "pubmed:1", "decision": "include", "reason": "fits"}],
+            )
+        exported = await _call(
+            client,
+            "export_records",
+            review_id="r1",
+            path=str(tmp_path / "final.csv"),
+            which="included_full_text",
+        )
+    assert [r["record_id"] for r in full["records"]] == ["pubmed:1"]
+    assert exported["records"] == 1
+
+
+@pytest.mark.anyio
+async def test_screening_batch_and_status_give_every_field() -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        batch = await _call(client, "screening_batch", review_id="r1", reviewer="first", size=1)
+        status = await _screen(client, "first", {"pubmed:1": "include"})
+    assert batch == {
+        "stage": "title_abstract",
+        "reviewer": "first",
+        "remaining": 2,
+        "records": [
+            {
+                "record_id": "pubmed:1",
+                "title": TITLE,
+                "abstract": None,
+                "year": None,
+                "journal": None,
+                "keywords": [],
+                "doi": "10.1/a",
+                "sources": ["pubmed", "openalex"],
+            }
+        ],
+    }
+    assert status == {
+        "stage": "title_abstract",
+        "records": 2,
+        "decided": {"first": 1, "second": 0, "resolver": 0},
+        "agreement": {
+            "compared": 0,
+            "agreed": 0,
+            "percent": None,
+            "kappa": None,
+            "disagreements": [],
+        },
+        "unresolved": 0,
+        "included": 0,
+        "excluded": 0,
+        "undecided": 2,
+        "human": None,
+    }
+
+
+@pytest.mark.anyio
+async def test_record_screening_returns_the_status_of_its_stage() -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        status = await _call(
+            client,
+            "record_screening",
+            review_id="r1",
+            reviewer="first",
+            stage="full_text",
+            decisions=[{"record_id": "pubmed:1", "decision": "include", "reason": "fits"}],
+        )
+        audit = await _call(
+            client, "screening_audit", review_id="r1", stage="title_abstract", size=1
+        )
+    assert (status["stage"], status["records"], status["decided"]["first"]) == ("full_text", 1, 1)
+    assert (audit["stage"], audit["sample_size"], len(audit["records"])) == ("title_abstract", 1, 1)
+
+
+@pytest.mark.anyio
+async def test_screening_decisions_and_audit_are_saved(tmp_path: Path) -> None:
+    async with Client(_saving_server(tmp_path)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        await _call(client, "screening_audit", review_id="r1", size=1)
+    saved = ReviewFiles(tmp_path).load("r1")
+    assert saved is not None
+    assert saved.screening["title_abstract"]["second"]["openalex:W2"].reason == (
+        "second on openalex:W2"
+    )
+    assert len(saved.audit["title_abstract"]) == 1
+
+
+def _hundred_and_twenty(_: Protocol) -> SourceResult:
+    titles = [f"Distinct screening study number {i:03d} with a long title" for i in range(120)]
+    records = tuple(Record("db", str(i), t, doi=f"10.7/{i}") for i, t in enumerate(titles))
+    return SourceResult("db", "Q", 120, records)
+
+
+def _screening_tools() -> mcp_server.ReviewTools:
+    tools = mcp_server.ReviewTools(
+        ReviewStore(new_id=lambda: "r1"),
+        Sources({"db": _hundred_and_twenty}, _chaser, _suggest),
+        submit=_run_now,
+    )
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    tools.search_sources("r1")
+    return tools
+
+
+def test_direct_screening_defaults_and_batch_cap() -> None:
+    tools = _screening_tools()
+    assert len(tools.screening_batch("r1", "first")["records"]) == 20
+    assert len(tools.screening_batch("r1", "first", size=500)["records"]) == 100
+    assert len(tools.screening_batch("r1", "first", size=0)["records"]) == 1
+    for reviewer in ("first", "second"):
+        decisions: list[mcp_server.ScreeningInput] = [
+            {"record_id": f"db:{i}", "decision": "exclude", "reason": "off topic"}
+            for i in range(120)
+        ]
+        assert tools.record_screening("r1", reviewer, decisions)["stage"] == "title_abstract"
+    assert tools.screening_status("r1")["excluded"] == 120
+    assert tools.screening_audit("r1")["sample_size"] == 50
