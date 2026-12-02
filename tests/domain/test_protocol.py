@@ -3,6 +3,7 @@ from collections.abc import Callable
 import pytest
 
 from sysrev_search.domain.protocol import (
+    FRAMEWORK_ELEMENTS,
     Concept,
     Framework,
     Limits,
@@ -135,6 +136,19 @@ def _concept(element: str = "Population") -> Concept:
 def test_protocol_rejects_element_outside_framework() -> None:
     with pytest.raises(ProtocolError, match="not part of PCC"):
         Protocol(title="t", framework=Framework.PCC, concepts=(_concept("Intervention"),))
+
+
+def test_picoc_has_kitchenhams_five_elements_including_context() -> None:
+    # PICOC (Petticrew and Roberts), the framework of software-engineering reviews.
+    assert FRAMEWORK_ELEMENTS[Framework.PICOC] == (
+        "Population",
+        "Intervention",
+        "Comparison",
+        "Outcome",
+        "Context",
+    )
+    protocol = Protocol(title="t", framework=Framework("PICOC"), concepts=(_concept("Context"),))
+    assert protocol.to_dict()["framework"] == "PICOC"
 
 
 def test_protocol_allows_subset_of_elements() -> None:

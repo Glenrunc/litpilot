@@ -123,7 +123,7 @@ def _year(value: str, label: str) -> int | None:
 def protocol_from_fields(fields: ProtocolFields) -> Protocol:
     """Validate the form; raise ProtocolError with a message fit for the user."""
     if fields.framework not in Framework:
-        raise ProtocolError("Choose a framework: PICO, PCC or SPIDER")
+        raise ProtocolError("Choose a framework: PICO, PICOC, PCC or SPIDER")
     concepts = [
         {
             "element": c.element,

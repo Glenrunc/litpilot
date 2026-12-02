@@ -11,7 +11,7 @@
       <select name="framework"
               hx-post="/protocol-form" hx-target="#protocol-form" hx-swap="outerHTML"
               hx-include="closest form">
-        {% for f in ["PICO", "PCC", "SPIDER"] %}
+        {% for f in ["PICO", "PICOC", "PCC", "SPIDER"] %}
           <option value="{{ f }}" {% if f == fields.framework %}selected{% endif %}>{{ f }}</option>
         {% endfor %}
       </select>

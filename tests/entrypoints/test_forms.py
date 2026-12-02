@@ -72,7 +72,7 @@ def test_protocol_from_fields_skips_blank_concepts_and_parses_limits() -> None:
     [
         ("year_from", "2015a", "First year must be a year such as 2010, not '2015a'"),
         ("year_to", "last", "Last year must be a year such as 2010, not 'last'"),
-        ("framework", "PECO", "Choose a framework: PICO, PCC or SPIDER"),
+        ("framework", "PECO", "Choose a framework: PICO, PICOC, PCC or SPIDER"),
     ],
 )
 def test_invalid_fields_give_readable_messages(field: str, value: str, message: str) -> None:

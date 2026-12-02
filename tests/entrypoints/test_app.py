@@ -146,6 +146,9 @@ def test_framework_change_updates_element_options(client: TestClient) -> None:
     page = client.post("/protocol-form", data={**FORM, "framework": "SPIDER"}).text
     assert "<option>Phenomenon of Interest</option>" in page
     assert "Intervention</option>" not in page
+    picoc = client.post("/protocol-form", data={**FORM, "framework": "PICOC"}).text
+    assert '<option value="PICOC" selected>PICOC</option>' in picoc
+    assert "<option>Context</option>" in picoc
 
 
 def test_create_review_redirects_and_shows_strings(client: TestClient) -> None:

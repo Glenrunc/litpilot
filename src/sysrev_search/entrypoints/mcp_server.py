@@ -59,7 +59,7 @@ Tools for the search phase of a systematic review.
 Typical workflow:
 0. suggest_terms: MeSH headings and their official synonyms for each concept, from the
    NLM. Offer them to the user; do not add terms they have not agreed to.
-1. create_review: describe the question (PICO, PCC or SPIDER concepts with free-text
+1. create_review: describe the question (PICO, PICOC, PCC or SPIDER concepts with free-text
    synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
    Embase, Scopus, Web of Science and Cochrane, to run in those databases.
 2. search_sources: searches PubMed, Europe PMC, OpenAlex, ClinicalTrials.gov, Semantic
@@ -208,16 +208,17 @@ class ReviewTools:
     def create_review(
         self,
         title: str,
-        framework: Literal["PICO", "PCC", "SPIDER"],
+        framework: Literal["PICO", "PICOC", "PCC", "SPIDER"],
         concepts: list[ConceptInput],
         limits: LimitsInput | None = None,
     ) -> dict[str, Any]:
         """Create a review from its question and return the search string for each database.
 
-        framework is PICO, PCC or SPIDER. Concepts are combined with AND and the terms of
-        one concept with OR. Search strings come with notes on what a database cannot
-        express. Run the strings in Embase, Scopus, Web of Science and Cochrane yourself,
-        then import the exports with import_export.
+        framework is PICO, PICOC (PICO plus Context, common outside health), PCC or
+        SPIDER. Concepts are combined with AND and the terms of one concept with OR.
+        Search strings come with notes on what a database cannot express. Run the strings
+        in Embase, Scopus, Web of Science and Cochrane yourself, then import the exports
+        with import_export.
         """
         data = {"title": title, "framework": framework, "concepts": concepts, "limits": limits}
         try:

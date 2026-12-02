@@ -170,9 +170,11 @@ async def test_invalid_protocol_and_unknown_review_are_tool_errors() -> None:
         protocol_error = await _error(client, "create_review", **bad)
         unknown = await _error(client, "deduplicate", review_id="nope")
         framework = await _error(client, "create_review", **{**PROTOCOL, "framework": "PECO"})
+        picoc = await _call(client, "create_review", **{**PROTOCOL, "framework": "PICOC"})
     assert "truncated root 'chi' is shorter than 4 characters" in protocol_error
     assert "Unknown review_id 'nope': call list_reviews to find saved reviews" in unknown
     assert "PECO" in framework
+    assert picoc["review_id"] == "r1"
 
 
 @pytest.mark.anyio

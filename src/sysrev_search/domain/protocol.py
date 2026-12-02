@@ -17,12 +17,14 @@ class ProtocolError(ValueError):
 
 class Framework(StrEnum):
     PICO = "PICO"
+    PICOC = "PICOC"  # PICO plus Context, used for software-engineering reviews
     PCC = "PCC"
     SPIDER = "SPIDER"
 
 
 FRAMEWORK_ELEMENTS: dict[Framework, tuple[str, ...]] = {
     Framework.PICO: ("Population", "Intervention", "Comparator", "Outcome"),
+    Framework.PICOC: ("Population", "Intervention", "Comparison", "Outcome", "Context"),
     Framework.PCC: ("Population", "Concept", "Context"),
     Framework.SPIDER: (
         "Sample",
