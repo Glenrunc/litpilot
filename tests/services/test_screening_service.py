@@ -8,6 +8,7 @@ from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.screening import Verdict
+from sysrev_search.domain.screening_prompt import SYSTEM_PROMPT
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.review import (
     CitationSearch,
@@ -416,3 +417,71 @@ def test_pass_refuses_human_full_text_and_changed_criteria() -> None:
         runner.begin(review, TA, SECOND, "  ")
     runner.begin(review, TA, SECOND, f"  {CRITERIA_TEXT}\n")  # same criteria, spacing aside
     assert "second" in review.screening_runs["title_abstract"]
+
+
+class RecordingJudge(FakeJudge):
+    def __init__(self, cost: float | None = 0.5) -> None:
+        super().__init__()
+        self.systems: list[str] = []
+        self.cost = cost
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+        self.systems.append(system_prompt)
+        answer = super().judge(system_prompt, prompt, schema)
+        return JudgeAnswer(answer.structured, None, self.cost)
+
+
+def test_prompt_carries_the_record_fields_stage_and_system_prompt() -> None:
+    record = Record(
+        "db",
+        "1",
+        "Distinct study number 1 about hospital data protection",
+        year=2024,
+        journal="J Priv",
+        abstract="We protect data.",
+        doi="10.1/1",
+    )
+    review = Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={"db": SourceSearch(SearchStatus.DONE, SourceResult("db", "q", 1, (record,)))},
+    )
+    judge = RecordingJudge(cost=None)
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 0)
+    runner.begin(review, TA, FIRST, CRITERIA_TEXT)
+    runner.run(review, TA, FIRST)
+    [prompt] = judge.prompts
+    assert prompt.startswith("Stage: title and abstract screening.\n")
+    assert "title: Distinct study number 1 about hospital data protection\n" in prompt
+    assert "year: 2024\njournal: J Priv\n" in prompt
+    assert "abstract: We protect data.\n" in prompt
+    assert judge.systems == [SYSTEM_PROMPT]
+    run = review.screening_runs["title_abstract"]["first"]
+    assert (run.cost_usd, run.model) == (0.0, None)
+
+
+def test_batch_size_below_one_means_one_record_per_batch() -> None:
+    review = _review(3)
+    judge = FakeJudge()
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 0)
+    runner.begin(review, TA, FIRST, CRITERIA_TEXT)
+    runner.run(review, TA, FIRST)
+    assert len(judge.prompts) == 3
+
+
+def test_refusal_messages_in_full() -> None:
+    review = _review(2)
+    runner = _runner(FakeJudge())
+    with pytest.raises(ScreeningError) as full_text:
+        runner.begin(review, FT, FIRST, CRITERIA_TEXT)
+    assert str(full_text.value) == (
+        "Automated full-text screening needs the full texts, which sysrev-search does not "
+        "retrieve yet: screen full texts by hand or in a session that reads them"
+    )
+    runner.begin(review, TA, FIRST, CRITERIA_TEXT)
+    with pytest.raises(ScreeningError) as changed:
+        runner.begin(review, TA, SECOND, "Other")
+    assert str(changed.value) == (
+        "These criteria differ from those already used at this stage: both passes and the "
+        "resolver must apply the same criteria"
+    )

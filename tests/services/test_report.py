@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime
 
 from sysrev_search.domain.api_queries import build_clinicaltrials, build_europepmc, build_openalex
 from sysrev_search.domain.chasing import ChaseResult, Seeds
-from sysrev_search.domain.prisma import CitationEntry, ScreeningCounts, SourceEntry
+from sysrev_search.domain.prisma import CitationEntry, PassMethod, ScreeningCounts, SourceEntry
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.record import Record
@@ -13,6 +13,7 @@ from sysrev_search.services.review import (
     CitationSearch,
     ImportedFile,
     Review,
+    ScreeningRun,
     SearchStatus,
     SourceSearch,
 )
@@ -301,3 +302,48 @@ def test_screening_counts_include_the_human_audit() -> None:
     assert counts is not None
     assert counts.audit is not None
     assert (counts.audit.compared, counts.audit.agreed) == (2, 0)
+
+
+def test_automated_passes_are_named_in_the_report() -> None:
+    review = _screened_review()
+    verdicts = {"db:0": "include", "db:1": "exclude", "db:2": "exclude", "db:3": "exclude"}
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.FIRST, verdicts)
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.SECOND, verdicts)
+    review.screening_runs = {
+        "title_abstract": {
+            "first": ScreeningRun(
+                "claude -p",
+                "screening-v1",
+                "ab" * 32,
+                DAY1,
+                model="m1",
+                finished_at=DAY2,
+                status=SearchStatus.DONE,
+            ),
+            "second": ScreeningRun("claude -p", "screening-v1", "ab" * 32, DAY1),
+        }
+    }
+    counts = build_report(review, TODAY, "1").screening
+    assert counts is not None
+    assert counts.passes == (
+        PassMethod(
+            "title and abstract",
+            "first",
+            "claude -p",
+            "m1",
+            "screening-v1",
+            "ab" * 32,
+            date(2026, 11, 2),
+            "done",
+        ),
+        PassMethod(
+            "title and abstract",
+            "second",
+            "claude -p",
+            None,
+            "screening-v1",
+            "ab" * 32,
+            None,
+            "running",
+        ),
+    )

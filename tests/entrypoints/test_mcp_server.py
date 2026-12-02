@@ -1299,3 +1299,35 @@ async def test_automated_pass_needs_a_configured_judge() -> None:
         "Error executing tool run_screening_pass: No model is configured for automated "
         "screening on this server"
     )
+
+
+def _twenty_one(protocol: Protocol) -> SourceResult:
+    result = _hundred_and_twenty(protocol)
+    return SourceResult("db", "Q", 21, result.records[:21])
+
+
+def test_direct_pass_batches_twenty_by_default() -> None:
+    # 21 records: two batches of at most 20, one batch of at most 50.
+    def run_with(batch_size: int | None) -> int:
+        prompts: list[str] = []
+        tools = mcp_server.ReviewTools(
+            ReviewStore(new_id=lambda: "r1"),
+            Sources(
+                {"db": _twenty_one},
+                _chaser,
+                _suggest,
+                judge=lambda model: _Judge(model, prompts),
+            ),
+            submit=_run_now,
+        )
+        tools.create_review(
+            "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+        )
+        tools.search_sources("r1")
+        if batch_size is None:
+            tools.run_screening_pass("r1", "first", CRITERIA)
+        else:
+            tools.run_screening_pass("r1", "first", CRITERIA, batch_size=batch_size)
+        return len(prompts)
+
+    assert (run_with(None), run_with(50)) == (2, 1)

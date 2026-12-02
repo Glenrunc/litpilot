@@ -42,6 +42,20 @@ class CitationEntry:
 
 
 @dataclass(frozen=True)
+class PassMethod:
+    """How one automated screening pass was run."""
+
+    stage: str  # "title and abstract"
+    reviewer: str  # first, second, resolver
+    method: str
+    model: str | None
+    prompt_version: str
+    criteria_sha256: str
+    finished_on: date | None
+    status: str  # done, failed, running
+
+
+@dataclass(frozen=True)
 class ScreeningCounts:
     """Study selection, once screening has started (PRISMA 2020 flow diagram)."""
 
@@ -54,6 +68,7 @@ class ScreeningCounts:
     agreement_title_abstract: Agreement
     agreement_full_text: Agreement
     audit: Agreement | None  # human audit of title/abstract verdicts, once begun
+    passes: tuple[PassMethod, ...] = ()  # automated passes, if any
 
 
 @dataclass(frozen=True)
@@ -273,8 +288,33 @@ def _selection_text(s: ScreeningCounts) -> str:
         f"Full text: {s.assessed} reports assessed, {excluded_full_text} excluded"
         + (f" ({reasons})" if reasons else "")
         + f"; agreement {_agreement_text(s.agreement_full_text)}. "
-        f"Studies included: {s.included}.{audit} {TO_COMPLETE}: who screened (people, or "
-        "model and prompt for each pass), and reports sought but not retrieved."
+        f"Studies included: {s.included}.{audit} {_who_screened(s.passes)}"
+    )
+
+
+def _pass_text(p: PassMethod) -> str:
+    when = (
+        f"finished {p.finished_on.isoformat()}"
+        if p.status == "done" and p.finished_on is not None
+        else f"not finished ({p.status})"
+    )
+    return (
+        f"{p.stage}, {p.reviewer} pass: {p.method}, model {p.model or 'not reported'}, "
+        f"prompt {p.prompt_version}, {when}"
+    )
+
+
+def _who_screened(passes: tuple[PassMethod, ...]) -> str:
+    if not passes:
+        return (
+            f"{TO_COMPLETE}: who screened (people, or model and prompt for each pass), and "
+            "reports sought but not retrieved."
+        )
+    hashes = ", ".join(dict.fromkeys(p.criteria_sha256[:12] for p in passes))
+    return (
+        f"Automated passes: {'; '.join(_pass_text(p) for p in passes)}. Eligibility "
+        f"criteria SHA-256 {hashes}. {TO_COMPLETE}: who ran any pass not listed here, and "
+        "reports sought but not retrieved."
     )
 
 

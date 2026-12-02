@@ -12,6 +12,7 @@ from sysrev_search.domain.api_queries import (
 from sysrev_search.domain.prisma import (
     REGISTER,
     CitationEntry,
+    PassMethod,
     ScreeningCounts,
     SearchReport,
     SourceEntry,
@@ -138,7 +139,24 @@ def _screening(review: Review) -> ScreeningCounts | None:
         agreement_title_abstract=title_abstract.agreement,
         agreement_full_text=full_text.agreement,
         audit=title_abstract.human,
+        passes=tuple(
+            PassMethod(
+                stage=_STAGE_TEXT[Stage(stage)],
+                reviewer=reviewer,
+                method=run.method,
+                model=run.model,
+                prompt_version=run.prompt_version,
+                criteria_sha256=run.criteria_sha256,
+                finished_on=run.finished_at.date() if run.finished_at else None,
+                status=run.status.value,
+            )
+            for stage, runs in review.screening_runs.items()
+            for reviewer, run in runs.items()
+        ),
     )
+
+
+_STAGE_TEXT = {Stage.TITLE_ABSTRACT: "title and abstract", Stage.FULL_TEXT: "full text"}
 
 
 def build_report(review: Review, today: date, tool_version: str) -> SearchReport:

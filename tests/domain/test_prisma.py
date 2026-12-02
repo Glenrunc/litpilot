@@ -9,6 +9,7 @@ from sysrev_search.domain.prisma import (
     REGISTER,
     TO_COMPLETE,
     CitationEntry,
+    PassMethod,
     ScreeningCounts,
     SearchReport,
     SourceEntry,
@@ -514,3 +515,65 @@ def test_citation_records_flow_into_screening() -> None:
     assert path.get("d") == "M570 262 V300 H275 V312"
     assert (path.get("stroke"), path.get("marker-end")) == ("#1d2330", "url(#arrow)")
     assert all(not (e.tail or "").strip() for e in root.iter())
+
+
+def test_selection_text_names_the_automated_passes() -> None:
+    passes = (
+        PassMethod(
+            "title and abstract",
+            "first",
+            "claude -p",
+            "claude-opus-5-5",
+            "screening-v1",
+            "0123456789abcdef",
+            date(2026, 12, 2),
+            "done",
+        ),
+        PassMethod(
+            "title and abstract",
+            "second",
+            "claude -p",
+            None,
+            "screening-v1",
+            "0123456789abcdef",
+            None,
+            "failed",
+        ),
+    )
+    text = to_markdown(_report(screening=dataclasses.replace(SCREENED, passes=passes)))
+    assert (
+        "Cohen's kappa 0.90. Automated passes: title and abstract, first pass: claude -p, "
+        "model claude-opus-5-5, prompt screening-v1, finished 2026-12-02; title and "
+        "abstract, second pass: claude -p, model not reported, prompt screening-v1, not "
+        "finished (failed). Eligibility criteria SHA-256 0123456789ab. [to complete]: who "
+        "ran any pass not listed here, and reports sought but not retrieved.\n"
+    ) in text
+
+
+def test_failed_pass_with_an_end_date_and_two_criteria_hashes() -> None:
+    passes = (
+        PassMethod(
+            "title and abstract",
+            "first",
+            "m",
+            "x",
+            "v1",
+            "aaaaaaaaaaaa1",
+            date(2026, 12, 2),
+            "failed",
+        ),
+        PassMethod(
+            "title and abstract",
+            "second",
+            "m",
+            "x",
+            "v1",
+            "bbbbbbbbbbbb2",
+            date(2026, 12, 2),
+            "done",
+        ),
+    )
+    text = to_markdown(_report(screening=dataclasses.replace(SCREENED, passes=passes)))
+    assert "first pass: m, model x, prompt v1, not finished (failed)" in text
+    assert "second pass: m, model x, prompt v1, finished 2026-12-02" in text
+    assert "Eligibility criteria SHA-256 aaaaaaaaaaaa, bbbbbbbbbbbb." in text
