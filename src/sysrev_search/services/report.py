@@ -9,9 +9,16 @@ from sysrev_search.domain.api_queries import (
     build_openalex,
     build_semantic_scholar,
 )
-from sysrev_search.domain.prisma import REGISTER, CitationEntry, SearchReport, SourceEntry
+from sysrev_search.domain.prisma import (
+    REGISTER,
+    CitationEntry,
+    ScreeningCounts,
+    SearchReport,
+    SourceEntry,
+)
 from sysrev_search.domain.query import DATABASE_LABELS, Database, build_search
 from sysrev_search.services.review import ImportedFile, Review, SearchStatus, SourceSearch
+from sysrev_search.services.screening import Reviewer, Stage, exclusion_reasons, screening_status
 
 DIRECT_SOURCES = {
     "pubmed": ("PubMed", "NCBI E-utilities API, searched by sysrev-search"),
@@ -116,6 +123,24 @@ def _citations(review: Review) -> CitationEntry | None:
     )
 
 
+def _screening(review: Review) -> ScreeningCounts | None:
+    title_abstract = screening_status(review, Stage.TITLE_ABSTRACT)
+    if not any(title_abstract.decided[r] for r in (Reviewer.FIRST, Reviewer.SECOND)):
+        return None
+    full_text = screening_status(review, Stage.FULL_TEXT)
+    return ScreeningCounts(
+        screened=title_abstract.included + title_abstract.excluded,
+        excluded=title_abstract.excluded,
+        awaiting=title_abstract.undecided,
+        assessed=full_text.included + full_text.excluded,
+        excluded_full_text=tuple(exclusion_reasons(review, Stage.FULL_TEXT)),
+        included=full_text.included,
+        agreement_title_abstract=title_abstract.agreement,
+        agreement_full_text=full_text.agreement,
+        audit=title_abstract.human,
+    )
+
+
 def build_report(review: Review, today: date, tool_version: str) -> SearchReport:
     """Everything the review knows, in the shape of the PRISMA-S checklist."""
     finished = {SearchStatus.DONE, SearchStatus.FAILED}
@@ -140,4 +165,5 @@ def build_report(review: Review, today: date, tool_version: str) -> SearchReport
         citations=_citations(review),
         generated_on=today,
         tool_version=tool_version,
+        screening=_screening(review),
     )

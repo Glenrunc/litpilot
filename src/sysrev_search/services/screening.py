@@ -196,3 +196,30 @@ def pass_decisions(
         if (decision := _decision(review, stage, reviewer, merged)) is not None:
             found[reviewer.value] = decision
     return found
+
+
+def _category(reason: str) -> str:
+    """'Wrong population: students' -> 'Wrong population'; a reason without ':' is kept."""
+    return reason.split(":", 1)[0].strip()
+
+
+def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
+    """Reasons of the final exclusions, grouped by category (the text before ':'), most
+    frequent first. The reason is the first pass's when both passes agree, the
+    resolver's when it settled a disagreement."""
+    pool = _pool(review, stage)
+    final = _final(review, stage, pool)
+    counts: dict[str, int] = {}
+    for merged in pool:
+        if final.get(_key(merged)) != Verdict.EXCLUDE:
+            continue
+        first = _decision(review, stage, Reviewer.FIRST, merged)
+        second = _decision(review, stage, Reviewer.SECOND, merged)
+        if first is not None and second is not None and first.verdict == second.verdict:
+            reason = first.reason
+        else:  # a final verdict the passes disagree on always comes from the resolver
+            resolver = review.screening[stage][Reviewer.RESOLVER]
+            reason = next(resolver[k] for k in merged.members if k in resolver).reason
+        category = _category(reason)
+        counts[category] = counts.get(category, 0) + 1
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))

@@ -9,6 +9,7 @@ from sysrev_search.domain.prisma import (
     REGISTER,
     TO_COMPLETE,
     CitationEntry,
+    ScreeningCounts,
     SearchReport,
     SourceEntry,
     flow_svg,
@@ -16,6 +17,7 @@ from sysrev_search.domain.prisma import (
     to_markdown,
 )
 from sysrev_search.domain.protocol import Limits
+from sysrev_search.domain.screening import Agreement
 
 SVG = "{http://www.w3.org/2000/svg}"
 PUBMED = SourceEntry(
@@ -328,3 +330,187 @@ def test_dates_of_searches_to_complete_when_every_search_failed() -> None:
     failed = dataclasses.replace(PUBMED, records=0, failed=True)
     text = to_markdown(_report(sources=(failed,)))
     assert "**13. Dates of searches.** [to complete]." in text
+
+
+# -------------------------------------------------------------------- screening
+
+SCREENED = ScreeningCounts(
+    screened=200,
+    excluded=150,
+    awaiting=21,
+    assessed=50,
+    excluded_full_text=(("Wrong population", 18), ("No anonymization", 12)),
+    included=20,
+    agreement_title_abstract=Agreement(200, 180, 0.7234, ()),
+    agreement_full_text=Agreement(50, 47, 0.8, ()),
+    audit=Agreement(50, 48, 0.9, ()),
+)
+
+
+def _rects(svg: str) -> list[tuple[int, int, int, int]]:
+    root = ET.fromstring(svg)  # noqa: S314 - parsing our own generated SVG
+    return [
+        (int(r.get("x", 0)), int(r.get("y", 0)), int(r.get("width", 0)), int(r.get("height", 0)))
+        for r in root.iter(f"{SVG}rect")
+        if r.get("rx")  # boxes, not the background
+    ]
+
+
+def test_flow_diagram_screening_section() -> None:
+    svg = flow_svg(_report(screening=SCREENED))
+    texts = [t for _, t in _texts(svg)]
+    assert "Screening" in texts
+    assert "Included" in texts
+    for expected in (
+        "Records screened (n = 200)",
+        "awaiting screening (n = 21)",
+        "Records excluded (n = 150)",
+        "Reports assessed for eligibility (n = 50)",
+        "Reports excluded (n = 30)",
+        "Wrong population (n = 18)",
+        "No anonymization (n = 12)",
+        "Studies included in review (n = 20)",
+    ):
+        assert expected in texts
+    # The identification column stops at duplicates: screening counts replace its last box.
+    assert "Records screened (n = 221)" not in texts
+    root = ET.fromstring(svg)  # noqa: S314 - parsing our own generated SVG
+    assert root.get("width") == "760"
+
+
+def test_flow_diagram_screening_boxes_never_overlap() -> None:
+    boxes = _rects(flow_svg(_report(screening=SCREENED)))
+    assert len(boxes) == 5 + 5  # identification (2 + citations 3) + screening (3 + 2 sides)
+    for i, (x1, y1, w1, h1) in enumerate(boxes):
+        for x2, y2, w2, h2 in boxes[i + 1 :]:
+            apart = x1 + w1 <= x2 or x2 + w2 <= x1 or y1 + h1 <= y2 or y2 + h2 <= y1
+            assert apart, ((x1, y1, w1, h1), (x2, y2, w2, h2))
+
+
+def test_flow_diagram_groups_reasons_beyond_six() -> None:
+    reasons = tuple((f"Reason {i}", 10 - i) for i in range(8))  # 10, 9, ... 3
+    counts = dataclasses.replace(SCREENED, excluded_full_text=reasons, awaiting=0)
+    texts = [t for _, t in _texts(flow_svg(_report(screening=counts)))]
+    assert "Reason 5 (n = 5)" in texts
+    assert "Reason 6 (n = 4)" not in texts
+    assert "Other reasons (n = 7)" in texts  # 4 + 3
+    assert not any(t.startswith("awaiting screening") for t in texts)
+
+
+def test_markdown_study_selection_section() -> None:
+    text = to_markdown(_report(screening=SCREENED))
+    assert (
+        "## Study selection\n\n**Screening.** Records were screened in two independent "
+        "passes, on title and abstract then on full text, and a third pass settled their "
+        "disagreements. Title and abstract: 200 records screened, 150 excluded, 21 awaiting "
+        "screening; agreement between the passes 180/200 (90%), Cohen's kappa 0.72. Full "
+        "text: 50 reports assessed, 30 excluded (Wrong population: 18; No anonymization: 12); "
+        "agreement 47/50 (94%), Cohen's kappa 0.80. Studies included: 20. Human audit of a "
+        "random sample: 48/50 decisions agreed with the final verdicts (96%), Cohen's kappa "
+        "0.90. [to complete]: who screened (people, or model and prompt for each pass), and "
+        "reports sought but not retrieved.\n"
+    ) in text
+
+
+def test_markdown_without_screening_has_no_selection_section() -> None:
+    assert "## Study selection" not in to_markdown(_report())
+
+
+def test_markdown_selection_with_undefined_kappa_and_no_audit() -> None:
+    counts = dataclasses.replace(
+        SCREENED,
+        agreement_title_abstract=Agreement(3, 3, None, ()),
+        agreement_full_text=Agreement(0, 0, None, ()),
+        audit=None,
+        excluded_full_text=(),
+    )
+    text = to_markdown(_report(screening=counts))
+    assert "agreement between the passes 3/3 (100%), Cohen's kappa not defined." in text
+    assert "50 reports assessed, 30 excluded; agreement 0/0, Cohen's kappa not defined." in text
+    assert "Human audit" not in text
+
+
+def test_flow_svg_screening_layout_computed_by_hand() -> None:
+    # Boxes are 340 wide, 12 padding, 20 per line, 40 between rows; text baseline at
+    # box y + 12 + 20 * line - 5. Identification ends at y = 198 (two boxes from y = 50).
+    counts = ScreeningCounts(
+        screened=3,
+        excluded=1,
+        awaiting=1,
+        assessed=2,
+        excluded_full_text=(("Wrong population", 1),),
+        included=1,
+        agreement_title_abstract=Agreement(3, 3, 1.0, ()),
+        agreement_full_text=Agreement(2, 2, 1.0, ()),
+        audit=None,
+    )
+    report = _report(
+        citations=None,
+        identified={"PubMed": 2},
+        duplicates_removed=1,
+        to_screen=4,
+        screening=counts,
+    )
+    root = ET.fromstring(flow_svg(report))  # noqa: S314 - parsing our own generated SVG
+    assert (root.get("width"), root.get("height")) == ("760", "550")
+    assert all(not (e.tail or "").strip() for e in root.iter())  # no stray text between tags
+    assert not [p for p in root.iter(f"{SVG}path") if p.get("fill") == "none"]  # no citations
+    rects = [
+        (r.get("x"), r.get("y"), r.get("height")) for r in root.iter(f"{SVG}rect") if r.get("rx")
+    ]
+    assert rects == [
+        ("20", "50", "64"),
+        ("20", "154", "44"),
+        ("20", "248", "64"),  # records screened + awaiting
+        ("400", "248", "44"),  # records excluded
+        ("20", "352", "44"),  # reports assessed
+        ("400", "352", "64"),  # reports excluded + one reason
+        ("20", "486", "44"),  # studies included
+    ]
+    lines = [
+        tuple(line.get(k) for k in ("x1", "y1", "x2", "y2")) for line in root.iter(f"{SVG}line")
+    ]
+    assert lines == [
+        ("190", "114", "190", "154"),
+        ("190", "198", "190", "248"),
+        ("360", "280", "400", "280"),
+        ("190", "312", "190", "352"),
+        ("360", "374", "400", "374"),
+        ("190", "396", "190", "486"),
+    ]
+    texts = {t.text: (t.get("x"), t.get("y")) for t in root.iter(f"{SVG}text")}
+    assert texts["Screening"] == ("20", "228")
+    assert texts["Included"] == ("20", "466")
+    assert texts["awaiting screening (n = 1)"] == ("48", "295")
+    assert texts["Wrong population (n = 1)"] == ("428", "399")
+    assert texts["Studies included in review (n = 1)"] == ("32", "513")
+
+
+def test_selection_section_is_appended_after_the_search_report() -> None:
+    text = to_markdown(_report(screening=SCREENED))
+    assert text.startswith("# Search report: HIIT in T2D")
+    assert "**16. Deduplication.**" in text
+    assert text.endswith("and reports sought but not retrieved.\n")
+    texts = [t for _, t in _texts(flow_svg(_report(screening=SCREENED)))]
+    assert not any(t.startswith("Other reasons") for t in texts)
+
+
+def test_selection_text_without_audit_and_with_an_empty_audit() -> None:
+    no_audit = to_markdown(_report(screening=dataclasses.replace(SCREENED, audit=None)))
+    assert "Studies included: 20. [to complete]: who screened" in no_audit
+    empty = dataclasses.replace(SCREENED, audit=Agreement(0, 0, None, ()))
+    text = to_markdown(_report(screening=empty))
+    assert "Studies included: 20. Human audit of a random sample: 0/0 decisions agreed" in text
+    assert "agreed with the final verdicts. [to complete]" in text
+
+
+def test_citation_records_flow_into_screening() -> None:
+    # Citation column: three one-line boxes (44 high, 40 apart) from y = 50: bottom 262.
+    # The databases column ends higher (198), so screening starts below 262: heading
+    # baseline at 292, screened box at 312; the elbow turns 12 above it, at 300.
+    report = _report(identified={"PubMed": 2}, duplicates_removed=1, screening=SCREENED)
+    root = ET.fromstring(flow_svg(report))  # noqa: S314 - parsing our own generated SVG
+    [path] = [p for p in root.iter(f"{SVG}path") if p.get("fill") == "none"]
+    assert path.get("d") == "M570 262 V300 H275 V312"
+    assert (path.get("stroke"), path.get("marker-end")) == ("#1d2330", "url(#arrow)")
+    assert all(not (e.tail or "").strip() for e in root.iter())

@@ -107,7 +107,7 @@ class ConceptInput(TypedDict):
 class ScreeningInput(TypedDict):
     record_id: str  # as given by screening_batch
     decision: Literal["include", "exclude"]
-    reason: str  # the eligibility criterion that decided it
+    reason: str  # "Category: detail", e.g. "Wrong population: students, not developers"
 
 
 class LimitsInput(TypedDict, total=False):
@@ -462,7 +462,9 @@ class ReviewTools:
         decisions: list[ScreeningInput],
         stage: Literal["title_abstract", "full_text"] = "title_abstract",
     ) -> dict[str, Any]:
-        """Record the reviewer's include/exclude decisions, each with its reason. A record
+        """Record the reviewer's include/exclude decisions, each with its reason written as
+        "Category: detail" (e.g. "Wrong population: students, not developers"); the PRISMA
+        flow diagram counts exclusions per category, so reuse the same categories. A record
         decided again keeps the latest decision. Returns the stage's screening status."""
         review = self._review(review_id)
         entries = [(d["record_id"], Verdict(d["decision"]), d["reason"]) for d in decisions]

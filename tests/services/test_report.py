@@ -2,10 +2,11 @@ from datetime import UTC, date, datetime
 
 from sysrev_search.domain.api_queries import build_clinicaltrials, build_europepmc, build_openalex
 from sysrev_search.domain.chasing import ChaseResult, Seeds
-from sysrev_search.domain.prisma import CitationEntry, SourceEntry
+from sysrev_search.domain.prisma import CitationEntry, ScreeningCounts, SourceEntry
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
 from sysrev_search.domain.query import Database, build_search
 from sysrev_search.domain.record import Record
+from sysrev_search.domain.screening import Agreement, Verdict
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
@@ -15,6 +16,7 @@ from sysrev_search.services.review import (
     SearchStatus,
     SourceSearch,
 )
+from sysrev_search.services.screening import Reviewer, Stage, draw_audit, record_decisions
 
 PROTOCOL = Protocol(
     title="HIIT in T2D",
@@ -241,3 +243,61 @@ def test_failed_semantic_scholar_and_arxiv_searches_report_their_generated_queri
         "(ti:T2DM OR abs:T2DM) AND submittedDate:[201501010000 TO 999912312359]"
     )
     assert arxiv.interface == "arXiv API (title and abstract, stemmed), searched by sysrev-search"
+
+
+# ---------------------------------------------------------------------- screening
+
+
+def _screened_review() -> Review:
+    titles = [f"Distinct reported study number {n} about hospital records" for n in range(4)]
+    records = tuple(Record("db", str(n), t, doi=f"10.5/{n}") for n, t in enumerate(titles))
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.searches = {
+        "db": SourceSearch(SearchStatus.DONE, SourceResult("db", "Q", 4, records), finished_at=DAY1)
+    }
+    return review
+
+
+def _decide(review: Review, stage: Stage, reviewer: Reviewer, verdicts: dict[str, str]) -> None:
+    entries = [
+        (key, Verdict(v), "Wrong population: x" if v == "exclude" else "fits")
+        for key, v in verdicts.items()
+    ]
+    record_decisions(review, stage, reviewer, entries, lambda: DAY2)
+
+
+def test_screening_counts_appear_once_a_pass_has_started() -> None:
+    review = _screened_review()
+    assert build_report(review, TODAY, "1").screening is None
+    ta = {"db:0": "include", "db:1": "include", "db:2": "exclude"}
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.FIRST, ta)
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.SECOND, ta)
+    ft = {"db:0": "include", "db:1": "exclude"}
+    _decide(review, Stage.FULL_TEXT, Reviewer.FIRST, ft)
+    _decide(review, Stage.FULL_TEXT, Reviewer.SECOND, ft)
+    counts = build_report(review, TODAY, "1").screening
+    assert counts == ScreeningCounts(
+        screened=3,
+        excluded=1,
+        awaiting=1,
+        assessed=2,
+        excluded_full_text=(("Wrong population", 1),),
+        included=1,
+        agreement_title_abstract=Agreement(3, 3, 1.0, ()),
+        agreement_full_text=Agreement(2, 2, 1.0, ()),
+        audit=None,
+    )
+
+
+def test_screening_counts_include_the_human_audit() -> None:
+    review = _screened_review()
+    verdicts = {"db:0": "include", "db:1": "exclude", "db:2": "exclude", "db:3": "exclude"}
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.FIRST, verdicts)
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.SECOND, verdicts)
+    sample = [m.members[0] for m in draw_audit(review, Stage.TITLE_ABSTRACT, 2)]
+    flipped = {k: "include" if verdicts[k] == "exclude" else "exclude" for k in sample}
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.HUMAN, flipped)
+    counts = build_report(review, TODAY, "1").screening
+    assert counts is not None
+    assert counts.audit is not None
+    assert (counts.audit.compared, counts.audit.agreed) == (2, 0)

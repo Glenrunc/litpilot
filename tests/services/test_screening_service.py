@@ -13,6 +13,7 @@ from sysrev_search.services.screening import (
     ScreeningError,
     Stage,
     draw_audit,
+    exclusion_reasons,
     included,
     pass_decisions,
     pending,
@@ -194,3 +195,50 @@ def test_pass_decisions_on_a_record_for_the_resolver() -> None:
         "second": (OUT, "reason for db:1"),
     }
     assert pass_decisions(review, TA, other) == {}
+
+
+def test_exclusion_reasons_are_grouped_by_their_category() -> None:
+    review = _review(5)
+    for reviewer in (FIRST, SECOND):
+        _decide(review, reviewer, dict.fromkeys(("db:1", "db:2", "db:3", "db:4", "db:5"), IN))
+    first = {"db:1": OUT, "db:2": OUT, "db:3": OUT, "db:4": IN, "db:5": OUT}
+    second = {"db:1": OUT, "db:2": OUT, "db:3": IN, "db:4": IN, "db:5": OUT}
+    reasons = {
+        "db:1": "Wrong population: students, not developers",
+        "db:2": "Wrong population: end users",
+        "db:3": "No anonymization",
+        "db:5": "No anonymization: only access control",
+    }
+    for reviewer, verdicts in ((FIRST, first), (SECOND, second)):
+        record_decisions(
+            review,
+            FT,
+            reviewer,
+            [(k, v, reasons.get(k, "fits")) for k, v in verdicts.items()],
+            lambda: NOON,
+        )
+    # db:3 is a disagreement until the resolver excludes it, with its own reason.
+    assert exclusion_reasons(review, FT) == [("Wrong population", 2), ("No anonymization", 1)]
+    record_decisions(review, FT, RESOLVER, [("db:3", OUT, "Not a coding assistant")], lambda: NOON)
+    assert exclusion_reasons(review, FT) == [
+        ("Wrong population", 2),
+        ("No anonymization", 1),
+        ("Not a coding assistant", 1),
+    ]
+
+
+def test_title_abstract_reasons_and_a_reason_with_two_colons() -> None:
+    review = _review(3)
+    for reviewer in (FIRST, SECOND):
+        record_decisions(
+            review,
+            TA,
+            reviewer,
+            [
+                ("db:1", OUT, "Wrong population: students: master's level"),
+                ("db:2", OUT, "Wrong population: end users"),
+                ("db:3", IN, "fits"),
+            ],
+            lambda: NOON,
+        )
+    assert exclusion_reasons(review, TA) == [("Wrong population", 2)]

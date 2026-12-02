@@ -11,6 +11,7 @@ from datetime import date
 from xml.sax.saxutils import escape
 
 from sysrev_search.domain.protocol import Limits
+from sysrev_search.domain.screening import Agreement
 
 TO_COMPLETE = "[to complete]"
 REGISTER = "register"
@@ -41,6 +42,21 @@ class CitationEntry:
 
 
 @dataclass(frozen=True)
+class ScreeningCounts:
+    """Study selection, once screening has started (PRISMA 2020 flow diagram)."""
+
+    screened: int  # records with a final title/abstract verdict
+    excluded: int  # excluded on title and abstract
+    awaiting: int  # records without a final title/abstract verdict yet
+    assessed: int  # full-text reports with a final verdict
+    excluded_full_text: tuple[tuple[str, int], ...]  # (reason, count), most frequent first
+    included: int  # studies included after full text
+    agreement_title_abstract: Agreement
+    agreement_full_text: Agreement
+    audit: Agreement | None  # human audit of title/abstract verdicts, once begun
+
+
+@dataclass(frozen=True)
 class SearchReport:
     title: str
     framework: str
@@ -52,6 +68,7 @@ class SearchReport:
     citations: CitationEntry | None
     generated_on: date
     tool_version: str
+    screening: ScreeningCounts | None = None
 
 
 # ------------------------------------------------------------------------- markdown
@@ -221,7 +238,44 @@ def to_markdown(report: SearchReport) -> str:
         f"**16. Deduplication.** {_dedup_text(report)}",
         "",
     ]
+    if report.screening is not None:
+        lines += [
+            "## Study selection",
+            "",
+            f"**Screening.** {_selection_text(report.screening)}",
+            "",
+        ]
     return "\n".join(lines)
+
+
+def _agreement_text(agreement: Agreement) -> str:
+    share = f" ({agreement.percent:.0f}%)" if agreement.percent is not None else ""
+    kappa = f"{agreement.kappa:.2f}" if agreement.kappa is not None else "not defined"
+    return f"{agreement.agreed}/{agreement.compared}{share}, Cohen's kappa {kappa}"
+
+
+def _selection_text(s: ScreeningCounts) -> str:
+    reasons = "; ".join(f"{reason}: {n}" for reason, n in s.excluded_full_text)
+    excluded_full_text = s.assessed - s.included
+    audit = (
+        f" Human audit of a random sample: {s.audit.agreed}/{s.audit.compared} decisions "
+        f"agreed with the final verdicts"
+        + (f" ({s.audit.percent:.0f}%)" if s.audit.percent is not None else "")
+        + (f", Cohen's kappa {s.audit.kappa:.2f}." if s.audit.kappa is not None else ".")
+        if s.audit is not None
+        else ""
+    )
+    return (
+        "Records were screened in two independent passes, on title and abstract then on "
+        "full text, and a third pass settled their disagreements. Title and abstract: "
+        f"{s.screened} records screened, {s.excluded} excluded, {s.awaiting} awaiting "
+        f"screening; agreement between the passes {_agreement_text(s.agreement_title_abstract)}. "
+        f"Full text: {s.assessed} reports assessed, {excluded_full_text} excluded"
+        + (f" ({reasons})" if reasons else "")
+        + f"; agreement {_agreement_text(s.agreement_full_text)}. "
+        f"Studies included: {s.included}.{audit} {TO_COMPLETE}: who screened (people, or "
+        "model and prompt for each pass), and reports sought but not retrieved."
+    )
 
 
 # --------------------------------------------------------------------- flow diagram
@@ -278,14 +332,13 @@ def flow_svg(report: SearchReport) -> str:
         f"Records identified from {_origin(report)} (n = {sum(report.identified.values())})",
         *(f"    {name} (n = {n})" for name, n in report.identified.items()),
     ]
-    left, left_bottom = _column(
-        20,
-        [
-            databases,
-            [f"Duplicate records removed (n = {report.duplicates_removed})"],
-            [f"Records screened (n = {report.to_screen})"],
-        ],
-    )
+    identification = [
+        databases,
+        [f"Duplicate records removed (n = {report.duplicates_removed})"],
+    ]
+    if report.screening is None:  # screening counts take over once screening has started
+        identification.append([f"Records screened (n = {report.to_screen})"])
+    left, left_bottom = _column(20, identification)
     right, right_bottom = "", 0
     headings = [
         '<text x="20" y="30" font-weight="bold">Identification of studies via databases</text>'
@@ -303,8 +356,13 @@ def flow_svg(report: SearchReport) -> str:
         headings.append(
             '<text x="400" y="30" font-weight="bold">Identification via other methods</text>'
         )
-    width = 760 if report.citations is not None else 380
-    height = max(left_bottom, right_bottom) + 20
+    width = 760 if report.citations is not None or report.screening is not None else 380
+    bottom = max(left_bottom, right_bottom)
+    selection = ""
+    if report.screening is not None:
+        from_right = right_bottom if report.citations is not None else None
+        selection, bottom = _selection(report.screening, left_bottom, bottom, from_right)
+    height = bottom + 20
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="13">'
@@ -314,5 +372,72 @@ def flow_svg(report: SearchReport) -> str:
         + "".join(headings)
         + left
         + right
+        + selection
         + "</svg>"
     )
+
+
+_MAX_REASONS = 6
+_SIDE_X = 400
+
+
+def _reason_lines(s: ScreeningCounts) -> list[str]:
+    shown = [f"    {reason} (n = {n})" for reason, n in s.excluded_full_text[:_MAX_REASONS]]
+    others = sum(n for _, n in s.excluded_full_text[_MAX_REASONS:])
+    return shown + ([f"    Other reasons (n = {others})"] if others else [])
+
+
+def _arrow(x1: int, y1: int, x2: int, y2: int) -> str:
+    return (
+        f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#1d2330" marker-end="url(#arrow)"/>'
+    )
+
+
+def _selection(
+    s: ScreeningCounts, from_y: int, top: int, from_right: int | None
+) -> tuple[str, int]:
+    """Screening and inclusion rows: main boxes on the left, exclusions beside them. New
+    records from citation searching (right column, ending at from_right) are screened
+    too: an elbow arrow joins them to the first row."""
+    awaiting = [f"    awaiting screening (n = {s.awaiting})"] if s.awaiting else []
+    rows: list[tuple[str | None, list[str], list[str] | None]] = [
+        (
+            "Screening",
+            [f"Records screened (n = {s.screened})", *awaiting],
+            [f"Records excluded (n = {s.excluded})"],
+        ),
+        (
+            None,
+            [f"Reports assessed for eligibility (n = {s.assessed})"],
+            [f"Reports excluded (n = {s.assessed - s.included})", *_reason_lines(s)],
+        ),
+        ("Included", [f"Studies included in review (n = {s.included})"], None),
+    ]
+    centre = 20 + _BOX_WIDTH // 2
+    parts: list[str] = []
+    y = top + 20
+    previous_bottom = from_y
+    for row, (heading, main, side) in enumerate(rows):
+        if heading is not None:
+            parts.append(f'<text x="20" y="{y + 10}" font-weight="bold">{escape(heading)}</text>')
+            y += 30
+        parts.append(_arrow(centre, previous_bottom, centre, y))
+        if from_right is not None and row == 0:
+            right_centre = _SIDE_X + _BOX_WIDTH // 2
+            join = 20 + _BOX_WIDTH * 3 // 4
+            parts.append(
+                f'<path d="M{right_centre} {from_right} V{y - 12} H{join} V{y}" fill="none" '
+                'stroke="#1d2330" marker-end="url(#arrow)"/>'
+            )
+        main_svg, main_height = _box(20, y, main)
+        parts.append(main_svg)
+        row_height = main_height
+        if side is not None:
+            side_svg, side_height = _box(_SIDE_X, y, side)
+            parts.append(side_svg)
+            mid = y + main_height // 2
+            parts.append(_arrow(20 + _BOX_WIDTH, mid, _SIDE_X, mid))
+            row_height = max(main_height, side_height)
+        previous_bottom = y + main_height
+        y += row_height + _GAP
+    return "".join(parts), y - _GAP
