@@ -1,0 +1,166 @@
+import json
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from sysrev_search.adapters.review_files import ReviewFileError, ReviewFiles
+from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
+from sysrev_search.domain.record import Record
+from sysrev_search.domain.sources import SourceResult
+from sysrev_search.services.review import (
+    CitationSearch,
+    ImportedFile,
+    Review,
+    ReviewSummary,
+    SearchStatus,
+    SourceSearch,
+)
+
+PROTOCOL = Protocol(
+    title="Anonymising client data for LLM coding assistants",
+    framework=Framework.PCC,
+    concepts=(
+        Concept(element="Concept", label="anonymisation", free_text=("anonymi*", "PII")),
+        Concept(
+            element="Context", label="LLM", free_text=("LLM",), mesh=("Large Language Models",)
+        ),
+    ),
+    limits=Limits(year_from=2022, year_to=2026, languages=("english",)),
+)
+DAY = datetime(2026, 12, 2, 9, 30, tzinfo=UTC)
+FULL = Record(
+    source="openalex",
+    source_id="W1",
+    title="Redacting personal data before prompting",
+    authors=("Doe, J", "Roe, R"),
+    year=2025,
+    journal="J Priv",
+    volume="3",
+    issue="2",
+    pages="10-20",
+    doi="10.1/a",
+    pmid="123",
+    abstract="We redact.",
+    keywords=("privacy", "LLM"),
+)
+SPARSE = Record(source="embase", source_id="#1", title="A sparse record")
+
+
+def _review(review_id: str = "abc123def456") -> Review:
+    seeds = Seeds(dois=("10.1/a",), pmids=("123",), unrecognised=("junk",))
+    chase = ChaseResult(
+        seeds=(FULL,), unresolved=("junk",), backward=(SPARSE,), forward=(), notes=("n",)
+    )
+    return Review(
+        id=review_id,
+        protocol=PROTOCOL,
+        searches={
+            "openalex": SourceSearch(
+                SearchStatus.DONE,
+                SourceResult("openalex", "Q", 7, (FULL, SPARSE), ("a note",)),
+                finished_at=DAY,
+            ),
+            "arxiv": SourceSearch(SearchStatus.FAILED, error="arxiv: HTTP 403", finished_at=DAY),
+        },
+        imports=[ImportedFile("embase.ris", "embase", "ris", 1, DAY)],
+        imported_records=[SPARSE],
+        chase=CitationSearch(seeds, SearchStatus.DONE, chase, finished_at=DAY),
+    )
+
+
+def test_saved_review_loads_back_identical(tmp_path: Path) -> None:
+    review = _review()
+    ReviewFiles(tmp_path).save(review)
+    assert ReviewFiles(tmp_path).load("abc123def456") == review
+
+
+def test_review_without_searches_or_chase_loads_back_identical(tmp_path: Path) -> None:
+    review = Review(id="r1", protocol=PROTOCOL)
+    ReviewFiles(tmp_path).save(review)
+    assert ReviewFiles(tmp_path).load("r1") == review
+
+
+def test_save_writes_the_protocol_on_its_own_and_leaves_no_temporary_file(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    files.save(_review())
+    folder = tmp_path / "abc123def456"
+    assert sorted(p.name for p in folder.iterdir()) == ["protocol.json", "review.json"]
+    protocol = json.loads((folder / "protocol.json").read_text(encoding="utf-8"))
+    assert protocol == PROTOCOL.to_dict()
+
+
+def test_search_or_chase_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Path) -> None:
+    review = _review()
+    review.searches["pubmed"] = SourceSearch(SearchStatus.RUNNING)
+    review.searches["europepmc"] = SourceSearch(SearchStatus.PENDING)
+    review.chase = CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.RUNNING)
+    ReviewFiles(tmp_path).save(review)
+    loaded = ReviewFiles(tmp_path).load("abc123def456")
+    assert loaded is not None
+    interrupted = "interrupted: the server stopped before this search finished; search again"
+    assert loaded.searches["pubmed"] == SourceSearch(SearchStatus.FAILED, error=interrupted)
+    assert loaded.searches["europepmc"] == SourceSearch(SearchStatus.FAILED, error=interrupted)
+    assert loaded.searches["openalex"].status == SearchStatus.DONE
+    assert loaded.chase == CitationSearch(
+        Seeds(dois=("10.1/a",)), SearchStatus.FAILED, error=interrupted
+    )
+    assert (loaded.searching, loaded.chasing) == (False, False)
+
+
+def test_unknown_review_loads_as_none(tmp_path: Path) -> None:
+    assert ReviewFiles(tmp_path / "absent").load("abc123def456") is None
+
+
+def test_unsafe_review_ids_are_refused(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    for bad in ("../x", "a/b", "", ".", "a b"):
+        with pytest.raises(ReviewFileError, match="Invalid review_id"):
+            files.load(bad)
+
+
+def test_unreadable_review_file_is_an_error(tmp_path: Path) -> None:
+    (tmp_path / "r1").mkdir()
+    (tmp_path / "r1" / "review.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(ReviewFileError) as exc_info:
+        ReviewFiles(tmp_path).load("r1")
+    assert str(exc_info.value) == f"{tmp_path / 'r1' / 'review.json'} is not a readable review"
+
+
+def test_list_gives_most_recently_saved_first(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review("old"))
+    files.save(Review(id="new", protocol=Protocol.from_dict({**PROTOCOL.to_dict(), "title": "N"})))
+    (tmp_path / "stray").mkdir()  # a folder without a review is ignored
+    os.utime(tmp_path / "old" / "review.json", (1_700_000_000, 1_700_000_000))
+    os.utime(tmp_path / "new" / "review.json", (1_800_000_000, 1_800_000_000))
+    assert files.summaries() == [
+        ReviewSummary("new", "N", datetime.fromtimestamp(1_800_000_000, UTC)),
+        ReviewSummary("old", PROTOCOL.title, datetime.fromtimestamp(1_700_000_000, UTC)),
+    ]
+
+
+def test_list_of_missing_folder_is_empty(tmp_path: Path) -> None:
+    assert ReviewFiles(tmp_path / "absent").summaries() == []
+
+
+def test_files_keep_non_ascii_text_readable(tmp_path: Path) -> None:
+    title = "Anonymisation des données clients — LLM"
+    protocol = Protocol.from_dict({**PROTOCOL.to_dict(), "title": title})
+    ReviewFiles(tmp_path).save(Review(id="r1", protocol=protocol))
+    for name in ("review.json", "protocol.json"):
+        assert title in (tmp_path / "r1" / name).read_text(encoding="utf-8")
+
+
+def test_list_ignores_a_folder_missing_either_file(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(Review(id="ok", protocol=PROTOCOL))
+    for name, missing in (("no_protocol", "protocol.json"), ("no_review", "review.json")):
+        files.save(Review(id=name, protocol=PROTOCOL))
+        (tmp_path / name / missing).unlink()
+    assert [s.id for s in files.summaries()] == ["ok"]

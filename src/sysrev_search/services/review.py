@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Protocol as Port
 
 from sysrev_search.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
 from sysrev_search.domain.dedup import DedupResult, deduplicate
@@ -116,25 +117,65 @@ class Review:
         return deduplicate(self.records())
 
 
+@dataclass(frozen=True)
+class ReviewSummary:
+    id: str
+    title: str
+    saved_at: datetime
+
+
+class ReviewArchive(Port):
+    """Where reviews are saved so that they outlive the process (port)."""
+
+    def save(self, review: Review) -> None: ...
+    def load(self, review_id: str) -> Review | None: ...
+    def summaries(self) -> list[ReviewSummary]: ...
+
+
 class ReviewStore:
-    """In-memory reviews, oldest dropped beyond `capacity` to bound memory use."""
+    """In-memory reviews, oldest dropped beyond `capacity` to bound memory use.
+
+    With an archive, every review is also saved there and a review missing from memory
+    (after a restart) is loaded back from it.
+    """
 
     def __init__(
-        self, capacity: int = 200, new_id: Callable[[], str] = lambda: uuid.uuid4().hex[:12]
+        self,
+        capacity: int = 200,
+        new_id: Callable[[], str] = lambda: uuid.uuid4().hex[:12],
+        archive: ReviewArchive | None = None,
     ) -> None:
         self.capacity = capacity
         self.new_id = new_id
+        self.archive = archive
         self._reviews: OrderedDict[str, Review] = OrderedDict()
 
-    def create(self, protocol: Protocol) -> Review:
-        review = Review(id=self.new_id(), protocol=protocol)
+    def _keep(self, review: Review) -> None:
         self._reviews[review.id] = review
         while len(self._reviews) > self.capacity:
             self._reviews.popitem(last=False)
+
+    def create(self, protocol: Protocol) -> Review:
+        review = Review(id=self.new_id(), protocol=protocol)
+        self._keep(review)
+        self.save(review)
         return review
 
     def get(self, review_id: str) -> Review | None:
-        return self._reviews.get(review_id)
+        review = self._reviews.get(review_id)
+        if review is None and self.archive is not None:
+            review = self.archive.load(review_id)
+            if review is not None:
+                self._keep(review)
+        return review
+
+    def save(self, review: Review) -> None:
+        if self.archive is not None:
+            self.archive.save(review)
+
+    def summaries(self) -> list[ReviewSummary]:
+        """Saved reviews, most recent first; none without an archive."""
+        return self.archive.summaries() if self.archive is not None else []
 
 
 class ReviewBusyError(RuntimeError):

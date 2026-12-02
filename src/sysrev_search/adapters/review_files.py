@@ -1,0 +1,217 @@
+"""Reviews saved as JSON files, so they survive a restart of the MCP server.
+
+Each review gets its own folder: `review.json` holds everything (protocol, searches with
+their records, imports, citation search) and `protocol.json` the protocol alone, the
+reproducible artefact, also used to list reviews without reading the large file. Files
+are written to a temporary name and then renamed, so a crash never leaves half a file.
+"""
+
+import json
+import os
+import re
+import threading
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.protocol import Protocol, ProtocolError
+from sysrev_search.domain.record import Record
+from sysrev_search.domain.sources import SourceResult
+from sysrev_search.services.review import (
+    CitationSearch,
+    ImportedFile,
+    Review,
+    ReviewSummary,
+    SearchStatus,
+    SourceSearch,
+)
+
+REVIEW_FILE = "review.json"
+PROTOCOL_FILE = "protocol.json"
+INTERRUPTED = "interrupted: the server stopped before this search finished; search again"
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+class ReviewFileError(ValueError):
+    """Raised for an unsafe review id or a review file that cannot be read."""
+
+
+def _time(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _parse_time(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value is not None else None
+
+
+def _record(data: dict[str, Any]) -> Record:
+    return Record(
+        **{**data, "authors": tuple(data["authors"]), "keywords": tuple(data["keywords"])}
+    )
+
+
+def _records(items: list[dict[str, Any]]) -> tuple[Record, ...]:
+    return tuple(_record(r) for r in items)
+
+
+def _result_to_dict(result: SourceResult | None) -> dict[str, Any] | None:
+    return asdict(result) if result is not None else None
+
+
+def _result(data: dict[str, Any] | None) -> SourceResult | None:
+    if data is None:
+        return None
+    return SourceResult(
+        data["source"],
+        data["query"],
+        data["total"],
+        _records(data["records"]),
+        tuple(data["notes"]),
+    )
+
+
+def _chase_result(data: dict[str, Any] | None) -> ChaseResult | None:
+    if data is None:
+        return None
+    return ChaseResult(
+        seeds=_records(data["seeds"]),
+        unresolved=tuple(data["unresolved"]),
+        backward=_records(data["backward"]),
+        forward=_records(data["forward"]),
+        notes=tuple(data["notes"]),
+    )
+
+
+def _status(value: str) -> tuple[SearchStatus, str | None]:
+    """Searches still pending or running when saved were cut off by a stopped server."""
+    status = SearchStatus(value)
+    if status in {SearchStatus.PENDING, SearchStatus.RUNNING}:
+        return SearchStatus.FAILED, INTERRUPTED
+    return status, None
+
+
+def _to_dict(review: Review) -> dict[str, Any]:
+    chase = review.chase
+    return {
+        "id": review.id,
+        "protocol": review.protocol.to_dict(),
+        "searches": {
+            name: {
+                "status": s.status.value,
+                "result": _result_to_dict(s.result),
+                "error": s.error,
+                "finished_at": _time(s.finished_at),
+            }
+            for name, s in review.searches.items()
+        },
+        "imports": [{**asdict(f), "imported_at": _time(f.imported_at)} for f in review.imports],
+        "imported_records": [asdict(r) for r in review.imported_records],
+        "chase": None
+        if chase is None
+        else {
+            "seeds": asdict(chase.seeds),
+            "status": chase.status.value,
+            "result": asdict(chase.result) if chase.result is not None else None,
+            "error": chase.error,
+            "finished_at": _time(chase.finished_at),
+        },
+    }
+
+
+def _search(data: dict[str, Any]) -> SourceSearch:
+    status, interrupted = _status(data["status"])
+    return SourceSearch(
+        status=status,
+        result=_result(data["result"]),
+        error=interrupted or data["error"],
+        finished_at=_parse_time(data["finished_at"]),
+    )
+
+
+def _chase(data: dict[str, Any] | None) -> CitationSearch | None:
+    if data is None:
+        return None
+    status, interrupted = _status(data["status"])
+    seeds = data["seeds"]
+    return CitationSearch(
+        seeds=Seeds(tuple(seeds["dois"]), tuple(seeds["pmids"]), tuple(seeds["unrecognised"])),
+        status=status,
+        result=_chase_result(data["result"]),
+        error=interrupted or data["error"],
+        finished_at=_parse_time(data["finished_at"]),
+    )
+
+
+def _from_dict(data: dict[str, Any]) -> Review:
+    return Review(
+        id=data["id"],
+        protocol=Protocol.from_dict(data["protocol"]),
+        searches={name: _search(s) for name, s in data["searches"].items()},
+        imports=[
+            ImportedFile(
+                f["filename"],
+                f["source"],
+                f["format"],
+                f["count"],
+                datetime.fromisoformat(f["imported_at"]),
+            )
+            for f in data["imports"]
+        ],
+        imported_records=list(_records(data["imported_records"])),
+        chase=_chase(data["chase"]),
+    )
+
+
+class ReviewFiles:
+    """Save, load and list reviews under one folder."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self._lock = threading.Lock()  # searches of one review finish in parallel threads
+
+    def _folder(self, review_id: str) -> Path:
+        if not _SAFE_ID.match(review_id):
+            raise ReviewFileError(f"Invalid review_id {review_id!r}")
+        return self.directory / review_id
+
+    def _write(self, path: Path, data: object) -> None:
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, path)
+
+    def save(self, review: Review) -> None:
+        folder = self._folder(review.id)
+        with self._lock:
+            folder.mkdir(parents=True, exist_ok=True)
+            self._write(folder / PROTOCOL_FILE, review.protocol.to_dict())
+            self._write(folder / REVIEW_FILE, _to_dict(review))
+
+    def load(self, review_id: str) -> Review | None:
+        path = self._folder(review_id) / REVIEW_FILE
+        if not path.is_file():
+            return None
+        try:
+            return _from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (ValueError, KeyError, TypeError, ProtocolError) as exc:
+            raise ReviewFileError(f"{path} is not a readable review") from exc
+
+    def summaries(self) -> list[ReviewSummary]:
+        """Saved reviews, most recently saved first."""
+        if not self.directory.is_dir():
+            return []
+        saved = [
+            folder
+            for folder in self.directory.iterdir()
+            if (folder / REVIEW_FILE).is_file() and (folder / PROTOCOL_FILE).is_file()
+        ]
+        summaries = [
+            ReviewSummary(
+                folder.name,
+                json.loads((folder / PROTOCOL_FILE).read_text(encoding="utf-8"))["title"],
+                datetime.fromtimestamp((folder / REVIEW_FILE).stat().st_mtime, UTC),
+            )
+            for folder in saved
+        ]
+        return sorted(summaries, key=lambda s: s.saved_at, reverse=True)

@@ -15,6 +15,7 @@ from sysrev_search.services.review import (
     Review,
     ReviewBusyError,
     ReviewStore,
+    ReviewSummary,
     SearchStatus,
     SourceSearch,
     import_export,
@@ -209,6 +210,67 @@ def test_second_import_adds_to_the_first() -> None:
     import_export(review, "b.txt", "wos", (FIXTURES / "wos_2records.txt").read_text("utf-8"))
     assert len(review.imported_records) == 4
     assert [f.filename for f in review.imports] == ["a.ris", "b.txt"]
+
+
+class MemoryArchive:
+    """Test double of the ReviewArchive port."""
+
+    def __init__(self) -> None:
+        self.saved: dict[str, Review] = {}
+        self.saves = 0
+
+    def save(self, review: Review) -> None:
+        self.saved[review.id] = review
+        self.saves += 1
+
+    def load(self, review_id: str) -> Review | None:
+        return self.saved.get(review_id)
+
+    def summaries(self) -> list[ReviewSummary]:
+        return [ReviewSummary(r.id, r.protocol.title, NOON) for r in self.saved.values()]
+
+
+def test_store_saves_new_reviews_to_its_archive() -> None:
+    archive = MemoryArchive()
+    review = ReviewStore(new_id=lambda: "r1", archive=archive).create(PROTOCOL)
+    assert (archive.saved, archive.saves) == ({"r1": review}, 1)
+
+
+def test_store_loads_a_review_missing_from_memory_from_its_archive_once() -> None:
+    archive = MemoryArchive()
+    archive.saved["old"] = Review(id="old", protocol=OTHER)
+    store = ReviewStore(capacity=1, archive=archive)
+    loaded = store.get("old")
+    del archive.saved["old"]
+    assert loaded is not None
+    assert loaded.protocol == OTHER
+    assert store.get("old") is loaded  # kept in memory after loading
+    assert store.get("absent") is None
+
+
+def test_loaded_reviews_count_towards_capacity() -> None:
+    archive = MemoryArchive()
+    archive.saved["a"] = Review(id="a", protocol=OTHER)
+    store = ReviewStore(capacity=1, new_id=lambda: "b", archive=archive)
+    store.create(PROTOCOL)
+    store.get("a")
+    archive.saved.clear()
+    assert (store.get("a") is not None, store.get("b")) == (True, None)
+
+
+def test_store_save_and_list_use_the_archive() -> None:
+    archive = MemoryArchive()
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    review = store.create(PROTOCOL)
+    store.save(review)
+    assert archive.saves == 2
+    assert store.summaries() == [ReviewSummary("r1", "t", NOON)]
+
+
+def test_store_without_archive_saves_nothing_and_lists_nothing() -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    store.save(store.create(PROTOCOL))
+    assert (store.summaries(), store.get("r1") is not None) == ([], True)
 
 
 def test_default_capacity_is_200() -> None:

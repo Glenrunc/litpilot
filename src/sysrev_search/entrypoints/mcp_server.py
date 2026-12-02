@@ -7,6 +7,7 @@ lists go to files (RIS/CSV) written to absolute paths the caller chooses.
 """
 
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -18,6 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from sysrev_search import __version__
+from sysrev_search.adapters.review_files import ReviewFileError, ReviewFiles
 from sysrev_search.domain.api_queries import (
     build_arxiv,
     build_clinicaltrials,
@@ -69,7 +71,8 @@ Typical workflow:
 5. After screening, chase_citations from the included studies, then export_records with
    which="citations".
 6. prisma_report: PRISMA-S search report and PRISMA flow diagram.
-Reviews are kept in memory for this server session. All file paths must be absolute.
+Reviews are saved on this computer and survive restarts: list_reviews finds their
+review_id. All file paths must be absolute.
 """
 
 
@@ -157,13 +160,24 @@ class ReviewTools:
         self.sleep = sleep
 
     def _review(self, review_id: str) -> Review:
-        review = self.store.get(review_id)
+        try:
+            review = self.store.get(review_id)
+        except ReviewFileError as exc:
+            raise ToolError(str(exc)) from exc
         if review is None:
             raise ToolError(
-                f"Unknown review_id {review_id!r}: reviews are lost when the server restarts; "
-                "call create_review again"
+                f"Unknown review_id {review_id!r}: call list_reviews to find saved reviews"
             )
         return review
+
+    def list_reviews(self) -> dict[str, Any]:
+        """List saved reviews, most recently changed first, with their review_id."""
+        return {
+            "reviews": [
+                {"review_id": s.id, "title": s.title, "saved_at": s.saved_at.isoformat()}
+                for s in self.store.summaries()
+            ]
+        }
 
     def suggest_terms(
         self, text: str, existing_free_text: list[str] | None = None
@@ -252,7 +266,16 @@ class ReviewTools:
             raise ToolError(f"Unknown sources {unknown}; choose from {list(self.searchers)}")
         if review.searching:
             raise ToolError("A search is already running for this review; call search_status")
-        start_search(review, {n: self.searchers[n] for n in names}, self.submit, self.now)
+
+        def submit_and_save(job: Callable[[], None]) -> None:
+            def run() -> None:
+                job()
+                self.store.save(review)
+
+            self.submit(run)
+
+        start_search(review, {n: self.searchers[n] for n in names}, submit_and_save, self.now)
+        self.store.save(review)
         return self._search_report(review, wait_seconds)
 
     def search_status(self, review_id: str, wait_seconds: int = 60) -> dict[str, Any]:
@@ -295,6 +318,7 @@ class ReviewTools:
             )
         except ImportFormatError as exc:
             raise ToolError(f"Could not import {path}: {exc}") from exc
+        self.store.save(review)
         return {
             "file": imported.filename,
             "database": imported.source,
@@ -362,6 +386,7 @@ class ReviewTools:
             start_chase(review, seeds, self.chaser, _run_now, self.now)
         except (ImportFormatError, NoSeedsError) as exc:
             raise ToolError(str(exc)) from exc
+        self.store.save(review)
         chase = review.chase
         candidates = review.chase_candidates()
         if chase is None or chase.result is None or candidates is None:
@@ -417,6 +442,7 @@ class ReviewTools:
 
 
 TOOL_NAMES = (
+    "list_reviews",
     "suggest_terms",
     "create_review",
     "search_sources",
@@ -444,9 +470,16 @@ def create_server(
     return server
 
 
+def reviews_folder() -> Path:
+    """Where reviews are saved: $XDG_DATA_HOME (default ~/.local/share)/sysrev-search."""
+    data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(data_home) / "sysrev-search" / "reviews"
+
+
 def main(env_file: Path = Path(".env")) -> None:
     """Entry point of `sysrev-search-mcp`: stdio server with the real sources."""
     load_dotenv(env_file, override=False)
     # httpx logs every request URL at INFO; NCBI only accepts its API key in the URL.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    create_server(ReviewStore(), production_sources()).run("stdio")
+    store = ReviewStore(archive=ReviewFiles(reviews_folder()))
+    create_server(store, production_sources()).run("stdio")

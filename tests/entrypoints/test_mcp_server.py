@@ -13,6 +13,7 @@ from mcp import Client
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from sysrev_search.adapters.review_files import ReviewFiles
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
@@ -43,6 +44,12 @@ PROTOCOL = {
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _no_reviews_in_the_real_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """main() saves reviews under XDG_DATA_HOME: keep test reviews out of the user's."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
 
 
 def _pubmed(_: Protocol) -> SourceResult:
@@ -111,12 +118,13 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_ten_tools_with_instructions() -> None:
+async def test_lists_the_eleven_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
     assert names == list(TOOL_NAMES)
     assert names == [
+        "list_reviews",
         "suggest_terms",
         "create_review",
         "search_sources",
@@ -163,7 +171,7 @@ async def test_invalid_protocol_and_unknown_review_are_tool_errors() -> None:
         unknown = await _error(client, "deduplicate", review_id="nope")
         framework = await _error(client, "create_review", **{**PROTOCOL, "framework": "PECO"})
     assert "truncated root 'chi' is shorter than 4 characters" in protocol_error
-    assert "Unknown review_id 'nope': reviews are lost when the server restarts" in unknown
+    assert "Unknown review_id 'nope': call list_reviews to find saved reviews" in unknown
     assert "PECO" in framework
 
 
@@ -529,8 +537,7 @@ async def test_exact_error_messages(tmp_path: Path) -> None:
         no_known = await _error(client, "check_known_studies", review_id="r1", identifiers=["x"])
     prefix = "Error executing tool "
     assert unknown == (
-        f"{prefix}deduplicate: Unknown review_id 'zz': reviews are lost when the server "
-        "restarts; call create_review again"
+        f"{prefix}deduplicate: Unknown review_id 'zz': call list_reviews to find saved reviews"
     )
     assert no_ext == f"{prefix}export_records: Path must end in .ris or .csv, not 'no extension'"
     assert no_chase == f"{prefix}export_records: No citation search yet: call chase_citations first"
@@ -558,9 +565,13 @@ async def test_main_wires_a_working_store_and_the_production_sources(
 ) -> None:
     servers: list[MCPServer] = []
     monkeypatch.setattr(MCPServer, "run", lambda self, transport="stdio", **_: servers.append(self))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     mcp_server.main(tmp_path / "absent.env")
     async with Client(servers[0]) as client:
         created = await _call(client, "create_review", **PROTOCOL)
+    saved = tmp_path / "data" / "sysrev-search" / "reviews" / created["review_id"]
+    assert sorted(p.name for p in saved.iterdir()) == ["protocol.json", "review.json"]
+    async with Client(servers[0]) as client:
         sources = await _error(
             client, "search_sources", review_id=created["review_id"], sources=["x"]
         )
@@ -822,3 +833,89 @@ def test_direct_default_waits_are_30_and_60_seconds() -> None:
     after_start = len(deferred.slept)
     tools.search_status("r1")
     assert (after_start, len(deferred.slept)) == (30, 90)
+
+
+# ------------------------------------------------------------------ saved reviews
+
+
+def test_reviews_folder_follows_xdg_data_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", "/data/home")
+    assert mcp_server.reviews_folder() == Path("/data/home/sysrev-search/reviews")
+    monkeypatch.setenv("XDG_DATA_HOME", "")
+    expected = Path.home() / ".local" / "share" / "sysrev-search" / "reviews"
+    assert mcp_server.reviews_folder() == expected
+    monkeypatch.delenv("XDG_DATA_HOME")
+    assert mcp_server.reviews_folder() == expected
+
+
+def _saving_server(folder: Path, deferred: Deferred | None = None) -> MCPServer:
+    store = ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(folder))
+    searchers = {"pubmed": _pubmed, "openalex": _openalex, "europepmc": _failing}
+    sources = Sources(searchers, _chaser, _suggest)
+    if deferred is None:
+        return create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    return create_server(store, sources, submit=deferred.submit, sleep=deferred.sleep)
+
+
+@pytest.mark.anyio
+async def test_a_restarted_server_finds_and_continues_a_saved_review(tmp_path: Path) -> None:
+    embase = str(FIXTURES / "embase_2records.ris")
+    async with Client(_saving_server(tmp_path)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        await _call(client, "import_export", review_id="r1", path=embase, database="embase")
+        await _call(client, "chase_citations", review_id="r1", identifiers=["10.1/a"])
+        before = await _call(client, "deduplicate", review_id="r1", sample=0)
+    async with Client(_saving_server(tmp_path)) as client:  # a new server process
+        listed = await _call(client, "list_reviews")
+        after = await _call(client, "deduplicate", review_id="r1", sample=0)
+        report = (await _call(client, "prisma_report", review_id="r1"))["markdown"]
+    [entry] = listed["reviews"]
+    saved_at = datetime.fromisoformat(entry.pop("saved_at"))
+    assert entry == {"review_id": "r1", "title": "HIIT in T2D"}
+    assert saved_at.tzinfo is not None
+    assert abs((datetime.now(UTC) - saved_at).total_seconds()) < 60
+    assert after == before
+    assert after["identified"] == {"pubmed": 1, "openalex": 2, "embase": 2}
+    assert "Citation searching" in report
+
+
+@pytest.mark.anyio
+async def test_each_finished_source_is_saved_before_the_search_ends(tmp_path: Path) -> None:
+    deferred = Deferred(finish_after=1000)
+    async with Client(_saving_server(tmp_path, deferred)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1", wait_seconds=0)
+        saved_at_start = ReviewFiles(tmp_path).load("r1")
+        deferred.jobs.pop(0)()
+    saved_after_job = ReviewFiles(tmp_path).load("r1")
+    assert saved_at_start is not None
+    assert saved_after_job is not None
+    # Saved while pending, a search reloads as interrupted; once run, with its result.
+    assert {n: s.status.value for n, s in saved_at_start.searches.items()} == {
+        "pubmed": "failed",
+        "openalex": "failed",
+        "europepmc": "failed",
+    }
+    assert saved_after_job.searches["pubmed"].status.value == "done"
+
+
+@pytest.mark.anyio
+async def test_unreadable_saved_review_is_a_tool_error(tmp_path: Path) -> None:
+    (tmp_path / "r9").mkdir()
+    (tmp_path / "r9" / "review.json").write_text("{broken", encoding="utf-8")
+    async with Client(_saving_server(tmp_path)) as client:
+        broken = await _error(client, "deduplicate", review_id="r9")
+        unsafe = await _error(client, "deduplicate", review_id="../r9")
+    assert broken == (
+        f"Error executing tool deduplicate: {tmp_path / 'r9' / 'review.json'} is not a "
+        "readable review"
+    )
+    assert unsafe == "Error executing tool deduplicate: Invalid review_id '../r9'"
+
+
+@pytest.mark.anyio
+async def test_list_reviews_without_saved_reviews_is_empty() -> None:
+    async with Client(_server()) as client:
+        listed = await _call(client, "list_reviews")
+    assert listed == {"reviews": []}
