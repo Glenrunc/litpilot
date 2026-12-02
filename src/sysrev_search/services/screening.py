@@ -1,0 +1,179 @@
+"""Screening a review's records in two independent passes, then a resolver and an audit.
+
+The passes are blinded by construction: `pending` gives a reviewer the records it has not
+decided yet and never shows another reviewer's decisions. The resolver only gets the
+records the two passes disagree on; the human audit only gets a random sample of records
+that have a final verdict. Full-text screening covers the records included on title and
+abstract.
+
+A decision is stored under the key of one source record (e.g. "openalex:W123"), and a
+merged record carries the decisions of any of its source records, so decisions survive a
+new deduplication that regroups records.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+
+from sysrev_search.domain.dedup import MergedRecord
+from sysrev_search.domain.screening import (
+    Agreement,
+    Verdict,
+    agreement,
+    audit_sample,
+    final_verdicts,
+)
+from sysrev_search.services.review import Clock, Review, ScreeningDecision
+
+
+class Stage(StrEnum):
+    TITLE_ABSTRACT = "title_abstract"
+    FULL_TEXT = "full_text"
+
+
+class Reviewer(StrEnum):
+    FIRST = "first"
+    SECOND = "second"
+    RESOLVER = "resolver"
+    HUMAN = "human"
+
+
+class ScreeningError(ValueError):
+    """Raised for a decision on a record the reviewer may not decide on."""
+
+
+Entry = tuple[str, Verdict, str]  # record key, verdict, reason
+
+
+def _key(merged: MergedRecord) -> str:
+    return merged.members[0]
+
+
+def _verdicts(
+    review: Review, stage: Stage, reviewer: Reviewer, pool: Sequence[MergedRecord]
+) -> dict[str, Verdict]:
+    decisions = review.screening.get(stage, {}).get(reviewer, {})
+    found: dict[str, Verdict] = {}
+    for merged in pool:
+        decision = next((decisions[k] for k in merged.members if k in decisions), None)
+        if decision is not None:
+            found[_key(merged)] = decision.verdict
+    return found
+
+
+def _final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -> dict[str, Verdict]:
+    return final_verdicts(
+        _verdicts(review, stage, Reviewer.FIRST, pool),
+        _verdicts(review, stage, Reviewer.SECOND, pool),
+        _verdicts(review, stage, Reviewer.RESOLVER, pool),
+    )
+
+
+def _pool(review: Review, stage: Stage) -> list[MergedRecord]:
+    """Records to screen at a stage: all search and citation records on title and
+    abstract; those finally included on title and abstract for full text."""
+    records = list(review.deduplicate().records)
+    candidates = review.chase_candidates()
+    if candidates is not None:
+        records += candidates.records
+    if stage == Stage.TITLE_ABSTRACT:
+        return records
+    final = _final(review, Stage.TITLE_ABSTRACT, records)
+    return [m for m in records if final.get(_key(m)) == Verdict.INCLUDE]
+
+
+def _disagreements(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -> set[str]:
+    first = _verdicts(review, stage, Reviewer.FIRST, pool)
+    second = _verdicts(review, stage, Reviewer.SECOND, pool)
+    return set(agreement(first, second).disagreements)
+
+
+def _allowed(
+    review: Review, stage: Stage, reviewer: Reviewer, pool: Sequence[MergedRecord]
+) -> tuple[set[str], str | None]:
+    """Keys the reviewer may decide on, with the message for any other key."""
+    if reviewer == Reviewer.RESOLVER:
+        return _disagreements(review, stage, pool), "is not a disagreement between the passes"
+    if reviewer == Reviewer.HUMAN:
+        if stage not in review.audit:
+            raise ScreeningError("No audit sample yet: draw one first")
+        return set(review.audit[stage]), "is not in the audit sample"
+    return {_key(m) for m in pool}, None
+
+
+def pending(review: Review, stage: Stage, reviewer: Reviewer) -> list[MergedRecord]:
+    """Records the reviewer still has to decide on, in screening order."""
+    pool = _pool(review, stage)
+    allowed, _ = _allowed(review, stage, reviewer, pool)
+    done = _verdicts(review, stage, reviewer, pool)
+    return [m for m in pool if _key(m) in allowed and _key(m) not in done]
+
+
+def record_decisions(
+    review: Review, stage: Stage, reviewer: Reviewer, entries: Sequence[Entry], now: Clock
+) -> None:
+    """Store the reviewer's decisions; all are checked before any is stored."""
+    pool = _pool(review, stage)
+    by_member = {member: _key(m) for m in pool for member in m.members}
+    allowed, refusal = _allowed(review, stage, reviewer, pool)
+    resolved: list[tuple[str, Verdict, str]] = []
+    for key, verdict, reason in entries:
+        if key not in by_member:
+            raise ScreeningError(f"Unknown record {key!r} for {stage}")
+        if by_member[key] not in allowed:
+            raise ScreeningError(f"{key!r} {refusal}")
+        if not reason.strip():
+            raise ScreeningError("Give a reason for every decision")
+        resolved.append((key, verdict, reason.strip()))
+    decisions = review.screening.setdefault(stage, {}).setdefault(reviewer, {})
+    for key, verdict, reason in resolved:
+        decisions[key] = ScreeningDecision(verdict, reason, now())
+
+
+@dataclass(frozen=True)
+class ScreeningStatus:
+    records: int  # records to screen at this stage
+    decided: Mapping[str, int]  # records decided per reviewer
+    agreement: Agreement  # first versus second pass
+    unresolved: int  # disagreements without a resolver decision
+    included: int
+    excluded: int
+    undecided: int  # no final verdict yet
+    human: Agreement | None  # human audit versus final verdicts, once begun
+
+
+def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
+    pool = _pool(review, stage)
+    passes = {r: _verdicts(review, stage, r, pool) for r in Reviewer}
+    final = _final(review, stage, pool)
+    pair = agreement(passes[Reviewer.FIRST], passes[Reviewer.SECOND])
+    human = passes[Reviewer.HUMAN]
+    included_count = sum(1 for v in final.values() if v == Verdict.INCLUDE)
+    return ScreeningStatus(
+        records=len(pool),
+        decided={r.value: len(v) for r, v in passes.items() if r != Reviewer.HUMAN},
+        agreement=pair,
+        unresolved=len(set(pair.disagreements) - set(passes[Reviewer.RESOLVER])),
+        included=included_count,
+        excluded=len(final) - included_count,
+        undecided=len(pool) - len(final),
+        human=agreement(final, human) if human else None,
+    )
+
+
+def draw_audit(review: Review, stage: Stage, size: int) -> list[str]:
+    """A reproducible random sample of records with a final verdict, for a human audit;
+    it replaces any earlier sample of the stage."""
+    final = _final(review, stage, _pool(review, stage))
+    if not final:
+        raise ScreeningError("No record has a final verdict yet: finish both passes first")
+    sample = audit_sample(final, size, seed=f"{review.id}:{stage}")
+    review.audit[stage] = sample
+    return sample
+
+
+def included(review: Review, stage: Stage) -> list[MergedRecord]:
+    """Records whose final verdict at this stage is include, in screening order."""
+    pool = _pool(review, stage)
+    final = _final(review, stage, pool)
+    return [m for m in pool if final.get(_key(m)) == Verdict.INCLUDE]

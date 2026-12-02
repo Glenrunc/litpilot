@@ -18,12 +18,14 @@ from typing import Any
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.record import Record
+from sysrev_search.domain.screening import Verdict
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.review import (
     CitationSearch,
     ImportedFile,
     Review,
     ReviewSummary,
+    ScreeningDecision,
     SearchStatus,
     SourceSearch,
 )
@@ -117,6 +119,36 @@ def _to_dict(review: Review) -> dict[str, Any]:
             "error": chase.error,
             "finished_at": _time(chase.finished_at),
         },
+        "screening": {
+            stage: {
+                reviewer: {
+                    key: {
+                        "verdict": d.verdict.value,
+                        "reason": d.reason,
+                        "decided_at": _time(d.decided_at),
+                    }
+                    for key, d in decisions.items()
+                }
+                for reviewer, decisions in reviewers.items()
+            }
+            for stage, reviewers in review.screening.items()
+        },
+        "audit": review.audit,
+    }
+
+
+def _screening(data: dict[str, Any]) -> dict[str, dict[str, dict[str, ScreeningDecision]]]:
+    return {
+        stage: {
+            reviewer: {
+                key: ScreeningDecision(
+                    Verdict(d["verdict"]), d["reason"], datetime.fromisoformat(d["decided_at"])
+                )
+                for key, d in decisions.items()
+            }
+            for reviewer, decisions in reviewers.items()
+        }
+        for stage, reviewers in data.items()
     }
 
 
@@ -161,6 +193,8 @@ def _from_dict(data: dict[str, Any]) -> Review:
         ],
         imported_records=list(_records(data["imported_records"])),
         chase=_chase(data["chase"]),
+        screening=_screening(data.get("screening", {})),  # absent before screening existed
+        audit=data.get("audit", {}),
     )
 
 

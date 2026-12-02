@@ -18,6 +18,7 @@ from sysrev_search.domain.importers import ImportFormatError, detect_format, par
 from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
+from sysrev_search.domain.screening import Verdict
 from sysrev_search.domain.sources import SourceError, SourceResult
 
 Searcher = Callable[[Protocol], SourceResult]
@@ -84,6 +85,13 @@ class ImportedFile:
     imported_at: datetime
 
 
+@dataclass(frozen=True)
+class ScreeningDecision:
+    verdict: Verdict
+    reason: str
+    decided_at: datetime
+
+
 @dataclass
 class Review:
     id: str
@@ -92,6 +100,9 @@ class Review:
     imports: list[ImportedFile] = field(default_factory=list)
     imported_records: list[Record] = field(default_factory=list)
     chase: CitationSearch | None = None
+    # stage -> reviewer -> record key -> decision (see services.screening)
+    screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(default_factory=dict)
+    audit: dict[str, list[str]] = field(default_factory=dict)  # stage -> sampled record keys
 
     @property
     def searching(self) -> bool:

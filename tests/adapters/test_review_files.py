@@ -9,12 +9,14 @@ from sysrev_search.adapters.review_files import ReviewFileError, ReviewFiles
 from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
 from sysrev_search.domain.record import Record
+from sysrev_search.domain.screening import Verdict
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.review import (
     CitationSearch,
     ImportedFile,
     Review,
     ReviewSummary,
+    ScreeningDecision,
     SearchStatus,
     SourceSearch,
 )
@@ -68,6 +70,13 @@ def _review(review_id: str = "abc123def456") -> Review:
         imports=[ImportedFile("embase.ris", "embase", "ris", 1, DAY)],
         imported_records=[SPARSE],
         chase=CitationSearch(seeds, SearchStatus.DONE, chase, finished_at=DAY),
+        screening={
+            "title_abstract": {
+                "first": {"openalex:W1": ScreeningDecision(Verdict.INCLUDE, "on topic", DAY)},
+                "second": {"openalex:W1": ScreeningDecision(Verdict.EXCLUDE, "no LLM", DAY)},
+            }
+        },
+        audit={"title_abstract": ["openalex:W1"]},
     )
 
 
@@ -164,3 +173,15 @@ def test_list_ignores_a_folder_missing_either_file(tmp_path: Path) -> None:
         files.save(Review(id=name, protocol=PROTOCOL))
         (tmp_path / name / missing).unlink()
     assert [s.id for s in files.summaries()] == ["ok"]
+
+
+def test_review_saved_before_screening_existed_loads_with_none(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(Review(id="r1", protocol=PROTOCOL))
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["screening"], data["audit"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert (loaded.screening, loaded.audit) == ({}, {})
