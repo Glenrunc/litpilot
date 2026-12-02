@@ -16,6 +16,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "mcp>=2.3.0",
     "pylatexenc>=2.10,<3",
+    "pypdf>=7.0.1,<8",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
     "rapidfuzz>=3.14.6",

@@ -1,0 +1,215 @@
+import hashlib
+from collections.abc import Callable
+
+import httpx
+import pytest
+from pdf_maker import make_pdf
+
+from sysrev_search.adapters.full_text import (
+    MAX_PDF_BYTES,
+    FullText,
+    FullTextError,
+    FullTextFetcher,
+    extract_text,
+)
+from sysrev_search.adapters.http import USER_AGENT, Throttle
+from sysrev_search.domain.record import Record
+
+PDF = make_pdf([["Redacting customer data", "before prompting."], ["Second page."]])
+WORK = {
+    "best_oa_location": {"pdf_url": "https://journal.test/a.pdf", "is_oa": True},
+    "locations": [
+        {"pdf_url": "https://journal.test/a.pdf", "is_oa": True},
+        {"pdf_url": "https://repo.test/b.pdf", "is_oa": True},
+        {"pdf_url": "https://paywall.test/c.pdf", "is_oa": False},
+        {"pdf_url": None, "is_oa": True},
+    ],
+}
+
+
+def _record(doi: str | None = "10.1/a") -> Record:
+    return Record("openalex", "W1", "A title", doi=doi)
+
+
+Handler = Callable[[httpx.Request], httpx.Response]
+
+
+def _fetcher(
+    openalex: Handler, web: Handler, api_key: str | None = None
+) -> tuple[FullTextFetcher, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def wrap(handler: Handler) -> Handler:
+        def inner(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return handler(request)
+
+        return inner
+
+    fetcher = FullTextFetcher(
+        openalex=httpx.Client(transport=httpx.MockTransport(wrap(openalex))),
+        web=httpx.Client(transport=httpx.MockTransport(wrap(web))),
+        throttle=Throttle(0, sleep=lambda _: None),
+        api_key=api_key,
+    )
+    return fetcher, seen
+
+
+def _pdf(_: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, content=PDF, headers={"content-type": "application/pdf"})
+
+
+def test_open_access_pdf_is_found_through_openalex_and_read() -> None:
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
+    result = fetcher.fetch(_record())
+    assert result == FullText(
+        url="https://journal.test/a.pdf",
+        sha256=hashlib.sha256(PDF).hexdigest(),
+        pages=2,
+        text="Redacting customer data\nbefore prompting.\n\nSecond page.",
+    )
+    assert str(seen[0].url) == (
+        "https://api.openalex.org/works/doi:10.1/a?select=best_oa_location%2Clocations"
+    )
+
+
+def test_the_openalex_key_never_reaches_publishers() -> None:
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf, api_key="secret")
+    fetcher.fetch(_record())
+    lookup, download = seen
+    assert lookup.headers["Authorization"] == "Bearer secret"
+    assert "Authorization" not in download.headers
+    assert "secret" not in str(lookup.url)
+
+
+def test_next_link_is_tried_when_one_is_not_a_pdf() -> None:
+    def web(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "journal.test":
+            return httpx.Response(200, text="<html>Just a moment...</html>")
+        return _pdf(request)
+
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), web)
+    assert fetcher.fetch(_record()).url == "https://repo.test/b.pdf"
+    assert [r.url.host for r in seen[1:]] == ["journal.test", "repo.test"]  # no paywall link
+
+
+def test_arxiv_doi_uses_the_arxiv_pdf_even_unknown_to_openalex() -> None:
+    fetcher, seen = _fetcher(lambda _: httpx.Response(404, json={"error": "not found"}), _pdf)
+    result = fetcher.fetch(_record("10.48550/arxiv.2307.06464"))
+    assert result.url == "https://arxiv.org/pdf/2307.06464"
+    assert len(seen) == 2
+
+
+def test_every_failure_is_reported_with_its_link() -> None:
+    def web(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "journal.test":
+            return httpx.Response(200, text="<html/>", headers={"content-type": "text/html"})
+        return httpx.Response(403)
+
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=WORK), web)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_record())
+    assert str(exc_info.value) == (
+        "https://journal.test/a.pdf: not a PDF (text/html); https://repo.test/b.pdf: HTTP 403"
+    )
+
+
+@pytest.mark.parametrize(
+    ("work", "doi", "message"),
+    [
+        ({"best_oa_location": None, "locations": []}, "10.1/a", "no open-access PDF found"),
+        (WORK, None, "no DOI: cannot look for a full text"),
+    ],
+)
+def test_nothing_to_download(work: dict, doi: str | None, message: str) -> None:
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=work), _pdf)
+    with pytest.raises(FullTextError, match=f"^{message}$"):
+        fetcher.fetch(_record(doi))
+
+
+def test_openalex_failure_other_than_not_found_is_reported() -> None:
+    fetcher, _ = _fetcher(lambda _: httpx.Response(400, text="bad doi"), _pdf)
+    with pytest.raises(FullTextError, match=r"^full text: HTTP 400: bad doi$"):
+        fetcher.fetch(_record())
+
+
+def test_oversized_pdf_is_refused() -> None:
+    def web(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"%PDF" + b"0" * MAX_PDF_BYTES)
+
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=WORK), web)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_record())
+    assert "https://journal.test/a.pdf: larger than 40 MB" in str(exc_info.value)
+
+
+def test_extract_text_refuses_pdfs_without_text_and_broken_files() -> None:
+    with pytest.raises(FullTextError, match=r"^no extractable text \(scanned PDF\?\)$"):
+        extract_text(make_pdf([[]]))
+    with pytest.raises(FullTextError, match=r"^unreadable PDF"):
+        extract_text(b"%PDF-1.4 broken")
+    assert extract_text(PDF) == ("Redacting customer data\nbefore prompting.\n\nSecond page.", 2)
+
+
+def test_max_pdf_size_is_40_mb() -> None:
+    assert MAX_PDF_BYTES == 40 * 1024 * 1024
+
+
+def test_best_location_alone_is_used() -> None:
+    work = {"best_oa_location": {"pdf_url": "https://best.test/x.pdf", "is_oa": True}}
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=work), _pdf)
+    assert fetcher.fetch(_record()).url == "https://best.test/x.pdf"
+
+
+def test_download_follows_redirects_sends_user_agent_and_joins_chunks() -> None:
+    def web(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"  # before the redirect too: a 302 turns into GET
+        if request.url.path == "/a.pdf":
+            return httpx.Response(302, headers={"location": "https://journal.test/real.pdf"})
+        assert request.headers["User-Agent"] == USER_AGENT
+        return httpx.Response(200, content=iter([PDF[:100], PDF[100:]]))
+
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), web)
+    result = fetcher.fetch(_record())
+    assert result.sha256 == hashlib.sha256(PDF).hexdigest()
+    assert [r.url.path for r in seen[1:]] == ["/a.pdf", "/real.pdf"]
+
+
+def test_a_pdf_of_exactly_40_mb_is_accepted_then_read() -> None:
+    def web(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"%PDF" + b"0" * (MAX_PDF_BYTES - 4))
+
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=WORK), web)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_record())
+    assert "larger than 40 MB" not in str(exc_info.value)
+    assert "https://journal.test/a.pdf: unreadable PDF" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("headers", "kind"),
+    [({"content-type": "text/html; charset=utf-8"}, "text/html"), ({}, "unknown type")],
+)
+def test_content_type_named_in_the_failure(headers: dict[str, str], kind: str) -> None:
+    work = {"best_oa_location": {"pdf_url": "https://x.test/a", "is_oa": True}}
+
+    def web(_: httpx.Request) -> httpx.Response:
+        response = httpx.Response(200, content=b"<html/>")
+        response.headers.clear()
+        response.headers.update(headers)
+        return response
+
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=work), web)
+    with pytest.raises(FullTextError, match=rf"^https://x.test/a: not a PDF \({kind}\)$"):
+        fetcher.fetch(_record())
+
+
+def test_network_error_is_reported() -> None:
+    work = {"best_oa_location": {"pdf_url": "https://x.test/a", "is_oa": True}}
+
+    def web(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=work), web)
+    with pytest.raises(FullTextError, match=r"^https://x.test/a: network error: refused$"):
+        fetcher.fetch(_record())
