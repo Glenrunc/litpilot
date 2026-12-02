@@ -698,7 +698,7 @@ async def test_suggest_terms_errors_are_tool_errors() -> None:
 
 
 class Deferred:
-    """Holds submitted jobs; each sleep runs the oldest one, like time passing."""
+    """Holds submitted jobs; after `finish_after` sleeps, they all run, like time passing."""
 
     def __init__(self, finish_after: int = 1) -> None:
         self.jobs: list[Callable[[], None]] = []
@@ -710,8 +710,9 @@ class Deferred:
 
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
-        if len(self.slept) >= self.finish_after and self.jobs:
-            self.jobs.pop(0)()
+        if len(self.slept) >= self.finish_after:
+            while self.jobs:
+                self.jobs.pop(0)()
 
 
 def _deferred_server(deferred: Deferred) -> MCPServer:

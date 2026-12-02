@@ -217,23 +217,28 @@ def _attempt[T](name: str, job: Callable[[], T]) -> tuple[T | None, str | None]:
 def start_search(
     review: Review, searchers: Mapping[str, Searcher], submit: Submit, now: Clock = utc_now
 ) -> None:
-    """Search the given sources in the background; one failing source does not stop the
-    others. Results of sources not given are kept, so a failed source can be rerun alone."""
+    """Search the given sources in the background, in parallel; one failing source does
+    not stop the others. Results of sources not given are kept, so a failed source can be
+    rerun alone."""
     if review.searching:
         return
     searches = {name: SourceSearch() for name in searchers}
     review.searches = {**review.searches, **searches}
     protocol = review.protocol
 
-    def run() -> None:
-        for name, searcher in searchers.items():
-            search = searches[name]
+    def job(name: str, searcher: Searcher, search: SourceSearch) -> Callable[[], None]:
+        def run() -> None:
             search.status = SearchStatus.RUNNING
-            search.result, search.error = _attempt(name, lambda s=searcher: s(protocol))
+            search.result, search.error = _attempt(name, lambda: searcher(protocol))
             search.finished_at = now()
             search.status = SearchStatus.FAILED if search.error else SearchStatus.DONE
 
-    submit(run)
+        return run
+
+    # One job per source: each source has its own host and rate limit, so they can run
+    # at the same time and the search takes as long as the slowest source.
+    for name, searcher in searchers.items():
+        submit(job(name, searcher, searches[name]))
 
 
 class NoSeedsError(ValueError):

@@ -167,6 +167,23 @@ def test_search_status_is_running_while_the_searcher_works() -> None:
     assert observed == [SearchStatus.RUNNING]
 
 
+def test_each_source_is_its_own_job_so_sources_run_in_parallel() -> None:
+    jobs: list[Callable[[], None]] = []
+    review = _review()
+    searchers = {"a": lambda _: _result("a", "1"), "b": lambda _: _result("b", "2")}
+    start_search(review, searchers, jobs.append)
+    assert len(jobs) == 2
+    jobs[1]()
+    assert {n: s.status for n, s in review.searches.items()} == {
+        "a": SearchStatus.PENDING,
+        "b": SearchStatus.DONE,
+    }
+    assert review.searching is True
+    jobs[0]()
+    assert [r.key for r in review.records()] == ["a:1", "b:2"]
+    assert review.searching is False
+
+
 def test_search_already_running_is_not_restarted() -> None:
     jobs: list[Callable[[], None]] = []
     review = _review()
