@@ -255,17 +255,25 @@ def test_arxiv_open_year_ranges() -> None:
 
 # ------------------------------------------------------------- Semantic Scholar
 # Checked live (December 2026): '+' AND, '|' OR, quoted phrases, trailing '*' and
-# parentheses work; '*' inside a phrase finds almost nothing ("type 2 diabet*": 90).
+# parentheses work; '*' inside a phrase finds almost nothing ("physical therap*": 1, also
+# with proximity ~0 or ~1), but phrases are stemmed: "code assistant" and "code assistants"
+# both find 671 papers, where (code + assistant*) finds 4,553.
+
+S2_PHRASE_NOTE = (
+    "Semantic Scholar cannot truncate inside a phrase: 'physical activit*' searched as the "
+    "phrase \"physical activit\" with its stemmed forms (plurals, verb forms); if 'activit' "
+    "is not a whole word, add the full word forms you need"
+)
 
 
 def test_semantic_scholar_full() -> None:
     limits = Limits(year_from=2010, year_to=2024, languages=("english",))
     query = build_semantic_scholar(_protocol(limits))
-    assert query.query == '("type 2 diabetes" | T2DM) + (exercise | (physical + activit*))'
+    assert query.query == '("type 2 diabetes" | T2DM) + (exercise | "physical activit")'
     assert query.year == "2010-2024"
     assert query.notes == (
         "type 2 diabetes: MeSH/Emtree headings not used in Semantic Scholar (free text only)",
-        PHRASE_NOTE,
+        S2_PHRASE_NOTE,
         "Language limit not applied: Semantic Scholar has no language filter",
     )
 
@@ -275,7 +283,16 @@ def test_semantic_scholar_open_year_ranges_and_no_limits() -> None:
     until = build_semantic_scholar(_protocol(Limits(year_to=2020), EXERCISE))
     none = build_semantic_scholar(_protocol(None, EXERCISE))
     assert (since.year, until.year, none.year) == ("2023-", "-2020", None)
-    assert none.notes == (PHRASE_NOTE,)
+    assert none.notes == (S2_PHRASE_NOTE,)
+
+
+def test_semantic_scholar_truncated_phrase_of_whole_words_relies_on_stemming() -> None:
+    concept = Concept(
+        element="Population", label="p", free_text=("code assistant*", "AI-assisted program*")
+    )
+    query = build_semantic_scholar(_protocol(None, concept))
+    assert query.query == '("code assistant" | "AI-assisted program")'
+    assert len(query.notes) == 2
 
 
 def test_semantic_scholar_hyphenated_word_is_quoted() -> None:
@@ -291,4 +308,18 @@ def test_arxiv_truncated_hyphenated_word_is_not_quoted() -> None:
     query = build_arxiv(_protocol(None, concept))
     assert query.search_query == (
         "(ti:non-insulin* OR abs:non-insulin* OR ti:non-insulin OR abs:non-insulin)"
+    )
+
+
+def test_semantic_scholar_note_names_the_last_word_as_root() -> None:
+    concept = Concept(
+        element="Population", label="p", free_text=("low molecular weight heparin*", "pdf LaTeX*")
+    )
+    query = build_semantic_scholar(_protocol(None, concept))
+    assert query.query == '("low molecular weight heparin" | "pdf LaTeX")'
+    assert query.notes[0] == (
+        "Semantic Scholar cannot truncate inside a phrase: 'low molecular weight heparin*' "
+        'searched as the phrase "low molecular weight heparin" with its stemmed forms '
+        "(plurals, verb forms); if 'heparin' is not a whole word, add the full word forms "
+        "you need"
     )

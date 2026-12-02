@@ -31,9 +31,14 @@ sent both with and without its '*', and '*' is dropped from phrases (arXiv ignor
 there or matches nothing). Notes ask the user to add full word forms.
 
 Semantic Scholar's bulk search (checked December 2026) matches title and abstract, with
-'+' (AND), '|' (OR), quoted phrases, trailing '*' and parentheses. Like OpenAlex, it
-cannot truncate inside a phrase ("type 2 diabet*" finds 90 papers). Unquoted hyphenated
-words are split, so they are quoted.
+'+' (AND), '|' (OR), quoted phrases, trailing '*' and parentheses. It cannot truncate
+inside a phrase ("physical therap*" finds 1 paper, also with proximity ~0 or ~1), but it
+stems phrases: "code assistant" and "code assistants" both find 671 papers. A truncated
+phrase is therefore sent as the phrase without '*', which keeps plurals and verb forms; the
+former translation (code + assistant*), both words anywhere, found 4,553. A root that is
+not a whole word ("physical therap*") then finds almost nothing, so a note asks for the
+full word forms; the other sources still truncate. Unquoted hyphenated words are split, so
+they are quoted.
 """
 
 import re
@@ -272,10 +277,19 @@ def build_arxiv(protocol: Protocol) -> ArxivQuery:
 # ------------------------------------------------------------- Semantic Scholar
 
 
+_S2_PHRASE_NOTE = (
+    "Semantic Scholar cannot truncate inside a phrase: {term!r} searched as the phrase "
+    '"{phrase}" with its stemmed forms (plurals, verb forms); if {root!r} is not a whole '
+    "word, add the full word forms you need"
+)
+
+
 def _semantic_scholar_term(term: str, notes: list[str]) -> str:
     if " " in term and "*" in term:
-        notes.append(_PHRASE_NOTE.format(term=term))
-        return "(" + " + ".join(term.split()) + ")"
+        phrase = term.rstrip("*")
+        root = phrase.rsplit(" ", 1)[-1]
+        notes.append(_S2_PHRASE_NOTE.format(term=term, phrase=phrase, root=root))
+        return f'"{phrase}"'
     if " " in term or ("-" in term and "*" not in term):
         return f'"{term}"'
     return term
