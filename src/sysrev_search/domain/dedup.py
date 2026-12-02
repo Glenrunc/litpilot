@@ -4,9 +4,12 @@ Records are grouped in three passes: same DOI, same PMID, then near-identical ti
 The rules are deliberately conservative, because merging two different studies loses
 one of them from the review, while a missed duplicate is still caught at screening:
 
-- two records with different DOIs (or different PMIDs) are never merged;
+- two records with different DOIs (or different PMIDs) are never merged, except an
+  arXiv preprint (DOI 10.48550/arxiv.*) with its published version; the merged record
+  keeps the published version, and volume and pages are not compared for a preprint;
 - titles must be at least 30 characters once normalised and score >= 95/100;
-- years may differ by at most one (online-first versus print);
+- years may differ by at most one (online-first versus print, or a preprint published
+  the next year; one published later stays a duplicate to remove at screening);
 - volume and start page must agree when both records have them;
 - first-author surnames must be similar when both records have authors;
 - an erratum, correction, retraction, comment or reply is never merged with an
@@ -32,6 +35,22 @@ _NOTICE_WORDS = frozenset(
 )
 _FILLABLE = ("authors", "year", "journal", "volume", "issue", "pages", "doi", "pmid")
 _FILLABLE += ("abstract", "keywords")
+ARXIV_DOI_PREFIX = "10.48550/arxiv."
+
+
+def is_preprint(record: Record) -> bool:
+    return record.doi is not None and record.doi.startswith(ARXIV_DOI_PREFIX)
+
+
+def _conflict(a: set[str], b: set[str]) -> bool:
+    """Different DOIs conflict, except an arXiv DOI against a publisher's DOI: two
+    preprints, or two published versions, still never merge."""
+    for preprint in (True, False):
+        ids_a = {d for d in a if d.startswith(ARXIV_DOI_PREFIX) == preprint}
+        ids_b = {d for d in b if d.startswith(ARXIV_DOI_PREFIX) == preprint}
+        if ids_a and ids_b and ids_a != ids_b:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -90,9 +109,10 @@ class _Groups:
         ra, rb = self.find(a), self.find(b)
         if ra == rb:
             return
-        for ids in (self._dois, self._pmids):
-            if ids[ra] and ids[rb] and ids[ra] != ids[rb]:
-                return
+        if _conflict(self._dois[ra], self._dois[rb]):
+            return
+        if self._pmids[ra] and self._pmids[rb] and self._pmids[ra] != self._pmids[rb]:
+            return
         if reason == "title" and not self._all_compatible(ra, rb):
             return
         low, high = min(ra, rb), max(ra, rb)
@@ -122,11 +142,17 @@ def _is_notice(folded_title: str) -> bool:
 def _compatible(a: Record, b: Record) -> bool:
     if _is_notice(fold(a.title)) != _is_notice(fold(b.title)):
         return False
+    if is_preprint(a) != is_preprint(b):  # a preprint has no volume or pages to compare
+        return _same_first_author(a, b)
     if a.volume and b.volume and fold(a.volume) != fold(b.volume):
         return False
     page_a, page_b = first_page(a.pages), first_page(b.pages)
     if page_a and page_b and page_a != page_b:
         return False
+    return _same_first_author(a, b)
+
+
+def _same_first_author(a: Record, b: Record) -> bool:
     name_a, name_b = first_author_surname(a.authors), first_author_surname(b.authors)
     return not (name_a and name_b and fuzz.ratio(name_a, name_b) < SURNAME_THRESHOLD)
 
@@ -155,7 +181,8 @@ def _completeness(record: Record) -> int:
 
 
 def _merge(members: list[Record]) -> Record:
-    primary = max(members, key=_completeness)  # first of the most complete, in input order
+    # A published version before a preprint, then the most complete; ties: input order.
+    primary = max(members, key=lambda r: (not is_preprint(r), _completeness(r)))
     filled = {
         name: next((v for m in members if (v := getattr(m, name))), getattr(primary, name))
         for name in _FILLABLE

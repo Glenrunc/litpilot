@@ -148,7 +148,9 @@ def _dedup_text(report: SearchReport) -> str:
         "exact DOI, then exact PMID, then near-identical title (similarity of at least 95/100) "
         "with publication years at most one year apart and matching volume, first page and "
         "first-author surname when both records have them. Records with different DOIs or "
-        f"PMIDs were never merged. {report.duplicates_removed} duplicates were removed, "
+        "PMIDs were never merged, except an arXiv preprint with its published version (no "
+        "volume or page check for the preprint; the published version is kept). "
+        f"{report.duplicates_removed} duplicates were removed, "
         f"leaving {report.to_screen} records to screen; the merge log is available from the "
         "tool."
     )

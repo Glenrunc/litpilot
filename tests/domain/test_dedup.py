@@ -1,5 +1,6 @@
 import dataclasses
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -293,3 +294,65 @@ def test_merge_of_untitled_records_keeps_empty_title() -> None:
     records = [_rec("1", title="", doi="10.1/a"), _rec("2", title="", doi="10.1/a")]
     [merged] = deduplicate(records).records
     assert merged.record.title == ""
+
+
+# ------------------------------------------------- arXiv preprints and published versions
+
+PREPRINT: dict[str, Any] = {
+    "doi": "10.48550/arxiv.2307.06464",
+    "journal": "arXiv",
+    "year": 2023,
+    "authors": ("Syriani, Eugene",),
+    "abstract": "Preprint abstract.",
+    "keywords": ("cs.SE",),
+}
+PUBLISHED: dict[str, Any] = {
+    "doi": "10.1016/j.example.2024.101",
+    "journal": "Journal of Systems and Software",
+    "year": 2024,
+    "volume": "210",
+    "pages": "101-115",
+    "authors": ("Syriani, E",),
+}
+
+
+def test_arxiv_preprint_merges_with_its_published_version() -> None:
+    result = deduplicate([_rec("a1", source="arxiv", **PREPRINT), _rec("p1", **PUBLISHED)])
+    [merged] = result.records
+    assert (merged.members, merged.reasons) == (("arxiv:a1", "db:p1"), ("title",))
+    # The published version wins even though the preprint record is more complete.
+    assert (merged.record.doi, merged.record.journal, merged.record.volume) == (
+        "10.1016/j.example.2024.101",
+        "Journal of Systems and Software",
+        "210",
+    )
+    assert merged.record.abstract == "Preprint abstract."  # still filled from the preprint
+
+
+def test_dblp_corr_volume_does_not_block_the_merge() -> None:
+    corr = {**PREPRINT, "journal": "CoRR", "volume": "abs/2307.06464", "pages": "1-20"}
+    assert _groups([_rec("c1", **corr), _rec("p1", **PUBLISHED)]) == [("db:c1", "db:p1")]
+
+
+def test_two_different_arxiv_preprints_are_never_merged() -> None:
+    other = {**PREPRINT, "doi": "10.48550/arxiv.2401.00001"}
+    assert _groups([_rec("a1", **PREPRINT), _rec("a2", **other)]) == [("db:a1",), ("db:a2",)]
+
+
+def test_preprint_cannot_bridge_two_different_published_dois() -> None:
+    journal = {**PUBLISHED, "doi": "10.1145/0000001.0000002"}
+    records = [_rec("p1", **PUBLISHED), _rec("a1", **PREPRINT), _rec("p2", **journal)]
+    assert _groups(records) == [("db:p1", "db:a1"), ("db:p2",)]
+
+
+def test_preprint_published_two_years_later_is_left_for_screening() -> None:
+    later = {**PUBLISHED, "year": 2025}
+    assert _groups([_rec("a1", **PREPRINT), _rec("p1", **later)]) == [("db:a1",), ("db:p1",)]
+
+
+def test_preprint_still_needs_a_matching_first_author() -> None:
+    other_author = {**PUBLISHED, "authors": ("Kowalczyk, Zofia",)}
+    assert _groups([_rec("a1", **PREPRINT), _rec("p1", **other_author)]) == [
+        ("db:a1",),
+        ("db:p1",),
+    ]
