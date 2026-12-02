@@ -119,7 +119,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_sixteen_tools_with_instructions() -> None:
+async def test_lists_the_seventeen_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -139,6 +139,7 @@ async def test_lists_the_sixteen_tools_with_instructions() -> None:
         "screening_status",
         "screening_audit",
         "run_screening_pass",
+        "retrieve_full_texts",
         "prisma_report",
         "check_known_studies",
     ]
@@ -1094,6 +1095,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         "excluded": 0,
         "undecided": 2,
         "human": None,
+        "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
         "runs": {},
     }
 
@@ -1196,6 +1198,9 @@ class _Judge:
             }
             for i in ids
         ]
+        if "quote" in schema["properties"]["decisions"]["items"]["properties"]:
+            for row in rows:
+                row["quote"] = "interval training lowered HbA1c"
         return _Answer({"decisions": rows}, self.model or "default-model", 0.25)
 
 
@@ -1307,31 +1312,18 @@ def _twenty_one(protocol: Protocol) -> SourceResult:
     return SourceResult("db", "Q", 21, result.records[:21])
 
 
-def test_direct_pass_batches_twenty_by_default() -> None:
-    # 21 records: two batches of at most 20, one batch of at most 50.
-    def run_with(batch_size: int | None) -> int:
-        prompts: list[str] = []
-        tools = mcp_server.ReviewTools(
-            ReviewStore(new_id=lambda: "r1"),
-            Sources(
-                {"db": _twenty_one},
-                _chaser,
-                _suggest,
-                judge=lambda model: _Judge(model, prompts),
-            ),
-            submit=_run_now,
-        )
-        tools.create_review(
-            "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
-        )
-        tools.search_sources("r1")
-        if batch_size is None:
-            tools.run_screening_pass("r1", "first", CRITERIA)
-        else:
-            tools.run_screening_pass("r1", "first", CRITERIA, batch_size=batch_size)
-        return len(prompts)
-
-    assert (run_with(None), run_with(50)) == (2, 1)
+def test_direct_pass_batches_twenty_records() -> None:
+    # 21 records: two title/abstract batches of at most 20.
+    prompts: list[str] = []
+    tools = mcp_server.ReviewTools(
+        ReviewStore(new_id=lambda: "r1"),
+        Sources({"db": _twenty_one}, _chaser, _suggest, judge=lambda m: _Judge(m, prompts)),
+        submit=_run_now,
+    )
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    tools.search_sources("r1")
+    tools.run_screening_pass("r1", "first", CRITERIA)
+    assert len(prompts) == 2
 
 
 @pytest.mark.anyio
@@ -1345,3 +1337,112 @@ async def test_default_models_differ_between_passes() -> None:
                 client, "run_screening_pass", review_id="r1", reviewer=reviewer, criteria=CRITERIA
             )
     assert models == ["opus", "sonnet", "opus"]
+
+
+# ------------------------------------------------------------------------ full texts
+
+
+@dataclass(frozen=True)
+class _Found:
+    url: str
+    sha256: str
+    pages: int
+    text: str
+
+
+class _Finder:
+    def fetch(self, record: Record) -> _Found:
+        if record.doi == "10.1/a":
+            text = "In 40 adults, high-intensity interval training lowered HbA1c by 0.6%."
+            return _Found("https://oa.test/a.pdf", "cd" * 32, 8, text)
+        raise RuntimeError("no open-access PDF found")
+
+
+def _full_text_server(finder: _Finder | None = None) -> MCPServer:
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex}
+    sources = Sources(searchers, _chaser, _suggest, judge=lambda m: _Judge(m, []), finder=finder)
+    return create_server(store, sources, now=lambda: NOON, submit=_run_now)
+
+
+@pytest.mark.anyio
+async def test_full_texts_are_retrieved_then_screened_with_a_checked_quote(
+    tmp_path: Path,
+) -> None:
+    async with Client(_full_text_server(_Finder())) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        retrieved = await _call(client, "retrieve_full_texts", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _call(
+                client,
+                "run_screening_pass",
+                review_id="r1",
+                reviewer=reviewer,
+                criteria=CRITERIA,
+                stage="full_text",
+            )
+        status = await _call(client, "screening_status", review_id="r1", stage="full_text")
+        exported = await _call(
+            client,
+            "export_records",
+            review_id="r1",
+            path=str(tmp_path / "included.ris"),
+            which="included_full_text",
+        )
+    assert retrieved == {
+        "running": False,
+        "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 1, "pending": 0},
+        "not_retrieved": {"openalex:W2": "no open-access PDF found"},
+    }
+    assert status["full_texts"] == retrieved["full_texts"]
+    assert (status["records"], status["included"], status["undecided"]) == (2, 1, 1)
+    assert status["runs"]["first"]["decided"] == 1  # openalex:W2 has no full text
+    assert exported["records"] == 1
+
+
+@pytest.mark.anyio
+async def test_full_text_refusals_are_tool_errors() -> None:
+    async with Client(_full_text_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        no_finder = await _error(client, "retrieve_full_texts", review_id="r1")
+    async with Client(_full_text_server(_Finder())) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        too_early = await _call(
+            client,
+            "run_screening_pass",
+            review_id="r1",
+            reviewer="first",
+            criteria=CRITERIA,
+            stage="full_text",
+        )
+        status = await _call(client, "screening_status", review_id="r1", stage="full_text")
+    assert no_finder == (
+        "Error executing tool retrieve_full_texts: No full-text finder is configured on this server"
+    )
+    assert too_early["started"] is True  # nothing to judge yet: the pass ends at once
+    assert status["runs"]["first"]["decided"] == 0
+
+
+@pytest.mark.anyio
+async def test_full_text_retrieval_runs_in_background_and_is_not_started_twice() -> None:
+    deferred = Deferred(finish_after=2)
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, finder=_Finder())
+    server = create_server(store, sources, submit=deferred.submit, sleep=deferred.sleep)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1", wait_seconds=0)
+        deferred.jobs.pop(0)()
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include"})
+        started = await _call(client, "retrieve_full_texts", review_id="r1", wait_seconds=0)
+        again = await _call(client, "retrieve_full_texts", review_id="r1", wait_seconds=0)
+        jobs_queued = len(deferred.jobs)
+        done = await _call(client, "retrieve_full_texts", review_id="r1", wait_seconds=10)
+    assert (started["running"], again["running"], jobs_queued) == (True, True, 1)
+    assert done["running"] is False
+    assert done["full_texts"]["retrieved"] == 1

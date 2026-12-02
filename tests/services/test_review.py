@@ -235,6 +235,7 @@ class MemoryArchive:
     def __init__(self) -> None:
         self.saved: dict[str, Review] = {}
         self.saves = 0
+        self.texts: dict[tuple[str, str], str] = {}
 
     def save(self, review: Review) -> None:
         self.saved[review.id] = review
@@ -245,6 +246,12 @@ class MemoryArchive:
 
     def summaries(self) -> list[ReviewSummary]:
         return [ReviewSummary(r.id, r.protocol.title, NOON) for r in self.saved.values()]
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        self.texts[(review_id, key)] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        return self.texts.get((review_id, key))
 
 
 def test_store_saves_new_reviews_to_its_archive() -> None:
@@ -446,3 +453,15 @@ def test_default_clock_is_utc_now() -> None:
     imported = import_export(review, "a.ris", "embase", "TY  - JOUR\nTI  - T\nER  - \n")
     assert before <= imported.imported_at <= datetime.now(UTC)
     assert imported.imported_at.tzinfo is UTC
+
+
+def test_store_keeps_full_texts_in_its_archive_or_in_memory() -> None:
+    archive = MemoryArchive()
+    saved = ReviewStore(archive=archive)
+    saved.save_text("r1", "a:1", "text one")
+    assert archive.texts == {("r1", "a:1"): "text one"}
+    assert saved.load_text("r1", "a:1") == "text one"
+    memory = ReviewStore()
+    memory.save_text("r1", "a:1", "kept in memory")
+    assert memory.load_text("r1", "a:1") == "kept in memory"
+    assert memory.load_text("r1", "a:2") is None

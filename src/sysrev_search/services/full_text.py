@@ -8,29 +8,9 @@ diagram ("reports not retrieved") instead of being screened on their abstract.
 
 from collections.abc import Callable
 from typing import NamedTuple
-from typing import Protocol as Port
 
-from sysrev_search.domain.record import Record
-from sysrev_search.services.review import Clock, FullTextInfo, Review
+from sysrev_search.services.review import Clock, FullTextFinder, FullTextInfo, Review
 from sysrev_search.services.screening import Stage, TextStore, included
-
-
-class FoundText(Port):
-    @property
-    def url(self) -> str: ...
-    @property
-    def sha256(self) -> str: ...
-    @property
-    def pages(self) -> int: ...
-    @property
-    def text(self) -> str: ...
-
-
-class FullTextFinder(Port):
-    """Finds and reads a record's open-access full text; raises, with the reason, when it
-    cannot (port; see adapters.full_text)."""
-
-    def fetch(self, record: Record) -> FoundText: ...
 
 
 class FullTextCounts(NamedTuple):

@@ -41,6 +41,7 @@ from sysrev_search.domain.sources import SourceError
 from sysrev_search.domain.validation import check_known_studies
 from sysrev_search.entrypoints.production import production_sources
 from sysrev_search.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
+from sysrev_search.services.full_text import full_text_counts, retrieve_full_texts
 from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
     Clock,
@@ -211,6 +212,8 @@ class ReviewTools:
         self.chaser = sources.chaser
         self.suggester = sources.suggester
         self.judge_for = sources.judge
+        self.finder = sources.finder
+        self._retrieving: set[str] = set()  # review ids whose full texts are being sought
         self.now = now
         self.submit = submit
         self.sleep = sleep
@@ -499,6 +502,7 @@ class ReviewTools:
             "excluded": status.excluded,
             "undecided": status.undecided,
             "human": _agreement(status.human) if status.human else None,
+            "full_texts": full_text_counts(review)._asdict(),
             "runs": {
                 reviewer: {
                     "status": run.status.value,
@@ -518,8 +522,8 @@ class ReviewTools:
         review_id: str,
         reviewer: Literal["first", "second", "resolver"],
         criteria: str,
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
         model: str | None = None,
-        batch_size: int = 20,
     ) -> dict[str, Any]:
         """Run a whole screening pass in the background, each batch judged by a fresh,
         isolated model session (claude -p: no tools, no settings, no memory), so the pass
@@ -532,27 +536,60 @@ class ReviewTools:
         the disagreements. Follow progress with screening_status (runs; api_equivalent_usd
         is what the calls would cost at API prices: with a Claude subscription nothing is
         billed, they count against the plan's usage limits); a failed pass resumes where it
-        stopped when started again. Only title and abstract screening is
-        automated: full-text passes need the full texts.
+        stopped when started again. stage="full_text" needs retrieve_full_texts first:
+        each record is judged alone from its full text, records without a retrieved text are
+        skipped, and every decision must quote the text (a quote not found in it stops the
+        pass).
         """
         review = self._review(review_id)
-        stage = Stage.TITLE_ABSTRACT
+        pass_stage = Stage(stage)
         if self.judge_for is None:
             raise ToolError("No model is configured for automated screening on this server")
-        current = review.screening_runs.get(stage, {}).get(reviewer)
+        current = review.screening_runs.get(pass_stage, {}).get(reviewer)
         if current is not None and current.status == SearchStatus.RUNNING:
             raise ToolError(
                 f"The {reviewer} pass is already running at {stage}; follow it with "
                 "screening_status"
             )
         judge = self.judge_for(model or DEFAULT_MODELS[Reviewer(reviewer)])
-        runner = PassRunner(judge, self.now, self.store.save, batch_size)
+        runner = PassRunner(judge, self.now, self.store.save, texts=self.store)
         try:
-            runner.begin(review, stage, Reviewer(reviewer), criteria)
+            runner.begin(review, pass_stage, Reviewer(reviewer), criteria)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
-        self.submit(lambda: runner.run(review, stage, Reviewer(reviewer)))
-        return {"stage": stage.value, "reviewer": reviewer, "started": True}
+        self.submit(lambda: runner.run(review, pass_stage, Reviewer(reviewer)))
+        return {"stage": stage, "reviewer": reviewer, "started": True}
+
+    def retrieve_full_texts(self, review_id: str, wait_seconds: int = 30) -> dict[str, Any]:
+        """Seek the open-access full text (PDF) of every record included on title and
+        abstract, in the background, waiting up to wait_seconds (at most 120). Records
+        sought before are not sought again. Returns the counts and, for each record not
+        retrieved, why; follow progress with screening_status (full_texts)."""
+        review = self._review(review_id)
+        if self.finder is None:
+            raise ToolError("No full-text finder is configured on this server")
+        finder = self.finder
+        if review.id not in self._retrieving:
+            self._retrieving.add(review.id)
+
+            def job() -> None:
+                try:
+                    retrieve_full_texts(review, finder, self.store, self.now, self.store.save)
+                finally:
+                    self._retrieving.discard(review.id)
+
+            self.submit(job)
+        waited = 0.0
+        while review.id in self._retrieving and waited < min(wait_seconds, MAX_WAIT_SECONDS):
+            self.sleep(POLL_SECONDS)
+            waited += POLL_SECONDS
+        return {
+            "running": review.id in self._retrieving,
+            "full_texts": full_text_counts(review)._asdict(),
+            "not_retrieved": {
+                key: info.reason for key, info in review.full_texts.items() if not info.retrieved
+            },
+        }
 
     def screening_audit(
         self,
@@ -663,6 +700,7 @@ TOOL_NAMES = (
     "screening_status",
     "screening_audit",
     "run_screening_pass",
+    "retrieve_full_texts",
     "prisma_report",
     "check_known_studies",
 )

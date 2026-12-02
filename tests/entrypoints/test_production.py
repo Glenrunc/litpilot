@@ -19,6 +19,7 @@ from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.query import Database, build_search
+from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.entrypoints import production as main
 from sysrev_search.services.review import ApiKeys
@@ -236,3 +237,31 @@ def test_production_judge_is_the_isolated_claude_cli() -> None:
     assert judge_for is not None
     assert judge_for("claude-opus-5-5") == ClaudeCli(model="claude-opus-5-5")
     assert judge_for(None) == ClaudeCli()
+
+
+def test_open_access_finder_keeps_the_key_on_the_openalex_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[httpx.Client, httpx.Client, Throttle, str | None]] = []
+
+    class SpyFetcher:
+        def __init__(
+            self, openalex: httpx.Client, web: httpx.Client, throttle: Throttle, key: str | None
+        ) -> None:
+            seen.append((openalex, web, throttle, key))
+
+        def fetch(self, record: Record) -> str:
+            return f"fetched {record.source_id}"
+
+    monkeypatch.setattr(main, "FullTextFetcher", SpyFetcher)
+    finder = main.OpenAccessFinder("the-key")
+    assert finder.fetch(Record("db", "1", "t")) == "fetched 1"
+    [(openalex, web, throttle, key)] = seen
+    assert openalex is not web
+    assert openalex.timeout == httpx.Timeout(60.0)
+    assert (throttle.min_interval, key) == (3.0, "the-key")
+
+
+def test_production_finder_uses_the_users_openalex_key() -> None:
+    sources = main.production_sources(ApiKeys(openalex="user-key"))
+    assert sources.finder == main.OpenAccessFinder("user-key")

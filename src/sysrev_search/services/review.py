@@ -55,6 +55,24 @@ class Judge(Port):
 JudgeFor = Callable[[str | None], Judge]  # model name (None: default) -> judge
 
 
+class FoundText(Port):
+    @property
+    def url(self) -> str: ...
+    @property
+    def sha256(self) -> str: ...
+    @property
+    def pages(self) -> int: ...
+    @property
+    def text(self) -> str: ...
+
+
+class FullTextFinder(Port):
+    """Finds and reads a record's open-access full text; raises, with the reason, when it
+    cannot (port; see adapters.full_text)."""
+
+    def fetch(self, record: Record) -> FoundText: ...
+
+
 @dataclass(frozen=True)
 class Sources:
     """The external services a review uses: searchers, citation search, MeSH suggestions,
@@ -64,6 +82,7 @@ class Sources:
     chaser: Chaser
     suggester: Suggester
     judge: JudgeFor | None = None
+    finder: FullTextFinder | None = None
 
 
 def utc_now() -> datetime:
@@ -197,6 +216,8 @@ class ReviewArchive(Port):
     def save(self, review: Review) -> None: ...
     def load(self, review_id: str) -> Review | None: ...
     def summaries(self) -> list[ReviewSummary]: ...
+    def save_text(self, review_id: str, key: str, text: str) -> None: ...
+    def load_text(self, review_id: str, key: str) -> str | None: ...
 
 
 class ReviewStore:
@@ -216,6 +237,7 @@ class ReviewStore:
         self.new_id = new_id
         self.archive = archive
         self._reviews: OrderedDict[str, Review] = OrderedDict()
+        self._texts: dict[tuple[str, str], str] = {}
 
     def _keep(self, review: Review) -> None:
         self._reviews[review.id] = review
@@ -243,6 +265,18 @@ class ReviewStore:
     def summaries(self) -> list[ReviewSummary]:
         """Saved reviews, most recent first; none without an archive."""
         return self.archive.summaries() if self.archive is not None else []
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        """Keep a record's full text: in the archive, or in memory without one."""
+        if self.archive is not None:
+            self.archive.save_text(review_id, key, text)
+        else:
+            self._texts[(review_id, key)] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        if self.archive is not None:
+            return self.archive.load_text(review_id, key)
+        return self._texts.get((review_id, key))
 
 
 class ReviewBusyError(RuntimeError):

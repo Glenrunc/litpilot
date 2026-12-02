@@ -6,6 +6,7 @@ NCBI_EMAIL. Keys given by a user (web interface) take precedence over the enviro
 
 import datetime
 import os
+from dataclasses import dataclass
 
 import httpx
 
@@ -13,6 +14,7 @@ from sysrev_search.adapters.arxiv import search_arxiv
 from sysrev_search.adapters.claude_cli import ClaudeCli
 from sysrev_search.adapters.clinicaltrials import search_clinicaltrials
 from sysrev_search.adapters.europepmc import search_europepmc
+from sysrev_search.adapters.full_text import FullText, FullTextFetcher
 from sysrev_search.adapters.http import Throttle
 from sysrev_search.adapters.mesh import MeshClient, suggest_mesh
 from sysrev_search.adapters.openalex import chase_openalex, search_openalex
@@ -29,6 +31,7 @@ from sysrev_search.domain.chasing import ChaseResult, Seeds
 from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.query import Database, build_search
+from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.review import ApiKeys, Chaser, Searcher, Sources, Suggester
 
@@ -43,6 +46,7 @@ CLINICALTRIALS_INTERVAL = 1.3
 # arXiv asks for one request every 3 seconds; Semantic Scholar allows 1 per second with
 # a key (requests without a key share a pool that is often saturated).
 ARXIV_INTERVAL = 3.0
+FULL_TEXT_INTERVAL = 3.0  # arXiv's rate, the strictest host a PDF may come from
 SEMANTIC_SCHOLAR_INTERVAL = 1.1
 
 
@@ -134,4 +138,18 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
         production_chaser(keys),
         production_suggester(),
         judge=lambda model: ClaudeCli(model=model),
+        finder=OpenAccessFinder(_openalex_key(keys)),
     )
+
+
+@dataclass(frozen=True)
+class OpenAccessFinder:
+    """Open-access full texts through OpenAlex and arXiv, with fresh clients per record:
+    one for OpenAlex (with the key), one for publishers (never with the key)."""
+
+    api_key: str | None
+
+    def fetch(self, record: Record) -> FullText:
+        with httpx.Client(timeout=TIMEOUT) as openalex, httpx.Client(timeout=TIMEOUT) as web:
+            fetcher = FullTextFetcher(openalex, web, Throttle(FULL_TEXT_INTERVAL), self.api_key)
+            return fetcher.fetch(record)
