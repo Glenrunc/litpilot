@@ -140,6 +140,21 @@ def test_arxiv_serves_at_most_30000_results() -> None:
     assert exc_info.value.limit == 30_000
 
 
+def test_forbidden_is_explained_instead_of_showing_the_html_page() -> None:
+    # Body arXiv actually returned on 2026-12-02 after a day of heavy testing.
+    page = (
+        '<!doctype html><meta charset="utf-8"><meta name=viewport '
+        'content="width=device-width, initial-scale=1"><title>403</title>403 Forbidden'
+    )
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(403, text=page)))
+    with pytest.raises(SourceError) as exc_info:
+        search_arxiv(QUERY, client, _throttle())
+    assert str(exc_info.value) == (
+        "arxiv: access refused (HTTP 403); arXiv temporarily blocks addresses that sent "
+        "too many requests: search arXiv again later"
+    )
+
+
 def test_invalid_query_is_a_source_error() -> None:
     error = (FIXTURES / "arxiv_error.xml").read_text(encoding="utf-8")
     client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(400, text=error)))

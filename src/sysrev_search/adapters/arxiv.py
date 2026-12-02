@@ -57,6 +57,18 @@ def _record(entry: Element) -> Record:
     )
 
 
+def _feed(client: httpx.Client, params: dict[str, str], throttle: Throttle) -> Element:
+    try:
+        return fromstring(get(client, URL, params, throttle, "arxiv").content)
+    except SourceError as exc:
+        if "HTTP 403" in str(exc):
+            raise SourceError(
+                "arxiv: access refused (HTTP 403); arXiv temporarily blocks addresses that "
+                "sent too many requests: search arXiv again later"
+            ) from exc
+        raise
+
+
 def search_arxiv(
     query: ArxivQuery,
     client: httpx.Client,
@@ -75,7 +87,7 @@ def search_arxiv(
             "sortBy": "submittedDate",
             "sortOrder": "ascending",
         }
-        feed = fromstring(get(client, URL, params, throttle, "arxiv").content)
+        feed = _feed(client, params, throttle)
         if start == 0:
             total = int(feed.findtext("opensearch:totalResults", "0", NS))
             if total > limit:
