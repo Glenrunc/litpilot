@@ -26,6 +26,7 @@ from sysrev_search.services.review import (
     Review,
     ReviewSummary,
     ScreeningDecision,
+    ScreeningRun,
     SearchStatus,
     SourceSearch,
 )
@@ -134,7 +135,37 @@ def _to_dict(review: Review) -> dict[str, Any]:
             for stage, reviewers in review.screening.items()
         },
         "audit": review.audit,
+        "screening_criteria": review.screening_criteria,
+        "screening_runs": {
+            stage: {
+                reviewer: {
+                    **asdict(run),
+                    "started_at": _time(run.started_at),
+                    "finished_at": _time(run.finished_at),
+                    "status": run.status.value,
+                }
+                for reviewer, run in runs.items()
+            }
+            for stage, runs in review.screening_runs.items()
+        },
     }
+
+
+def _run(data: dict[str, Any]) -> ScreeningRun:
+    status, interrupted = _status(data["status"])
+    return ScreeningRun(
+        method=data["method"],
+        prompt_version=data["prompt_version"],
+        criteria_sha256=data["criteria_sha256"],
+        started_at=datetime.fromisoformat(data["started_at"]),
+        model=data["model"],
+        finished_at=_parse_time(data["finished_at"]),
+        status=status,
+        error=interrupted or data["error"],
+        batches=data["batches"],
+        decided=data["decided"],
+        cost_usd=data["cost_usd"],
+    )
 
 
 def _screening(data: dict[str, Any]) -> dict[str, dict[str, dict[str, ScreeningDecision]]]:
@@ -195,6 +226,11 @@ def _from_dict(data: dict[str, Any]) -> Review:
         chase=_chase(data["chase"]),
         screening=_screening(data.get("screening", {})),  # absent before screening existed
         audit=data.get("audit", {}),
+        screening_criteria=data.get("screening_criteria", {}),
+        screening_runs={
+            stage: {reviewer: _run(run) for reviewer, run in runs.items()}
+            for stage, runs in data.get("screening_runs", {}).items()
+        },
     )
 
 

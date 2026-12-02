@@ -1,3 +1,5 @@
+import hashlib
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import pytest
@@ -7,8 +9,15 @@ from sysrev_search.domain.protocol import Concept, Framework, Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.screening import Verdict
 from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.review import CitationSearch, Review, SearchStatus, SourceSearch
+from sysrev_search.services.review import (
+    CitationSearch,
+    Review,
+    ScreeningRun,
+    SearchStatus,
+    SourceSearch,
+)
 from sysrev_search.services.screening import (
+    PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
@@ -242,3 +251,168 @@ def test_title_abstract_reasons_and_a_reason_with_two_colons() -> None:
             lambda: NOON,
         )
     assert exclusion_reasons(review, TA) == [("Wrong population", 2)]
+
+
+# ----------------------------------------------------------------- automated passes
+
+
+@dataclass(frozen=True)
+class JudgeAnswer:
+    structured: object
+    model: str | None
+    cost_usd: float | None
+
+
+class FakeJudge:
+    """Decides by title: 'study number 1' and '3' are included. Records every prompt."""
+
+    def __init__(self, replies: list[object] | None = None, fail_on: int | None = None) -> None:
+        self.prompts: list[str] = []
+        self.replies = replies
+        self.fail_on = fail_on
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+        self.prompts.append(prompt)
+        if self.fail_on == len(self.prompts):
+            raise RuntimeError("claude: no answer within 600 s")
+        if self.replies is not None:
+            return JudgeAnswer(self.replies.pop(0), "model-x", 0.5)
+        ids = schema["properties"]["decisions"]["items"]["properties"]["record_id"]["enum"]
+        decisions = [
+            {
+                "record_id": i,
+                "decision": "include" if i in ("db:1", "db:3") else "exclude",
+                "reason": "Fits: assistant" if i in ("db:1", "db:3") else "Wrong topic: other",
+            }
+            for i in ids
+        ]
+        return JudgeAnswer({"decisions": decisions}, "model-x", 0.5)
+
+
+CRITERIA_TEXT = "Include studies on hospital data protection."
+
+
+def _runner(judge: FakeJudge, size: int = 2, saves: list[int] | None = None) -> PassRunner:
+    def save(review: Review) -> None:
+        if saves is not None:
+            saves.append(sum(len(d) for d in review.screening.get("title_abstract", {}).values()))
+
+    return PassRunner(judge, lambda: NOON, save, size)
+
+
+def _run(review: Review, reviewer: Reviewer, judge: FakeJudge, size: int = 2) -> list[int]:
+    saves: list[int] = []
+    runner = _runner(judge, size, saves)
+    runner.begin(review, TA, reviewer, CRITERIA_TEXT)
+    runner.run(review, TA, reviewer)
+    return saves
+
+
+def test_automated_pass_decides_every_record_in_batches_and_saves_after_each() -> None:
+    review = _review(5)
+    judge = FakeJudge()
+    saves = _run(review, FIRST, judge, size=2)
+    decisions = review.screening["title_abstract"]["first"]
+    assert {k: d.verdict for k, d in decisions.items()} == {
+        "db:1": IN,
+        "db:2": OUT,
+        "db:3": IN,
+        "db:4": OUT,
+        "db:5": OUT,
+    }
+    assert decisions["db:2"].reason == "Wrong topic: other"
+    assert saves == [0, 2, 4, 5, 5]  # begun, after each of the three batches, finished
+    assert len(judge.prompts) == 3
+    assert "Include studies on hospital data protection." in judge.prompts[0]
+
+
+def test_run_provenance_is_recorded() -> None:
+    review = _review(3)
+    _run(review, FIRST, FakeJudge(), size=2)
+    run = review.screening_runs["title_abstract"]["first"]
+    assert run == ScreeningRun(
+        method="claude -p (isolated print session: no tools, no settings, empty folder)",
+        prompt_version="screening-v1",
+        criteria_sha256=hashlib.sha256(CRITERIA_TEXT.encode()).hexdigest(),
+        started_at=NOON,
+        model="model-x",
+        finished_at=NOON,
+        status=SearchStatus.DONE,
+        error=None,
+        batches=2,
+        decided=3,
+        cost_usd=1.0,
+    )
+    assert review.screening_criteria == {"title_abstract": CRITERIA_TEXT}
+
+
+def test_second_pass_sees_no_first_pass_decision_and_runs_in_reverse_order() -> None:
+    review = _review(3)
+    _run(review, FIRST, FakeJudge())
+    judge = FakeJudge()
+    _run(review, SECOND, judge, size=10)
+    [prompt] = judge.prompts
+    assert "Fits: assistant" not in prompt
+    assert "first reviewer" not in prompt
+    assert prompt.index("record_id: db:3") < prompt.index("record_id: db:1")
+
+
+def test_resolver_pass_gets_both_decisions_on_disagreements_only() -> None:
+    review = _review(3)
+    _run(review, FIRST, FakeJudge())
+    flipped = {
+        "decisions": [
+            {"record_id": "db:3", "decision": "include", "reason": "Fits: x"},
+            {"record_id": "db:2", "decision": "include", "reason": "Fits: y"},
+            {"record_id": "db:1", "decision": "include", "reason": "Fits: z"},
+        ]
+    }
+    _run(review, SECOND, FakeJudge(replies=[flipped]), size=10)
+    judge = FakeJudge()
+    _run(review, RESOLVER, judge, size=10)
+    [prompt] = judge.prompts
+    assert "record_id: db:2" in prompt
+    assert "record_id: db:1" not in prompt
+    assert "first reviewer: exclude (Wrong topic: other)" in prompt
+    assert "second reviewer: include (Fits: y)" in prompt
+    assert review.screening["title_abstract"]["resolver"]["db:2"].verdict == OUT
+
+
+def test_failed_batch_stops_the_pass_and_a_rerun_resumes_it() -> None:
+    review = _review(5)
+    _run(review, FIRST, FakeJudge(fail_on=2), size=2)
+    run = review.screening_runs["title_abstract"]["first"]
+    assert (run.status, run.error, run.decided) == (
+        SearchStatus.FAILED,
+        "claude: no answer within 600 s",
+        2,
+    )
+    judge = FakeJudge()
+    _run(review, FIRST, judge, size=2)
+    assert len(review.screening["title_abstract"]["first"]) == 5
+    assert "record_id: db:1" not in judge.prompts[0]  # already decided before the failure
+    assert review.screening_runs["title_abstract"]["first"].status == SearchStatus.DONE
+
+
+def test_invalid_reply_fails_the_pass_without_recording_the_batch() -> None:
+    review = _review(2)
+    _run(review, FIRST, FakeJudge(replies=[{"decisions": []}]), size=2)
+    run = review.screening_runs["title_abstract"]["first"]
+    assert (run.status, run.error) == (SearchStatus.FAILED, "No decision for db:1, db:2")
+    assert review.screening.get("title_abstract", {}).get("first", {}) == {}
+
+
+def test_pass_refuses_human_full_text_and_changed_criteria() -> None:
+    review = _review(2)
+    runner = _runner(FakeJudge())
+    with pytest.raises(ScreeningError, match=r"^The human audit cannot be automated$"):
+        runner.begin(review, TA, HUMAN, CRITERIA_TEXT)
+    with pytest.raises(ScreeningError, match=r"^Automated full-text screening needs"):
+        runner.begin(review, FT, FIRST, CRITERIA_TEXT)
+    _run(review, FIRST, FakeJudge())
+    with pytest.raises(ScreeningError, match=r"^These criteria differ from those already used"):
+        runner.begin(review, TA, SECOND, "Other criteria")
+    with pytest.raises(ScreeningError, match=r"^Give the eligibility criteria"):
+        runner.begin(review, TA, SECOND, "  ")
+    runner.begin(review, TA, SECOND, f"  {CRITERIA_TEXT}\n")  # same criteria, spacing aside
+    assert "second" in review.screening_runs["title_abstract"]

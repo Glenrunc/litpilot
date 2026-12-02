@@ -11,9 +11,12 @@ merged record carries the decisions of any of its source records, so decisions s
 new deduplication that regroups records.
 """
 
-from collections.abc import Mapping, Sequence
+import hashlib
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
+from typing import Protocol as Port
 
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.screening import (
@@ -23,7 +26,22 @@ from sysrev_search.domain.screening import (
     audit_sample,
     final_verdicts,
 )
-from sysrev_search.services.review import Clock, Review, ScreeningDecision
+from sysrev_search.domain.screening_prompt import (
+    PROMPT_VERSION,
+    SYSTEM_PROMPT,
+    PriorDecision,
+    RecordText,
+    build_prompt,
+    parse_reply,
+    reply_schema,
+)
+from sysrev_search.services.review import (
+    Clock,
+    Review,
+    ScreeningDecision,
+    ScreeningRun,
+    SearchStatus,
+)
 
 
 class Stage(StrEnum):
@@ -223,3 +241,103 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
         category = _category(reason)
         counts[category] = counts.get(category, 0) + 1
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
+# ----------------------------------------------------------------- automated passes
+
+METHOD = "claude -p (isolated print session: no tools, no settings, empty folder)"
+_STAGE_LABEL = {Stage.TITLE_ABSTRACT: "title and abstract", Stage.FULL_TEXT: "full text"}
+
+
+class JudgeAnswer(Port):
+    @property
+    def structured(self) -> object: ...
+    @property
+    def model(self) -> str | None: ...
+    @property
+    def cost_usd(self) -> float | None: ...
+
+
+class Judge(Port):
+    """A model judging one batch in a fresh context (port; see adapters.claude_cli)."""
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer: ...
+
+
+def _record_text(merged: MergedRecord) -> RecordText:
+    r = merged.record
+    return RecordText(_key(merged), r.title, r.abstract, r.year, r.journal, r.keywords)
+
+
+@dataclass(frozen=True)
+class PassRunner:
+    """Runs a reviewer's pass batch by batch with a judge, saving after every batch."""
+
+    judge: Judge
+    now: Clock
+    save: Callable[[Review], None]
+    batch_size: int = 20
+
+    def begin(self, review: Review, stage: Stage, reviewer: Reviewer, criteria: str) -> None:
+        """Check the pass may run, fix the stage's criteria and record a running run."""
+        if reviewer == Reviewer.HUMAN:
+            raise ScreeningError("The human audit cannot be automated")
+        if stage == Stage.FULL_TEXT:
+            raise ScreeningError(
+                "Automated full-text screening needs the full texts, which sysrev-search "
+                "does not retrieve yet: screen full texts by hand or in a session that reads "
+                "them"
+            )
+        text = criteria.strip()
+        if not text:
+            raise ScreeningError("Give the eligibility criteria the pass must apply")
+        if review.screening_criteria.get(stage, text) != text:
+            raise ScreeningError(
+                "These criteria differ from those already used at this stage: both passes "
+                "and the resolver must apply the same criteria"
+            )
+        review.screening_criteria[stage] = text
+        review.screening_runs.setdefault(stage, {})[reviewer] = ScreeningRun(
+            method=METHOD,
+            prompt_version=PROMPT_VERSION,
+            criteria_sha256=hashlib.sha256(text.encode()).hexdigest(),
+            started_at=self.now(),
+        )
+        self.save(review)
+
+    def run(self, review: Review, stage: Stage, reviewer: Reviewer) -> None:
+        """Judge the pending records until none is left or a batch fails; a failure is
+        recorded on the run, and running the pass again resumes it."""
+        run = review.screening_runs[stage][reviewer]
+        criteria = review.screening_criteria[stage]
+        try:
+            while todo := pending(review, stage, reviewer):
+                if reviewer == Reviewer.SECOND:  # the other order from the first pass
+                    todo.reverse()
+                batch = todo[: max(1, self.batch_size)]
+                priors = None
+                if reviewer == Reviewer.RESOLVER:
+                    priors = {
+                        _key(m): [
+                            PriorDecision(name, d.verdict, d.reason)
+                            for name, d in pass_decisions(review, stage, m).items()
+                        ]
+                        for m in batch
+                    }
+                records = [_record_text(m) for m in batch]
+                ids = [r.record_id for r in records]
+                prompt = build_prompt(_STAGE_LABEL[stage], criteria, records, priors)
+                answer = self.judge.judge(SYSTEM_PROMPT, prompt, reply_schema(ids))
+                entries = parse_reply(answer.structured, ids)
+                record_decisions(review, stage, reviewer, entries, self.now)
+                run.model = answer.model or run.model
+                run.cost_usd += answer.cost_usd or 0.0
+                run.batches += 1
+                run.decided += len(entries)
+                self.save(review)
+        except Exception as exc:  # a failed batch must not leave the run "running"
+            run.status, run.error = SearchStatus.FAILED, str(exc)
+        else:
+            run.status, run.error = SearchStatus.DONE, None
+        run.finished_at = self.now()
+        self.save(review)

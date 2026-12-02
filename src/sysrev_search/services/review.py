@@ -93,6 +93,23 @@ class ScreeningDecision:
 
 
 @dataclass
+class ScreeningRun:
+    """How an automated screening pass was run, for the methods section."""
+
+    method: str  # e.g. "claude -p (isolated print session, no tools)"
+    prompt_version: str
+    criteria_sha256: str
+    started_at: datetime
+    model: str | None = None  # as reported by the model's replies
+    finished_at: datetime | None = None
+    status: SearchStatus = SearchStatus.RUNNING
+    error: str | None = None
+    batches: int = 0
+    decided: int = 0
+    cost_usd: float = 0.0
+
+
+@dataclass
 class Review:
     id: str
     protocol: Protocol
@@ -103,6 +120,8 @@ class Review:
     # stage -> reviewer -> record key -> decision (see services.screening)
     screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(default_factory=dict)
     audit: dict[str, list[str]] = field(default_factory=dict)  # stage -> sampled record keys
+    screening_criteria: dict[str, str] = field(default_factory=dict)  # stage -> criteria
+    screening_runs: dict[str, dict[str, ScreeningRun]] = field(default_factory=dict)
 
     @property
     def searching(self) -> bool:

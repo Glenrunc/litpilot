@@ -17,6 +17,7 @@ from sysrev_search.services.review import (
     Review,
     ReviewSummary,
     ScreeningDecision,
+    ScreeningRun,
     SearchStatus,
     SourceSearch,
 )
@@ -77,6 +78,24 @@ def _review(review_id: str = "abc123def456") -> Review:
             }
         },
         audit={"title_abstract": ["openalex:W1"]},
+        screening_criteria={"title_abstract": "Include: LLM coding assistants."},
+        screening_runs={
+            "title_abstract": {
+                "first": ScreeningRun(
+                    method="claude -p",
+                    prompt_version="screening-v1",
+                    criteria_sha256="ab12",
+                    started_at=DAY,
+                    model="claude-opus-5-5",
+                    finished_at=DAY,
+                    status=SearchStatus.FAILED,
+                    error="claude: no answer",
+                    batches=3,
+                    decided=60,
+                    cost_usd=1.25,
+                )
+            }
+        },
     )
 
 
@@ -180,8 +199,27 @@ def test_review_saved_before_screening_existed_loads_with_none(tmp_path: Path) -
     files.save(Review(id="r1", protocol=PROTOCOL))
     path = tmp_path / "r1" / "review.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    del data["screening"], data["audit"]
+    del data["screening"], data["audit"], data["screening_criteria"], data["screening_runs"]
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = files.load("r1")
     assert loaded is not None
     assert (loaded.screening, loaded.audit) == ({}, {})
+    assert (loaded.screening_criteria, loaded.screening_runs) == ({}, {})
+
+
+def test_screening_pass_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Path) -> None:
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.screening_runs = {
+        "title_abstract": {
+            "first": ScreeningRun("claude -p", "screening-v1", "ab12", DAY, batches=2, decided=40)
+        }
+    }
+    ReviewFiles(tmp_path).save(review)
+    loaded = ReviewFiles(tmp_path).load("r1")
+    assert loaded is not None
+    run = loaded.screening_runs["title_abstract"]["first"]
+    assert (run.status, run.error, run.decided) == (
+        SearchStatus.FAILED,
+        "interrupted: the server stopped before this search finished; search again",
+        40,
+    )
