@@ -1446,3 +1446,16 @@ async def test_full_text_retrieval_runs_in_background_and_is_not_started_twice()
     assert (started["running"], again["running"], jobs_queued) == (True, True, 1)
     assert done["running"] is False
     assert done["full_texts"]["retrieved"] == 1
+
+
+def test_direct_retrieval_waits_thirty_seconds_by_default() -> None:
+    deferred = Deferred(finish_after=1000)
+    tools = mcp_server.ReviewTools(
+        ReviewStore(new_id=lambda: "r1"),
+        Sources({"pubmed": _pubmed}, _chaser, _suggest, finder=_Finder()),
+        submit=deferred.submit,
+        sleep=deferred.sleep,
+    )
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    tools.retrieve_full_texts("r1")
+    assert len(deferred.slept) == 30

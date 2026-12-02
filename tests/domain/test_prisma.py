@@ -577,3 +577,62 @@ def test_failed_pass_with_an_end_date_and_two_criteria_hashes() -> None:
     assert "first pass: m, model x, prompt v1, not finished (failed)" in text
     assert "second pass: m, model x, prompt v1, finished 2026-12-02" in text
     assert "Eligibility criteria SHA-256 aaaaaaaaaaaa, bbbbbbbbbbbb." in text
+
+
+def test_flow_svg_retrieval_row_computed_by_hand() -> None:
+    counts = ScreeningCounts(
+        screened=3,
+        excluded=1,
+        awaiting=1,
+        assessed=2,
+        excluded_full_text=(("Wrong population", 1),),
+        included=1,
+        agreement_title_abstract=Agreement(3, 3, 1.0, ()),
+        agreement_full_text=Agreement(2, 2, 1.0, ()),
+        audit=None,
+        sought=2,
+        not_retrieved=0,
+    )
+    report = _report(
+        citations=None,
+        identified={"PubMed": 2},
+        duplicates_removed=1,
+        to_screen=4,
+        screening=counts,
+    )
+    root = ET.fromstring(flow_svg(report))  # noqa: S314 - parsing our own generated SVG
+    assert root.get("height") == "634"
+    rects = [
+        (r.get("x"), r.get("y"), r.get("height")) for r in root.iter(f"{SVG}rect") if r.get("rx")
+    ]
+    assert rects[2:] == [
+        ("20", "248", "64"),
+        ("400", "248", "44"),
+        ("20", "352", "44"),  # reports sought
+        ("400", "352", "44"),  # reports not retrieved
+        ("20", "436", "44"),
+        ("400", "436", "64"),
+        ("20", "570", "44"),
+    ]
+    lines = [tuple(x.get(k) for k in ("x1", "y1", "x2", "y2")) for x in root.iter(f"{SVG}line")]
+    assert lines[1:] == [
+        ("190", "198", "190", "248"),
+        ("360", "280", "400", "280"),
+        ("190", "312", "190", "352"),
+        ("360", "374", "400", "374"),
+        ("190", "396", "190", "436"),
+        ("360", "458", "400", "458"),
+        ("190", "480", "190", "570"),
+    ]
+    texts = [t.text for t in root.iter(f"{SVG}text")]
+    assert "Reports sought for retrieval (n = 2)" in texts
+    assert "Reports not retrieved (n = 0)" in texts
+
+
+def test_selection_text_with_retrieval_counts() -> None:
+    counts = dataclasses.replace(SCREENED, sought=55, not_retrieved=5)
+    text = to_markdown(_report(screening=counts))
+    assert "Full text: 55 reports sought, 5 not retrieved, 50 reports assessed, 30 excluded" in text
+    assert text.endswith(
+        "[to complete]: who screened (people, or model and prompt for each pass).\n"
+    )

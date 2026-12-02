@@ -18,6 +18,7 @@ from sysrev_search.domain.prisma import (
     SourceEntry,
 )
 from sysrev_search.domain.query import DATABASE_LABELS, Database, build_search
+from sysrev_search.services.full_text import full_text_counts
 from sysrev_search.services.review import ImportedFile, Review, SearchStatus, SourceSearch
 from sysrev_search.services.screening import Reviewer, Stage, exclusion_reasons, screening_status
 
@@ -129,6 +130,7 @@ def _screening(review: Review) -> ScreeningCounts | None:
     if not any(title_abstract.decided[r] for r in (Reviewer.FIRST, Reviewer.SECOND)):
         return None
     full_text = screening_status(review, Stage.FULL_TEXT)
+    counts = full_text_counts(review)
     return ScreeningCounts(
         screened=title_abstract.included + title_abstract.excluded,
         excluded=title_abstract.excluded,
@@ -139,6 +141,8 @@ def _screening(review: Review) -> ScreeningCounts | None:
         agreement_title_abstract=title_abstract.agreement,
         agreement_full_text=full_text.agreement,
         audit=title_abstract.human,
+        sought=counts.sought if review.full_texts else None,
+        not_retrieved=counts.not_retrieved if review.full_texts else None,
         passes=tuple(
             PassMethod(
                 stage=_STAGE_TEXT[Stage(stage)],

@@ -344,11 +344,15 @@ class ReviewTools:
         How each source adapted the search is in prisma_report (item 8)."""
         return self._search_report(self._review(review_id), wait_seconds)
 
-    def _search_report(self, review: Review, wait_seconds: int) -> dict[str, Any]:
+    def _wait_while(self, busy: Callable[[], bool], wait_seconds: int) -> None:
+        """Poll until busy() is false or wait_seconds (at most MAX_WAIT_SECONDS) passed."""
         waited = 0.0
-        while review.searching and waited < min(wait_seconds, MAX_WAIT_SECONDS):
+        while busy() and waited < min(wait_seconds, MAX_WAIT_SECONDS):
             self.sleep(POLL_SECONDS)
             waited += POLL_SECONDS
+
+    def _search_report(self, review: Review, wait_seconds: int) -> dict[str, Any]:
+        self._wait_while(lambda: review.searching, wait_seconds)
         results = {
             name: {
                 "status": search.status.value,
@@ -579,10 +583,7 @@ class ReviewTools:
                     self._retrieving.discard(review.id)
 
             self.submit(job)
-        waited = 0.0
-        while review.id in self._retrieving and waited < min(wait_seconds, MAX_WAIT_SECONDS):
-            self.sleep(POLL_SECONDS)
-            waited += POLL_SECONDS
+        self._wait_while(lambda: review.id in self._retrieving, wait_seconds)
         return {
             "running": review.id in self._retrieving,
             "full_texts": full_text_counts(review)._asdict(),

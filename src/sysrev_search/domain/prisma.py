@@ -69,6 +69,8 @@ class ScreeningCounts:
     agreement_full_text: Agreement
     audit: Agreement | None  # human audit of title/abstract verdicts, once begun
     passes: tuple[PassMethod, ...] = ()  # automated passes, if any
+    sought: int | None = None  # full texts sought by sysrev-search (None: not through it)
+    not_retrieved: int | None = None
 
 
 @dataclass(frozen=True)
@@ -285,10 +287,17 @@ def _selection_text(s: ScreeningCounts) -> str:
         "full text, and a third pass settled their disagreements. Title and abstract: "
         f"{s.screened} records screened, {s.excluded} excluded, {s.awaiting} awaiting "
         f"screening; agreement between the passes {_agreement_text(s.agreement_title_abstract)}. "
-        f"Full text: {s.assessed} reports assessed, {excluded_full_text} excluded"
+        "Full text: "
+        + (
+            f"{s.sought} reports sought, {s.not_retrieved} not retrieved, "
+            if s.sought is not None
+            else ""
+        )
+        + f"{s.assessed} reports assessed, {excluded_full_text} excluded"
         + (f" ({reasons})" if reasons else "")
         + f"; agreement {_agreement_text(s.agreement_full_text)}. "
-        f"Studies included: {s.included}.{audit} {_who_screened(s.passes)}"
+        f"Studies included: {s.included}.{audit} "
+        f"{_who_screened(s.passes, retrieval_known=s.sought is not None)}"
     )
 
 
@@ -304,17 +313,17 @@ def _pass_text(p: PassMethod) -> str:
     )
 
 
-def _who_screened(passes: tuple[PassMethod, ...]) -> str:
+def _who_screened(passes: tuple[PassMethod, ...], retrieval_known: bool) -> str:
+    retrieval = "" if retrieval_known else ", and reports sought but not retrieved"
     if not passes:
         return (
-            f"{TO_COMPLETE}: who screened (people, or model and prompt for each pass), and "
-            "reports sought but not retrieved."
+            f"{TO_COMPLETE}: who screened (people, or model and prompt for each pass){retrieval}."
         )
     hashes = ", ".join(dict.fromkeys(p.criteria_sha256[:12] for p in passes))
     return (
         f"Automated passes: {'; '.join(_pass_text(p) for p in passes)}. Eligibility "
-        f"criteria SHA-256 {hashes}. {TO_COMPLETE}: who ran any pass not listed here, and "
-        "reports sought but not retrieved."
+        f"criteria SHA-256 {hashes}. {TO_COMPLETE}: who ran any pass not listed here"
+        f"{retrieval}."
     )
 
 
@@ -445,6 +454,17 @@ def _selection(
             "Screening",
             [f"Records screened (n = {s.screened})", *awaiting],
             [f"Records excluded (n = {s.excluded})"],
+        ),
+        *(
+            [
+                (
+                    None,
+                    [f"Reports sought for retrieval (n = {s.sought})"],
+                    [f"Reports not retrieved (n = {s.not_retrieved})"],
+                )
+            ]
+            if s.sought is not None
+            else []
         ),
         (
             None,

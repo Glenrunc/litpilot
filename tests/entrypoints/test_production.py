@@ -259,6 +259,7 @@ def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     [(openalex, web, throttle, key)] = seen
     assert openalex is not web
     assert openalex.timeout == httpx.Timeout(60.0)
+    assert web.timeout == httpx.Timeout(60.0)
     assert (throttle.min_interval, key) == (3.0, "the-key")
 
 

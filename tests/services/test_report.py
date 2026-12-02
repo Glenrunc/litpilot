@@ -11,6 +11,7 @@ from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
     CitationSearch,
+    FullTextInfo,
     ImportedFile,
     Review,
     ScreeningRun,
@@ -347,3 +348,20 @@ def test_automated_passes_are_named_in_the_report() -> None:
             "running",
         ),
     )
+
+
+def test_retrieval_counts_appear_once_full_texts_were_sought() -> None:
+    review = _screened_review()
+    included = {"db:0": "include", "db:1": "include", "db:2": "exclude", "db:3": "exclude"}
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.FIRST, included)
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.SECOND, included)
+    before = build_report(review, TODAY, "1").screening
+    assert before is not None
+    assert (before.sought, before.not_retrieved) == (None, None)
+    review.full_texts = {
+        "db:0": FullTextInfo(True, DAY2, "u", "h", 3, 100),
+        "db:1": FullTextInfo(False, DAY2, reason="no open-access PDF found"),
+    }
+    after = build_report(review, TODAY, "1").screening
+    assert after is not None
+    assert (after.sought, after.not_retrieved) == (2, 1)
