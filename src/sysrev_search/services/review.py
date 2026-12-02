@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 from typing import Protocol as Port
 
 from sysrev_search.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
@@ -36,13 +37,33 @@ class ApiKeys:
     semantic_scholar: str | None = None
 
 
+class JudgeAnswer(Port):
+    @property
+    def structured(self) -> object: ...
+    @property
+    def model(self) -> str | None: ...
+    @property
+    def cost_usd(self) -> float | None: ...
+
+
+class Judge(Port):
+    """A model judging one screening batch in a fresh context (port)."""
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer: ...
+
+
+JudgeFor = Callable[[str | None], Judge]  # model name (None: default) -> judge
+
+
 @dataclass(frozen=True)
 class Sources:
-    """The external services a review uses: searchers, citation search, MeSH suggestions."""
+    """The external services a review uses: searchers, citation search, MeSH suggestions,
+    and the model that runs automated screening passes."""
 
     searchers: Mapping[str, Searcher]
     chaser: Chaser
     suggester: Suggester
+    judge: JudgeFor | None = None
 
 
 def utc_now() -> datetime:

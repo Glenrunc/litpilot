@@ -15,8 +15,6 @@ import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
-from typing import Protocol as Port
 
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.screening import (
@@ -37,6 +35,7 @@ from sysrev_search.domain.screening_prompt import (
 )
 from sysrev_search.services.review import (
     Clock,
+    Judge,
     Review,
     ScreeningDecision,
     ScreeningRun,
@@ -247,21 +246,6 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
 
 METHOD = "claude -p (isolated print session: no tools, no settings, empty folder)"
 _STAGE_LABEL = {Stage.TITLE_ABSTRACT: "title and abstract", Stage.FULL_TEXT: "full text"}
-
-
-class JudgeAnswer(Port):
-    @property
-    def structured(self) -> object: ...
-    @property
-    def model(self) -> str | None: ...
-    @property
-    def cost_usd(self) -> float | None: ...
-
-
-class Judge(Port):
-    """A model judging one batch in a fresh context (port; see adapters.claude_cli)."""
-
-    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer: ...
 
 
 def _record_text(merged: MergedRecord) -> RecordText:

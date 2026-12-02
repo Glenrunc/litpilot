@@ -4,6 +4,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -118,7 +119,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_fifteen_tools_with_instructions() -> None:
+async def test_lists_the_sixteen_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -137,6 +138,7 @@ async def test_lists_the_fifteen_tools_with_instructions() -> None:
         "record_screening",
         "screening_status",
         "screening_audit",
+        "run_screening_pass",
         "prisma_report",
         "check_known_studies",
     ]
@@ -1092,6 +1094,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         "excluded": 0,
         "undecided": 2,
         "human": None,
+        "runs": {},
     }
 
 
@@ -1163,3 +1166,136 @@ def test_direct_screening_defaults_and_batch_cap() -> None:
         assert tools.record_screening("r1", reviewer, decisions)["stage"] == "title_abstract"
     assert tools.screening_status("r1")["excluded"] == 120
     assert tools.screening_audit("r1")["sample_size"] == 50
+
+
+# ---------------------------------------------------------- automated screening passes
+
+
+@dataclass(frozen=True)
+class _Answer:
+    structured: object
+    model: str | None
+    cost_usd: float | None
+
+
+class _Judge:
+    """Includes pubmed:1, excludes the rest; records prompts and the model it was built for."""
+
+    def __init__(self, model: str | None, prompts: list[str]) -> None:
+        self.model = model
+        self.prompts = prompts
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> _Answer:
+        self.prompts.append(prompt)
+        ids = schema["properties"]["decisions"]["items"]["properties"]["record_id"]["enum"]
+        rows = [
+            {
+                "record_id": i,
+                "decision": "include" if i == "pubmed:1" else "exclude",
+                "reason": "Fits: HIIT" if i == "pubmed:1" else "Wrong population: other",
+            }
+            for i in ids
+        ]
+        return _Answer({"decisions": rows}, self.model or "default-model", 0.25)
+
+
+def _judging_server(
+    prompts: list[str], models: list[str | None], submit: Callable[..., None] = _run_now
+) -> MCPServer:
+    def judge_for(model: str | None) -> _Judge:
+        models.append(model)
+        return _Judge(model, prompts)
+
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex}
+    sources = Sources(searchers, _chaser, _suggest, judge=judge_for)
+    return create_server(store, sources, now=lambda: NOON, submit=submit)
+
+
+CRITERIA = "Include: trials of HIIT in adults with type 2 diabetes."
+
+
+@pytest.mark.anyio
+async def test_automated_passes_screen_every_record_with_a_trace() -> None:
+    prompts: list[str] = []
+    models: list[str | None] = []
+    async with Client(_judging_server(prompts, models)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        started = await _call(
+            client,
+            "run_screening_pass",
+            review_id="r1",
+            reviewer="first",
+            criteria=CRITERIA,
+            model="claude-opus-5-5",
+        )
+        await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="second", criteria=CRITERIA
+        )
+        status = await _call(client, "screening_status", review_id="r1")
+    assert started == {"stage": "title_abstract", "reviewer": "first", "started": True}
+    assert models == ["claude-opus-5-5", None]
+    assert len(prompts) == 2
+    assert "Fits: HIIT" not in prompts[1]  # the second pass never sees the first's reasons
+    assert CRITERIA in prompts[0]
+    assert (status["included"], status["excluded"], status["agreement"]["kappa"]) == (1, 1, 1.0)
+    assert status["runs"] == {
+        "first": {
+            "status": "done",
+            "model": "claude-opus-5-5",
+            "prompt_version": "screening-v1",
+            "batches": 1,
+            "decided": 2,
+            "cost_usd": 0.25,
+            "error": None,
+        },
+        "second": {
+            "status": "done",
+            "model": "default-model",
+            "prompt_version": "screening-v1",
+            "batches": 1,
+            "decided": 2,
+            "cost_usd": 0.25,
+            "error": None,
+        },
+    }
+
+
+@pytest.mark.anyio
+async def test_automated_pass_refusals_are_tool_errors() -> None:
+    deferred = Deferred(finish_after=1000)
+    async with Client(_judging_server([], [], submit=deferred.submit)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1", wait_seconds=0)
+        deferred.jobs.pop(0)()  # finish the searches
+        deferred.jobs.pop(0)()
+        await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        running = await _error(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        changed = await _error(
+            client, "run_screening_pass", review_id="r1", reviewer="second", criteria="Other"
+        )
+    assert running == (
+        "Error executing tool run_screening_pass: The first pass is already running at "
+        "title_abstract; follow it with screening_status"
+    )
+    assert changed.startswith(
+        "Error executing tool run_screening_pass: These criteria differ from those already used"
+    )
+
+
+@pytest.mark.anyio
+async def test_automated_pass_needs_a_configured_judge() -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        refused = await _error(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+    assert refused == (
+        "Error executing tool run_screening_pass: No model is configured for automated "
+        "screening on this server"
+    )

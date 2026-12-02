@@ -10,6 +10,7 @@ import os
 import httpx
 
 from sysrev_search.adapters.arxiv import search_arxiv
+from sysrev_search.adapters.claude_cli import ClaudeCli
 from sysrev_search.adapters.clinicaltrials import search_clinicaltrials
 from sysrev_search.adapters.europepmc import search_europepmc
 from sysrev_search.adapters.http import Throttle
@@ -128,4 +129,9 @@ def production_suggester() -> Suggester:
 
 def production_sources(keys: ApiKeys | None = None) -> Sources:
     """Real sources; a user's own keys override the environment's."""
-    return Sources(production_searchers(keys), production_chaser(keys), production_suggester())
+    return Sources(
+        production_searchers(keys),
+        production_chaser(keys),
+        production_suggester(),
+        judge=lambda model: ClaudeCli(model=model),
+    )

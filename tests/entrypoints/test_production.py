@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
+from sysrev_search.adapters.claude_cli import ClaudeCli
 from sysrev_search.adapters.http import Throttle
 from sysrev_search.adapters.mesh import MeshClient
 from sysrev_search.domain.api_queries import (
@@ -228,3 +229,10 @@ def test_a_user_semantic_scholar_key_overrides_the_server_key(
     assert calls["search_semantic_scholar"]["kwargs"] == {"api_key": "user-key"}
     main.production_sources(ApiKeys(openalex="other")).searchers["semanticscholar"](PROTOCOL)
     assert calls["search_semantic_scholar"]["kwargs"] == {"api_key": "server-key"}
+
+
+def test_production_judge_is_the_isolated_claude_cli() -> None:
+    judge_for = main.production_sources().judge
+    assert judge_for is not None
+    assert judge_for("claude-opus-5-5") == ClaudeCli(model="claude-opus-5-5")
+    assert judge_for(None) == ClaudeCli()

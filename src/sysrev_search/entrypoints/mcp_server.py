@@ -47,6 +47,7 @@ from sysrev_search.services.review import (
     NoSeedsError,
     Review,
     ReviewStore,
+    SearchStatus,
     Sources,
     Submit,
     import_export,
@@ -55,6 +56,7 @@ from sysrev_search.services.review import (
     utc_now,
 )
 from sysrev_search.services.screening import (
+    PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
@@ -81,9 +83,11 @@ Typical workflow:
 3. import_export: imports exports the user downloaded from licensed databases.
 4. deduplicate, then export_records to a .ris or .csv file for Rayyan, Covidence or Zotero,
    or screen here (4b).
-4b. Screening in two independent passes: run reviewer="first" and reviewer="second" in
-   separate contexts (e.g. two subagents) that never see each other's decisions; each
-   loops screening_batch -> record_screening until nothing remains. Then
+4b. Screening in two independent passes. Automated: run_screening_pass with
+   reviewer="first", then "second", then "resolver", giving the protocol's eligibility
+   criteria verbatim; each batch is judged by a fresh isolated model session, so the
+   passes cannot see each other. By hand or by subagents: loop screening_batch ->
+   record_screening for each reviewer, in separate contexts. Then
    reviewer="resolver" settles the disagreements, screening_status gives Cohen's kappa,
    and screening_audit draws a sample for a human (reviewer="human"). Repeat with
    stage="full_text" on the included records; export_records with
@@ -205,6 +209,7 @@ class ReviewTools:
         self.searchers = sources.searchers
         self.chaser = sources.chaser
         self.suggester = sources.suggester
+        self.judge_for = sources.judge
         self.now = now
         self.submit = submit
         self.sleep = sleep
@@ -481,7 +486,8 @@ class ReviewTools:
         """Progress of each pass, agreement and Cohen's kappa between the first and second
         passes, unresolved disagreements, final include/exclude counts, and the human
         audit's agreement with the final verdicts."""
-        status = screening_status(self._review(review_id), Stage(stage))
+        review = self._review(review_id)
+        status = screening_status(review, Stage(stage))
         return {
             "stage": stage,
             "records": status.records,
@@ -492,7 +498,55 @@ class ReviewTools:
             "excluded": status.excluded,
             "undecided": status.undecided,
             "human": _agreement(status.human) if status.human else None,
+            "runs": {
+                reviewer: {
+                    "status": run.status.value,
+                    "model": run.model,
+                    "prompt_version": run.prompt_version,
+                    "batches": run.batches,
+                    "decided": run.decided,
+                    "cost_usd": run.cost_usd,
+                    "error": run.error,
+                }
+                for reviewer, run in review.screening_runs.get(stage, {}).items()
+            },
         }
+
+    def run_screening_pass(
+        self,
+        review_id: str,
+        reviewer: Literal["first", "second", "resolver"],
+        criteria: str,
+        model: str | None = None,
+        batch_size: int = 20,
+    ) -> dict[str, Any]:
+        """Run a whole screening pass in the background, each batch judged by a fresh,
+        isolated model session (claude -p: no tools, no settings, no memory), so the pass
+        never sees another pass's decisions or this conversation.
+
+        criteria: the protocol's eligibility criteria, verbatim; every pass of a stage
+        must use the same text. Run reviewer="first" and "second", then "resolver" for
+        the disagreements. Follow progress with screening_status (runs); a failed pass
+        resumes where it stopped when started again. Only title and abstract screening is
+        automated: full-text passes need the full texts.
+        """
+        review = self._review(review_id)
+        stage = Stage.TITLE_ABSTRACT
+        if self.judge_for is None:
+            raise ToolError("No model is configured for automated screening on this server")
+        current = review.screening_runs.get(stage, {}).get(reviewer)
+        if current is not None and current.status == SearchStatus.RUNNING:
+            raise ToolError(
+                f"The {reviewer} pass is already running at {stage}; follow it with "
+                "screening_status"
+            )
+        runner = PassRunner(self.judge_for(model), self.now, self.store.save, batch_size)
+        try:
+            runner.begin(review, stage, Reviewer(reviewer), criteria)
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        self.submit(lambda: runner.run(review, stage, Reviewer(reviewer)))
+        return {"stage": stage.value, "reviewer": reviewer, "started": True}
 
     def screening_audit(
         self,
@@ -602,6 +656,7 @@ TOOL_NAMES = (
     "record_screening",
     "screening_status",
     "screening_audit",
+    "run_screening_pass",
     "prisma_report",
     "check_known_studies",
 )
