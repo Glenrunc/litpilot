@@ -92,7 +92,8 @@ Each person uses their own free OpenAlex and Semantic Scholar keys; nobody needs
 The `sysrev-search-mcp` command is an MCP server exposing the whole search phase as tools:
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
-`record_screening`, `screening_status`, `screening_audit`, `prisma_report` and
+`record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
+`prisma_report` and
 `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/sysrev-search/reviews`
 (default `~/.local/share/sysrev-search/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
@@ -114,6 +115,17 @@ the final verdicts is reported too. The same steps run on full text (`stage="ful
 for the records included on title and abstract, and `export_records` with
 `which="included_full_text"` gives the included studies. Decisions are saved with the
 review and follow their records through a new deduplication.
+
+**Automated passes.** `run_screening_pass` runs a whole title/abstract pass in the
+background: each batch of records goes to a fresh `claude -p` session with no tools, no
+settings files, no memory and no saved session, run from an empty folder, so the passes
+never see each other or the calling conversation. The reply must hold one valid decision
+with a reason per record, or the pass stops (running it again resumes). Both passes and the
+resolver must use the same eligibility criteria; the method, model, prompt version and
+criteria hash of each pass go into the PRISMA report. It uses your Claude Code login. Two
+runs of the same model are consistent rather than truly independent judges, so a high kappa
+is not proof of validity: keep the human audit, or run the second pass with another model
+(`model=...`). Full-text passes are not automated yet.
 
 **Claude Code:**
 
