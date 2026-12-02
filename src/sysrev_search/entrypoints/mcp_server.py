@@ -280,7 +280,8 @@ class ReviewTools:
 
     def search_status(self, review_id: str, wait_seconds: int = 60) -> dict[str, Any]:
         """Wait up to wait_seconds (at most 120) for the running search to finish, then
-        report each source's status, hits and errors, and the PRISMA counts so far."""
+        report each source's status, hits and errors, and the PRISMA counts so far.
+        How each source adapted the search is in prisma_report (item 8)."""
         return self._search_report(self._review(review_id), wait_seconds)
 
     def _search_report(self, review: Review, wait_seconds: int) -> dict[str, Any]:
@@ -294,7 +295,6 @@ class ReviewTools:
                 "hits": search.result.total if search.result else None,
                 "retrieved": len(search.result.records) if search.result else 0,
                 "error": search.error,
-                "notes": list(search.result.notes) if search.result else [],
             }
             for name, search in review.searches.items()
         }

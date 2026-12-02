@@ -180,17 +180,19 @@ async def test_search_reports_each_source_and_isolates_failures() -> None:
     async with Client(_server()) as client:
         await _call(client, "create_review", **PROTOCOL)
         searched = await _call(client, "search_sources", review_id="r1")
+        report = (await _call(client, "prisma_report", review_id="r1"))["markdown"]
+    # Notes are not repeated in every status reply; the PRISMA report keeps them.
     assert searched["sources"] == {
-        "pubmed": {"status": "done", "hits": 5, "retrieved": 1, "error": None, "notes": ["a note"]},
-        "openalex": {"status": "done", "hits": 2, "retrieved": 2, "error": None, "notes": []},
+        "pubmed": {"status": "done", "hits": 5, "retrieved": 1, "error": None},
+        "openalex": {"status": "done", "hits": 2, "retrieved": 2, "error": None},
         "europepmc": {
             "status": "failed",
             "hits": None,
             "retrieved": 0,
             "error": "europepmc: HTTP 500: down",
-            "notes": [],
         },
     }
+    assert "```\n\n- a note\n" in report
     assert (searched["identified"], searched["duplicates_removed"], searched["to_screen"]) == (
         {"pubmed": 1, "openalex": 2},
         1,
