@@ -13,6 +13,7 @@ from sysrev_search.domain.screening import Verdict
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.review import (
     CitationSearch,
+    FullTextInfo,
     ImportedFile,
     Review,
     ReviewSummary,
@@ -79,6 +80,10 @@ def _review(review_id: str = "abc123def456") -> Review:
         },
         audit={"title_abstract": ["openalex:W1"]},
         screening_criteria={"title_abstract": "Include: LLM coding assistants."},
+        full_texts={
+            "openalex:W1": FullTextInfo(True, DAY, "https://x.test/1.pdf", "ab12", 9, 4000),
+            "openalex:W2": FullTextInfo(False, DAY, reason="no open-access PDF found"),
+        },
         screening_runs={
             "title_abstract": {
                 "first": ScreeningRun(
@@ -199,12 +204,13 @@ def test_review_saved_before_screening_existed_loads_with_none(tmp_path: Path) -
     files.save(Review(id="r1", protocol=PROTOCOL))
     path = tmp_path / "r1" / "review.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    del data["screening"], data["audit"], data["screening_criteria"], data["screening_runs"]
+    for name in ("screening", "audit", "screening_criteria", "screening_runs", "full_texts"):
+        del data[name]
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = files.load("r1")
     assert loaded is not None
     assert (loaded.screening, loaded.audit) == ({}, {})
-    assert (loaded.screening_criteria, loaded.screening_runs) == ({}, {})
+    assert (loaded.screening_criteria, loaded.screening_runs, loaded.full_texts) == ({}, {}, {})
 
 
 def test_screening_pass_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Path) -> None:
@@ -240,3 +246,32 @@ def test_run_saved_with_the_old_cost_name_loads(tmp_path: Path) -> None:
     loaded = files.load("r1")
     assert loaded is not None
     assert loaded.screening_runs["title_abstract"]["first"].api_equivalent_usd == 2.5
+
+
+def test_full_texts_are_stored_next_to_the_review_under_safe_names(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save_text("r1", "openalex:W1/x", "Full text.")
+    assert (tmp_path / "r1" / "fulltext" / "openalex_W1_x.txt").read_text(encoding="utf-8") == (
+        "Full text."
+    )
+    assert files.load_text("r1", "openalex:W1/x") == "Full text."
+    assert files.load_text("r1", "arxiv:2401.1") is None
+    with pytest.raises(ReviewFileError, match="Invalid review_id"):
+        files.save_text("../r1", "k", "x")
+
+
+def test_two_texts_of_one_review_and_a_run_without_any_cost(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save_text("r1", "a:1", "one")
+    files.save_text("r1", "a:2", "two")
+    assert (files.load_text("r1", "a:1"), files.load_text("r1", "a:2")) == ("one", "two")
+    review = Review(id="r2", protocol=PROTOCOL)
+    review.screening_runs = {"title_abstract": {"first": ScreeningRun("m", "v", "h", DAY)}}
+    files.save(review)
+    path = tmp_path / "r2" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["screening_runs"]["title_abstract"]["first"]["api_equivalent_usd"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r2")
+    assert loaded is not None
+    assert loaded.screening_runs["title_abstract"]["first"].api_equivalent_usd == 0.0

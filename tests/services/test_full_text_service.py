@@ -1,0 +1,113 @@
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sysrev_search.domain.protocol import Concept, Framework, Protocol
+from sysrev_search.domain.record import Record
+from sysrev_search.domain.screening import Verdict
+from sysrev_search.domain.sources import SourceResult
+from sysrev_search.services.full_text import full_text_counts, retrieve_full_texts
+from sysrev_search.services.review import FullTextInfo, Review, SearchStatus, SourceSearch
+from sysrev_search.services.screening import Reviewer, Stage, record_decisions
+
+PROTOCOL = Protocol(
+    title="t",
+    framework=Framework.PCC,
+    concepts=(Concept(element="Context", label="c", free_text=("hospital*",)),),
+)
+NOON = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class Found:
+    url: str
+    sha256: str
+    pages: int
+    text: str
+
+
+class FakeFinder:
+    """db:1 has a PDF; any other record raises with a reason. Records every lookup."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    def fetch(self, record: Record) -> Found:
+        self.asked.append(record.source_id)
+        if record.source_id == "1":
+            return Found("https://x.test/1.pdf", "ab" * 32, 9, "Full text of study one.")
+        raise RuntimeError("no open-access PDF found")
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.texts: dict[tuple[str, str], str] = {}
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        self.texts[(review_id, key)] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        return self.texts.get((review_id, key))
+
+
+def _review(included: tuple[str, ...]) -> Review:
+    records = tuple(
+        Record("db", str(n), f"Distinct study number {n} about hospital records", doi=f"10.1/{n}")
+        for n in range(1, 4)
+    )
+    review = Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={"db": SourceSearch(SearchStatus.DONE, SourceResult("db", "q", 3, records))},
+    )
+    verdicts = [
+        (f"db:{n}", Verdict.INCLUDE if f"db:{n}" in included else Verdict.EXCLUDE, "r")
+        for n in range(1, 4)
+    ]
+    for reviewer in (Reviewer.FIRST, Reviewer.SECOND):
+        record_decisions(review, Stage.TITLE_ABSTRACT, reviewer, verdicts, lambda: NOON)
+    return review
+
+
+def test_full_texts_are_sought_for_included_records_only_and_stored() -> None:
+    review = _review(("db:1", "db:2"))
+    finder, store, saves = FakeFinder(), MemoryStore(), []
+    retrieve_full_texts(review, finder, store, lambda: NOON, saves.append)
+    assert finder.asked == ["1", "2"]
+    assert review.full_texts == {
+        "db:1": FullTextInfo(
+            retrieved=True,
+            retrieved_at=NOON,
+            url="https://x.test/1.pdf",
+            sha256="ab" * 32,
+            pages=9,
+            chars=len("Full text of study one."),
+        ),
+        "db:2": FullTextInfo(retrieved=False, retrieved_at=NOON, reason="no open-access PDF found"),
+    }
+    assert store.texts == {("r1", "db:1"): "Full text of study one."}
+    assert len(saves) == 2  # after each record
+
+
+def test_records_already_sought_are_not_sought_again() -> None:
+    review = _review(("db:1", "db:2"))
+    finder = FakeFinder()
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, lambda _: None)
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, lambda _: None)
+    assert finder.asked == ["1", "2"]
+
+
+def test_counts_for_prisma() -> None:
+    review = _review(("db:1", "db:2", "db:3"))
+    assert full_text_counts(review) == (3, 0, 0, 3)  # sought, retrieved, not, pending
+    retrieve_full_texts(review, FakeFinder(), MemoryStore(), lambda: NOON, lambda _: None)
+    assert full_text_counts(review) == (3, 1, 2, 0)
+
+
+def test_a_record_already_sought_does_not_stop_the_others_and_the_review_is_saved() -> None:
+    review = _review(("db:1", "db:2"))
+    review.full_texts["db:1"] = FullTextInfo(False, NOON, reason="tried earlier")
+    finder, saves = FakeFinder(), []
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, saves.append)
+    assert finder.asked == ["2"]
+    assert saves == [review]
+    assert saves[0] is review

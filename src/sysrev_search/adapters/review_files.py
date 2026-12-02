@@ -22,6 +22,7 @@ from sysrev_search.domain.screening import Verdict
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.review import (
     CitationSearch,
+    FullTextInfo,
     ImportedFile,
     Review,
     ReviewSummary,
@@ -35,6 +36,8 @@ REVIEW_FILE = "review.json"
 PROTOCOL_FILE = "protocol.json"
 INTERRUPTED = "interrupted: the server stopped before this search finished; search again"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")  # in a record key used as a file name
+FULL_TEXT_FOLDER = "fulltext"
 
 
 class ReviewFileError(ValueError):
@@ -148,6 +151,10 @@ def _to_dict(review: Review) -> dict[str, Any]:
             }
             for stage, runs in review.screening_runs.items()
         },
+        "full_texts": {
+            key: {**asdict(info), "retrieved_at": _time(info.retrieved_at)}
+            for key, info in review.full_texts.items()
+        },
     }
 
 
@@ -232,6 +239,12 @@ def _from_dict(data: dict[str, Any]) -> Review:
             stage: {reviewer: _run(run) for reviewer, run in runs.items()}
             for stage, runs in data.get("screening_runs", {}).items()
         },
+        full_texts={
+            key: FullTextInfo(
+                **{**info, "retrieved_at": datetime.fromisoformat(info["retrieved_at"])}
+            )
+            for key, info in data.get("full_texts", {}).items()
+        },
     )
 
 
@@ -248,8 +261,11 @@ class ReviewFiles:
         return self.directory / review_id
 
     def _write(self, path: Path, data: object) -> None:
+        self._write_text(path, json.dumps(data, ensure_ascii=False))
+
+    def _write_text(self, path: Path, text: str) -> None:
         temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.write_text(text, encoding="utf-8")
         os.replace(temporary, path)
 
     def save(self, review: Review) -> None:
@@ -267,6 +283,20 @@ class ReviewFiles:
             return _from_dict(json.loads(path.read_text(encoding="utf-8")))
         except (ValueError, KeyError, TypeError, ProtocolError) as exc:
             raise ReviewFileError(f"{path} is not a readable review") from exc
+
+    def _text_path(self, review_id: str, key: str) -> Path:
+        return self._folder(review_id) / FULL_TEXT_FOLDER / f"{_UNSAFE.sub('_', key)}.txt"
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        """Store a record's extracted full text next to the review."""
+        path = self._text_path(review_id, key)
+        with self._lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._write_text(path, text)
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        path = self._text_path(review_id, key)
+        return path.read_text(encoding="utf-8") if path.is_file() else None
 
     def summaries(self) -> list[ReviewSummary]:
         """Saved reviews, most recently saved first."""

@@ -113,6 +113,19 @@ class ScreeningDecision:
     decided_at: datetime
 
 
+@dataclass(frozen=True)
+class FullTextInfo:
+    """Outcome of looking for a record's full text; the text itself is stored apart."""
+
+    retrieved: bool
+    retrieved_at: datetime
+    url: str | None = None
+    sha256: str | None = None  # of the PDF file
+    pages: int = 0
+    chars: int = 0
+    reason: str | None = None  # why it was not retrieved
+
+
 @dataclass
 class ScreeningRun:
     """How an automated screening pass was run, for the methods section."""
@@ -145,6 +158,7 @@ class Review:
     audit: dict[str, list[str]] = field(default_factory=dict)  # stage -> sampled record keys
     screening_criteria: dict[str, str] = field(default_factory=dict)  # stage -> criteria
     screening_runs: dict[str, dict[str, ScreeningRun]] = field(default_factory=dict)
+    full_texts: dict[str, FullTextInfo] = field(default_factory=dict)  # record key -> outcome
 
     @property
     def searching(self) -> bool:
