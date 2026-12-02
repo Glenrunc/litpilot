@@ -245,6 +245,9 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
 # ----------------------------------------------------------------- automated passes
 
 METHOD = "claude -p (isolated print session: no tools, no settings, empty folder)"
+# Default models (Claude Code aliases): the second pass uses another model than the first,
+# so the two passes are not the same judge run twice.
+DEFAULT_MODELS = {Reviewer.FIRST: "opus", Reviewer.SECOND: "sonnet", Reviewer.RESOLVER: "opus"}
 _STAGE_LABEL = {Stage.TITLE_ABSTRACT: "title and abstract", Stage.FULL_TEXT: "full text"}
 
 

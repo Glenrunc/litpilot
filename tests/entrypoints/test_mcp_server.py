@@ -1235,7 +1235,8 @@ async def test_automated_passes_screen_every_record_with_a_trace() -> None:
         )
         status = await _call(client, "screening_status", review_id="r1")
     assert started == {"stage": "title_abstract", "reviewer": "first", "started": True}
-    assert models == ["claude-opus-5-5", None]
+    # Without a model, the second pass uses another model than the first: a second view.
+    assert models == ["claude-opus-5-5", "sonnet"]
     assert len(prompts) == 2
     assert "Fits: HIIT" not in prompts[1]  # the second pass never sees the first's reasons
     assert CRITERIA in prompts[0]
@@ -1252,7 +1253,7 @@ async def test_automated_passes_screen_every_record_with_a_trace() -> None:
         },
         "second": {
             "status": "done",
-            "model": "default-model",
+            "model": "sonnet",
             "prompt_version": "screening-v1",
             "batches": 1,
             "decided": 2,
@@ -1331,3 +1332,16 @@ def test_direct_pass_batches_twenty_by_default() -> None:
         return len(prompts)
 
     assert (run_with(None), run_with(50)) == (2, 1)
+
+
+@pytest.mark.anyio
+async def test_default_models_differ_between_passes() -> None:
+    models: list[str | None] = []
+    async with Client(_judging_server([], models)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second", "resolver"):
+            await _call(
+                client, "run_screening_pass", review_id="r1", reviewer=reviewer, criteria=CRITERIA
+            )
+    assert models == ["opus", "sonnet", "opus"]

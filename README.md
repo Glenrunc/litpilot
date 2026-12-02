@@ -123,9 +123,12 @@ never see each other or the calling conversation. The reply must hold one valid 
 with a reason per record, or the pass stops (running it again resumes). Both passes and the
 resolver must use the same eligibility criteria; the method, model, prompt version and
 criteria hash of each pass go into the PRISMA report. It uses your Claude Code login. Two
-runs of the same model are consistent rather than truly independent judges, so a high kappa
-is not proof of validity: keep the human audit, or run the second pass with another model
-(`model=...`). Full-text passes are not automated yet.
+runs of the same model are consistent rather than truly independent judges, so by default
+the second pass uses another model (`sonnet`, against `opus` for the first pass and the
+resolver; `model=...` overrides it). A high kappa is still not proof of validity: keep the
+human audit. The `api_equivalent_usd` of a run is what its calls would cost at API prices;
+with a Claude subscription nothing is billed, the calls count against your plan's usage
+limits. Full-text passes are not automated yet.
 
 **Claude Code:**
 

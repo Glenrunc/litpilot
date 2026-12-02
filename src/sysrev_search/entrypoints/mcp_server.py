@@ -56,6 +56,7 @@ from sysrev_search.services.review import (
     utc_now,
 )
 from sysrev_search.services.screening import (
+    DEFAULT_MODELS,
     PassRunner,
     Reviewer,
     ScreeningError,
@@ -525,7 +526,9 @@ class ReviewTools:
         never sees another pass's decisions or this conversation.
 
         criteria: the protocol's eligibility criteria, verbatim; every pass of a stage
-        must use the same text. Run reviewer="first" and "second", then "resolver" for
+        must use the same text. model: a Claude Code model name or alias; by default the
+        first pass and the resolver use "opus" and the second pass "sonnet", so the two
+        passes are two different judges. Run reviewer="first" and "second", then "resolver" for
         the disagreements. Follow progress with screening_status (runs; api_equivalent_usd
         is what the calls would cost at API prices: with a Claude subscription nothing is
         billed, they count against the plan's usage limits); a failed pass resumes where it
@@ -542,7 +545,8 @@ class ReviewTools:
                 f"The {reviewer} pass is already running at {stage}; follow it with "
                 "screening_status"
             )
-        runner = PassRunner(self.judge_for(model), self.now, self.store.save, batch_size)
+        judge = self.judge_for(model or DEFAULT_MODELS[Reviewer(reviewer)])
+        runner = PassRunner(judge, self.now, self.store.save, batch_size)
         try:
             runner.begin(review, stage, Reviewer(reviewer), criteria)
         except ScreeningError as exc:
