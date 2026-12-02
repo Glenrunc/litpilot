@@ -93,7 +93,7 @@ The `sysrev-search-mcp` command is an MCP server exposing the whole search phase
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
-`prisma_report` and
+`retrieve_full_texts`, `prisma_report` and
 `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/sysrev-search/reviews`
 (default `~/.local/share/sysrev-search/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
@@ -128,7 +128,19 @@ the second pass uses another model (`sonnet`, against `opus` for the first pass 
 resolver; `model=...` overrides it). A high kappa is still not proof of validity: keep the
 human audit. The `api_equivalent_usd` of a run is what its calls would cost at API prices;
 with a Claude subscription nothing is billed, the calls count against your plan's usage
-limits. Full-text passes are not automated yet.
+limits.
+
+**Full texts.** `retrieve_full_texts` seeks the open-access PDF of every record included on
+title and abstract: OpenAlex gives the open-access links by DOI, and an arXiv DOI gives the
+arXiv PDF (Unpaywall is not used: it needs an email address with every request). A link
+counts only if it really returns a PDF, which is then read with pypdf; the PDF's link and
+SHA-256 are kept with the review and the text is stored next to it. Records without an
+open-access PDF are reported as "not retrieved" in the PRISMA flow diagram rather than
+judged on their abstract. `run_screening_pass` with `stage="full_text"` then judges each
+retrieved article alone from its full text, and every decision must quote at least 20
+characters of the article: the quote is checked against the extracted text (ignoring case,
+punctuation and PDF line breaks) and a quote that is not there stops the pass, so a
+decision cannot rest on an invented passage.
 
 **Claude Code:**
 
