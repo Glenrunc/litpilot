@@ -12,7 +12,7 @@ from typing import Protocol as Port
 
 from sysrev_search.domain.record import Record
 from sysrev_search.services.review import Clock, FullTextInfo, Review
-from sysrev_search.services.screening import Stage, included
+from sysrev_search.services.screening import Stage, TextStore, included
 
 
 class FoundText(Port):
@@ -31,13 +31,6 @@ class FullTextFinder(Port):
     cannot (port; see adapters.full_text)."""
 
     def fetch(self, record: Record) -> FoundText: ...
-
-
-class TextStore(Port):
-    """Where extracted full texts are kept, apart from the review (port)."""
-
-    def save_text(self, review_id: str, key: str, text: str) -> None: ...
-    def load_text(self, review_id: str, key: str) -> str | None: ...
 
 
 class FullTextCounts(NamedTuple):

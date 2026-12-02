@@ -12,6 +12,7 @@ from sysrev_search.domain.screening_prompt import SYSTEM_PROMPT
 from sysrev_search.domain.sources import SourceResult
 from sysrev_search.services.review import (
     CitationSearch,
+    FullTextInfo,
     Review,
     ScreeningRun,
     SearchStatus,
@@ -356,6 +357,7 @@ def test_second_pass_sees_no_first_pass_decision_and_runs_in_reverse_order() -> 
     assert "Fits: assistant" not in prompt
     assert "first reviewer" not in prompt
     assert prompt.index("record_id: db:3") < prompt.index("record_id: db:1")
+    assert "disagreed" not in prompt  # only the resolver is told about disagreements
 
 
 def test_resolver_pass_gets_both_decisions_on_disagreements_only() -> None:
@@ -475,8 +477,8 @@ def test_refusal_messages_in_full() -> None:
     with pytest.raises(ScreeningError) as full_text:
         runner.begin(review, FT, FIRST, CRITERIA_TEXT)
     assert str(full_text.value) == (
-        "Automated full-text screening needs the full texts, which sysrev-search does not "
-        "retrieve yet: screen full texts by hand or in a session that reads them"
+        "Automated full-text screening needs the full texts: retrieve them first "
+        "(retrieve_full_texts)"
     )
     runner.begin(review, TA, FIRST, CRITERIA_TEXT)
     with pytest.raises(ScreeningError) as changed:
@@ -484,4 +486,121 @@ def test_refusal_messages_in_full() -> None:
     assert str(changed.value) == (
         "These criteria differ from those already used at this stage: both passes and the "
         "resolver must apply the same criteria"
+    )
+
+
+# ----------------------------------------------------------- automated full text
+
+
+class TextMemory:
+    def __init__(self, texts: dict[str, str]) -> None:
+        self.texts = texts
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        self.texts[key] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        return self.texts.get(key) if review_id == "r1" else None
+
+
+class QuotingJudge:
+    """Includes with a quote taken from the text it is shown, or a made-up one."""
+
+    def __init__(self, invent: bool = False) -> None:
+        self.prompts: list[str] = []
+        self.systems: list[str] = []
+        self.invent = invent
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+        self.prompts.append(prompt)
+        self.systems.append(system_prompt)
+        [record_id] = schema["properties"]["decisions"]["items"]["properties"]["record_id"]["enum"]
+        quote = "a sentence the article never says" if self.invent else "customer data is masked"
+        row = {
+            "record_id": record_id,
+            "decision": "include",
+            "reason": "Fits: masking",
+            "quote": quote,
+        }
+        return JudgeAnswer({"decisions": [row]}, "model-x", 0.1)
+
+
+def _full_text_review() -> tuple[Review, TextMemory]:
+    review = _review(3)
+    for reviewer in (FIRST, SECOND):
+        _decide(review, reviewer, {"db:1": IN, "db:2": IN, "db:3": IN})
+    review.full_texts = {
+        "db:1": FullTextInfo(True, NOON, "u1", "h1", 3, 40),
+        "db:2": FullTextInfo(False, NOON, reason="no open-access PDF found"),
+        "db:3": FullTextInfo(True, NOON, "u3", "h3", 3, 40),
+    }
+    texts = TextMemory(
+        {
+            "db:1": "In this study customer data is masked.",
+            "db:3": "Here customer data is masked too.",
+        }
+    )
+    return review, texts
+
+
+def test_full_text_pass_reads_each_retrieved_text_one_record_at_a_time() -> None:
+    review, texts = _full_text_review()
+    judge = QuotingJudge()
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 20, texts)
+    runner.begin(review, FT, FIRST, CRITERIA_TEXT)
+    runner.run(review, FT, FIRST)
+    decisions = review.screening["full_text"]["first"]
+    assert sorted(decisions) == ["db:1", "db:3"]  # db:2 has no full text: not screened
+    assert decisions["db:1"].reason == 'Fits: masking | quote: "customer data is masked"'
+    assert len(judge.prompts) == 2
+    assert "In this study customer data is masked." in judge.prompts[0]
+    assert judge.systems == [SYSTEM_PROMPT, SYSTEM_PROMPT]
+    assert all("disagreed" not in prompt for prompt in judge.prompts)
+    assert review.screening_runs["full_text"]["first"].status == SearchStatus.DONE
+
+
+def test_invented_quote_stops_the_full_text_pass() -> None:
+    review, texts = _full_text_review()
+    runner = PassRunner(QuotingJudge(invent=True), lambda: NOON, lambda _: None, 20, texts)
+    runner.begin(review, FT, FIRST, CRITERIA_TEXT)
+    runner.run(review, FT, FIRST)
+    run = review.screening_runs["full_text"]["first"]
+    assert (run.status, run.error) == (
+        SearchStatus.FAILED,
+        "Quote for db:1 not found in its full text",
+    )
+    assert review.screening.get("full_text", {}).get("first", {}) == {}
+
+
+def test_full_text_resolver_sees_both_passes() -> None:
+    review, texts = _full_text_review()
+    record_decisions(
+        review, FT, FIRST, [("db:1", IN, "Fits: a"), ("db:3", IN, "Fits: b")], lambda: NOON
+    )
+    record_decisions(
+        review,
+        FT,
+        SECOND,
+        [("db:1", OUT, "No assistant: x"), ("db:3", IN, "Fits: c")],
+        lambda: NOON,
+    )
+    judge = QuotingJudge()
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 20, texts)
+    runner.begin(review, FT, RESOLVER, CRITERIA_TEXT)
+    runner.run(review, FT, RESOLVER)
+    [prompt] = judge.prompts
+    assert "first reviewer: include (Fits: a)\nsecond reviewer: exclude (No assistant: x)" in prompt
+    assert sorted(review.screening["full_text"]["resolver"]) == ["db:1"]
+
+
+def test_missing_stored_text_stops_the_pass_with_its_record() -> None:
+    review, texts = _full_text_review()
+    del texts.texts["db:1"]
+    runner = PassRunner(QuotingJudge(), lambda: NOON, lambda _: None, 20, texts)
+    runner.begin(review, FT, FIRST, CRITERIA_TEXT)
+    runner.run(review, FT, FIRST)
+    run = review.screening_runs["full_text"]["first"]
+    assert (run.status, run.error) == (
+        SearchStatus.FAILED,
+        "The stored full text of db:1 is missing",
     )

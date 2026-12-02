@@ -15,6 +15,7 @@ import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Protocol as Port
 
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.screening import (
@@ -29,13 +30,17 @@ from sysrev_search.domain.screening_prompt import (
     SYSTEM_PROMPT,
     PriorDecision,
     RecordText,
+    build_full_text_prompt,
     build_prompt,
+    full_text_schema,
+    parse_full_text_reply,
     parse_reply,
     reply_schema,
 )
 from sysrev_search.services.review import (
     Clock,
     Judge,
+    JudgeAnswer,
     Review,
     ScreeningDecision,
     ScreeningRun,
@@ -256,24 +261,35 @@ def _record_text(merged: MergedRecord) -> RecordText:
     return RecordText(_key(merged), r.title, r.abstract, r.year, r.journal, r.keywords)
 
 
+class TextStore(Port):
+    """Where extracted full texts are kept, apart from the review (port)."""
+
+    def save_text(self, review_id: str, key: str, text: str) -> None: ...
+    def load_text(self, review_id: str, key: str) -> str | None: ...
+
+
 @dataclass(frozen=True)
 class PassRunner:
-    """Runs a reviewer's pass batch by batch with a judge, saving after every batch."""
+    """Runs a reviewer's pass batch by batch with a judge, saving after every batch.
+
+    On full text, it judges one record at a time from its stored text, and only the
+    records whose full text was retrieved; each decision must quote the text.
+    """
 
     judge: Judge
     now: Clock
     save: Callable[[Review], None]
     batch_size: int = 20
+    texts: TextStore | None = None  # needed for full-text passes
 
     def begin(self, review: Review, stage: Stage, reviewer: Reviewer, criteria: str) -> None:
         """Check the pass may run, fix the stage's criteria and record a running run."""
         if reviewer == Reviewer.HUMAN:
             raise ScreeningError("The human audit cannot be automated")
-        if stage == Stage.FULL_TEXT:
+        if stage == Stage.FULL_TEXT and self.texts is None:
             raise ScreeningError(
-                "Automated full-text screening needs the full texts, which sysrev-search "
-                "does not retrieve yet: screen full texts by hand or in a session that reads "
-                "them"
+                "Automated full-text screening needs the full texts: retrieve them first "
+                "(retrieve_full_texts)"
             )
         text = criteria.strip()
         if not text:
@@ -292,30 +308,59 @@ class PassRunner:
         )
         self.save(review)
 
+    def _todo(self, review: Review, stage: Stage, reviewer: Reviewer) -> list[MergedRecord]:
+        todo = pending(review, stage, reviewer)
+        if stage == Stage.FULL_TEXT:  # records without a retrieved full text are not judged
+            retrieved = {k for k, info in review.full_texts.items() if info.retrieved}
+            todo = [m for m in todo if _key(m) in retrieved]
+        if reviewer == Reviewer.SECOND:  # the other order from the first pass
+            todo.reverse()
+        return todo
+
+    def _priors(
+        self, review: Review, stage: Stage, reviewer: Reviewer, merged: MergedRecord
+    ) -> list[PriorDecision]:
+        if reviewer != Reviewer.RESOLVER:
+            return []
+        return [
+            PriorDecision(name, d.verdict, d.reason)
+            for name, d in pass_decisions(review, stage, merged).items()
+        ]
+
+    def _judge_batch(
+        self, review: Review, stage: Stage, reviewer: Reviewer, batch: list[MergedRecord]
+    ) -> tuple[list[tuple[str, Verdict, str]], JudgeAnswer]:
+        criteria = review.screening_criteria[stage]
+        if stage == Stage.FULL_TEXT:
+            [merged] = batch
+            key = _key(merged)
+            text = self.texts.load_text(review.id, key) if self.texts else None
+            if text is None:
+                raise ScreeningError(f"The stored full text of {key} is missing")
+            priors = self._priors(review, stage, reviewer, merged)
+            prompt = build_full_text_prompt(criteria, _record_text(merged), text, priors)
+            answer = self.judge.judge(SYSTEM_PROMPT, prompt, full_text_schema(key))
+            return parse_full_text_reply(answer.structured, key, text), answer
+        records = [_record_text(m) for m in batch]
+        ids = [r.record_id for r in records]
+        priors_by_key = {_key(m): self._priors(review, stage, reviewer, m) for m in batch}
+        prompt = build_prompt(
+            _STAGE_LABEL[stage],
+            criteria,
+            records,
+            priors_by_key if reviewer == Reviewer.RESOLVER else None,
+        )
+        answer = self.judge.judge(SYSTEM_PROMPT, prompt, reply_schema(ids))
+        return parse_reply(answer.structured, ids), answer
+
     def run(self, review: Review, stage: Stage, reviewer: Reviewer) -> None:
         """Judge the pending records until none is left or a batch fails; a failure is
         recorded on the run, and running the pass again resumes it."""
         run = review.screening_runs[stage][reviewer]
-        criteria = review.screening_criteria[stage]
+        size = 1 if stage == Stage.FULL_TEXT else max(1, self.batch_size)
         try:
-            while todo := pending(review, stage, reviewer):
-                if reviewer == Reviewer.SECOND:  # the other order from the first pass
-                    todo.reverse()
-                batch = todo[: max(1, self.batch_size)]
-                priors = None
-                if reviewer == Reviewer.RESOLVER:
-                    priors = {
-                        _key(m): [
-                            PriorDecision(name, d.verdict, d.reason)
-                            for name, d in pass_decisions(review, stage, m).items()
-                        ]
-                        for m in batch
-                    }
-                records = [_record_text(m) for m in batch]
-                ids = [r.record_id for r in records]
-                prompt = build_prompt(_STAGE_LABEL[stage], criteria, records, priors)
-                answer = self.judge.judge(SYSTEM_PROMPT, prompt, reply_schema(ids))
-                entries = parse_reply(answer.structured, ids)
+            while todo := self._todo(review, stage, reviewer):
+                entries, answer = self._judge_batch(review, stage, reviewer, todo[:size])
                 record_decisions(review, stage, reviewer, entries, self.now)
                 run.model = answer.model or run.model
                 run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
