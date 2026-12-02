@@ -12,11 +12,8 @@ from sysrev_search.domain.record import Record
 from sysrev_search.domain.sources import SourceError, TooManyResultsError
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "api" / "openalex_page1.json"
-QUERY = OpenAlexQuery(
-    search='"novel coronavirus" AND pneumonia AND wuhan',
-    filter="publication_year:2020",
-    notes=("a note",),
-)
+FILTER = 'title_abstract_keywords.search.exact:"novel coronavirus",publication_year:2020'
+QUERY = OpenAlexQuery(filter=FILTER, notes=("a note",))
 
 
 def _page1() -> dict[str, Any]:
@@ -100,9 +97,7 @@ def test_maps_real_work_to_record() -> None:
         "10.1186/s40169-020-00271-z",
     )
     assert (result.source, result.total, result.notes) == ("openalex", 2, ("a note",))
-    assert (
-        result.query == '"novel coronavirus" AND pneumonia AND wuhan | filter=publication_year:2020'
-    )
+    assert result.query == f"filter={FILTER}"
 
 
 def test_sparse_work_maps_missing_fields_to_none() -> None:
@@ -120,23 +115,11 @@ def test_follows_cursor_with_api_key_and_hides_key_from_query() -> None:
     result = search_openalex(QUERY, client, _throttle(), api_key="secret")
     assert [r.source_id for r in result.records] == ["W3003668884", "W3006967091"]
     assert [dict(r.url.params) for r in seen] == [
-        {
-            "search.title_and_abstract.exact": '"novel coronavirus" AND pneumonia AND wuhan',
-            "per_page": "100",
-            "cursor": cursor,
-            "select": SELECT,
-            "filter": "publication_year:2020",
-        }
+        {"filter": FILTER, "per_page": "100", "cursor": cursor, "select": SELECT}
         for cursor in ("*", "C2", "C3")
     ]
     assert "secret" not in result.query
     assert result.total == 150
-
-
-def test_no_filter_param_when_query_has_none() -> None:
-    client, seen = _serve(_page(0, [], None))
-    result = search_openalex(OpenAlexQuery("x", None, ()), client, _throttle())
-    assert ("filter" in seen[0].url.params, result.query, result.records) == (False, "x", ())
 
 
 def test_more_than_one_page_without_key_is_refused() -> None:

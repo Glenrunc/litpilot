@@ -52,9 +52,8 @@
   <details>
     <summary>Queries sent</summary>
     <p><strong>PubMed:</strong> the PubMed string above.</p>
-    <p><strong>OpenAlex</strong> (title and abstract, no stemming):</p>
-    <pre>{{ openalex.search }}{% if openalex.filter %}
-filter: {{ openalex.filter }}{% endif %}</pre>
+    <p><strong>OpenAlex</strong> (title, abstract and keywords, no stemming):</p>
+    <pre>filter: {{ openalex.filter }}</pre>
     {% if openalex.notes %}<ul class="notes">{% for n in openalex.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
     <p><strong>Europe PMC:</strong></p>
     <pre>{{ europepmc.query }}</pre>

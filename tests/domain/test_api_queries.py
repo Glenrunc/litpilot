@@ -39,42 +39,54 @@ HEADING_NOTE_EP = "type 2 diabetes: MeSH/Emtree headings not used in Europe PMC 
 # ---------------------------------------------------------------------- OpenAlex
 
 
+OA_DIABETES = 'title_abstract_keywords.search.exact:"type 2 diabetes"|T2DM'
+OA_EXERCISE = 'title_abstract_keywords.search.exact:exercise|"physical activit*"'
+
+
 def test_openalex_full() -> None:
+    # One exact (no-stem) filter per concept, ANDed by commas; inside a filter, '|' is OR
+    # and '*' truncates, also inside a quoted phrase (checked live, December 2026:
+    # "code assistant*" gives 262 works, like "code assistant" OR "code assistants",
+    # where the former (code AND assistant*) gave 9,878).
     query = build_openalex(_protocol(Limits(year_from=2010, year_to=2024, languages=("english",))))
-    assert query.search == ('("type 2 diabetes" OR T2DM) AND (exercise OR (physical AND activit*))')
-    assert query.filter == "publication_year:2010-2024,language:en"
-    assert query.notes == (HEADING_NOTE_OA, PHRASE_NOTE)
+    assert query.filter == f"{OA_DIABETES},{OA_EXERCISE},publication_year:2010-2024,language:en"
+    assert query.notes == (HEADING_NOTE_OA,)
 
 
-def test_openalex_without_limits_has_no_filter() -> None:
+def test_openalex_without_limits_has_only_concept_filters() -> None:
     query = build_openalex(_protocol(Limits(), EXERCISE))
-    assert (query.search, query.filter) == ("(exercise OR (physical AND activit*))", None)
+    assert (query.filter, query.notes) == (OA_EXERCISE, ())
 
 
 def test_openalex_open_year_ranges() -> None:
-    assert build_openalex(_protocol(Limits(year_from=2015))).filter == "publication_year:>2014"
-    assert build_openalex(_protocol(Limits(year_to=2020))).filter == "publication_year:<2021"
+    from_2015 = build_openalex(_protocol(Limits(year_from=2015), EXERCISE)).filter
+    to_2020 = build_openalex(_protocol(Limits(year_to=2020), EXERCISE)).filter
+    assert (from_2015, to_2020) == (
+        f"{OA_EXERCISE},publication_year:>2014",
+        f"{OA_EXERCISE},publication_year:<2021",
+    )
 
 
 def test_openalex_languages_and_unknown_language() -> None:
-    query = build_openalex(_protocol(Limits(languages=("english", "klingon", "french"))))
-    assert query.filter == "language:en|fr"
+    query = build_openalex(_protocol(Limits(languages=("english", "klingon", "french")), EXERCISE))
+    assert query.filter == f"{OA_EXERCISE},language:en|fr"
     assert query.notes[-1] == "Language 'klingon' has no known code: limit not applied"
 
 
-def test_openalex_all_languages_unknown_gives_no_filter() -> None:
-    assert build_openalex(_protocol(Limits(languages=("klingon",)))).filter is None
+def test_openalex_all_languages_unknown_adds_no_language_filter() -> None:
+    query = build_openalex(_protocol(Limits(languages=("klingon",)), EXERCISE))
+    assert query.filter == OA_EXERCISE
 
 
-def test_openalex_untruncated_phrase_stays_quoted() -> None:
-    concept = Concept(element="Outcome", label="o", free_text=("blood glucose",))
-    query = build_openalex(_protocol(Limits(), concept))
-    assert (query.search, query.notes) == ('("blood glucose")', ())
-
-
-def test_openalex_repeated_note_appears_once() -> None:
-    other = Concept(element="Outcome", label="o", free_text=("physical activit*",))
-    assert build_openalex(_protocol(Limits(), EXERCISE, other)).notes == (PHRASE_NOTE,)
+def test_openalex_quotes_phrases_and_words_with_punctuation() -> None:
+    # Unquoted, OpenAlex splits "de-identification" on the hyphen: 148,146 works against
+    # 3,356 quoted (checked live). A comma would also end the filter.
+    terms = ("de-identification", "GPT-4o", "diabetes, type 2", "blood glucose", "LLM", "anonymi*")
+    concept = Concept(element="Outcome", label="o", free_text=terms)
+    assert build_openalex(_protocol(Limits(), concept)).filter == (
+        'title_abstract_keywords.search.exact:"de-identification"|"GPT-4o"|"diabetes, type 2"'
+        '|"blood glucose"|LLM|anonymi*'
+    )
 
 
 # -------------------------------------------------------------------- Europe PMC

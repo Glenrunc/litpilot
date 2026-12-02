@@ -342,7 +342,10 @@ def test_pages_render_with_status_200(client: TestClient) -> None:
 
 def test_review_page_shows_open_source_queries(client: TestClient) -> None:
     page = client.get(_create(client)).text
-    assert "(&#34;type 2 diabetes&#34; OR T2DM) AND (HIIT)" in page
+    assert (
+        "title_abstract_keywords.search.exact:&#34;type 2 diabetes&#34;|T2DM,"
+        "title_abstract_keywords.search.exact:HIIT" in page
+    )
     assert "TITLE_ABS:(&#34;type 2 diabetes&#34; OR T2DM) AND TITLE_ABS:(HIIT)" in page
 
 

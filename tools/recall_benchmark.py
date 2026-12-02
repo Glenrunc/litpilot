@@ -93,9 +93,7 @@ def count_hits(protocol: Protocol, client: httpx.Client) -> dict[str, int]:
         params={"query": build_europepmc(protocol).query, "format": "json", "pageSize": "1"},
     ).json()["hitCount"]
     query = build_openalex(protocol)
-    params = {"search.title_and_abstract.exact": query.search, "per_page": "1", "select": "id"}
-    if query.filter:
-        params["filter"] = query.filter
+    params = {"filter": query.filter, "per_page": "1", "select": "id"}
     key = os.environ.get("OPENALEX_API_KEY")
     auth = {"Authorization": f"Bearer {key}"} if key else {}
     openalex = client.get("https://api.openalex.org/works", params=params, headers=auth)

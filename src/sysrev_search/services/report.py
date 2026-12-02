@@ -18,7 +18,7 @@ DIRECT_SOURCES = {
     "europepmc": ("Europe PMC", "Europe PMC REST API, searched by sysrev-search"),
     "openalex": (
         "OpenAlex",
-        "OpenAlex API (title and abstract, exact words), searched by sysrev-search",
+        "OpenAlex API (title, abstract and keywords, exact words), searched by sysrev-search",
     ),
     "clinicaltrials": (
         "ClinicalTrials.gov",
@@ -68,7 +68,7 @@ def _direct_entry(name: str, search: SourceSearch, review: Review) -> SourceEntr
 def _direct_strategy(name: str, review: Review) -> str:
     protocol = review.protocol
     if name == "openalex":
-        return build_openalex(protocol).search
+        return build_openalex(protocol).filter
     if name == "europepmc":
         return build_europepmc(protocol).query
     if name == "clinicaltrials":

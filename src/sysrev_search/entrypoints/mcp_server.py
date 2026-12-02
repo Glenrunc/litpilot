@@ -237,7 +237,7 @@ class ReviewTools:
                 for s in build_all(protocol)
             ],
             "open_source_queries": {
-                "openalex": {"search": openalex.search, "filter": openalex.filter},
+                "openalex": {"filter": openalex.filter},
                 "europepmc": {"query": europepmc.query},
                 "clinicaltrials": {"term": registry.term, "filter": registry.filter},
                 "semanticscholar": {

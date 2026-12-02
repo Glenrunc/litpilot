@@ -1,16 +1,22 @@
 """Translate a protocol into queries for the open sources searched directly.
 
 PubMed uses the same string as `query.build_search(protocol, Database.PUBMED)`.
-OpenAlex and Europe PMC need their own syntax, checked against the live APIs
-(November 2026):
+OpenAlex (checked live, December 2026) is searched with one
+`title_abstract_keywords.search.exact` filter per concept (title, abstract and keywords,
+like Scopus TITLE-ABS-KEY), ANDed by commas, with '|' between terms. In this exact
+(no-stem) filter '*' also truncates inside a quoted phrase: "code assistant*" finds 262
+works, as many as "code assistant" OR "code assistants", where the earlier translation
+(code AND assistant*) in the `search` parameter found 9,878. The `search` parameter refuses
+'*' inside a phrase unless the phrase is the whole search. Terms with punctuation are
+quoted: unquoted, "de-identification" is split on the hyphen (148,146 works against 3,356
+quoted), and a comma would end the filter. On the recall benchmark (18 reviews) the
+change cut OpenAlex hits by 9% and lost 3 of 446 included studies, all three still found
+by Europe PMC; on a software-engineering review it cut OpenAlex hits from 2,519 to 357.
 
-- neither accepts truncation inside a quoted phrase (OpenAlex returns HTTP 400,
-  Europe PMC silently returns 0 hits), so "physical activit*" becomes
-  (physical AND activit*): both words anywhere in title/abstract. This is broader
-  than the phrase, which keeps recall and costs precision at screening;
-- OpenAlex is searched with `search.title_and_abstract.exact` (no stemming,
-  wildcards allowed), as the default stemmed search rejects wildcards;
-- Europe PMC's MESH field returns a small fraction of PubMed's MeSH hits
+Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase,
+so "physical activit*" becomes (physical AND activit*): both words anywhere in
+title/abstract, broader than the phrase, which keeps recall and costs precision at
+screening. Its MESH field returns a small fraction of PubMed's MeSH hits
   (3,552 versus 205,318 for "Diabetes Mellitus, Type 2"), so headings are not used.
 
 ClinicalTrials.gov (API v2, checked December 2026) has no truncation: "diabet*" finds 82
@@ -30,6 +36,7 @@ cannot truncate inside a phrase ("type 2 diabet*" finds 90 papers). Unquoted hyp
 words are split, so they are quoted.
 """
 
+import re
 from dataclasses import dataclass
 
 from sysrev_search.domain.protocol import Concept, Limits, Protocol
@@ -56,8 +63,7 @@ _PHRASE_NOTE = (
 
 @dataclass(frozen=True)
 class OpenAlexQuery:
-    search: str  # value of search.title_and_abstract.exact
-    filter: str | None  # value of filter=, or None
+    filter: str  # value of filter=: one exact title/abstract filter per concept, then limits
     notes: tuple[str, ...]
 
 
@@ -129,17 +135,26 @@ def _openalex_years(limits: Limits) -> str | None:
     return None
 
 
+_PLAIN_TERM = re.compile(r"\w+\*?")
+
+
+def _openalex_value(term: str) -> str:
+    return term if _PLAIN_TERM.fullmatch(term) else f'"{term}"'
+
+
+def _openalex_concept(concept: Concept) -> str:
+    values = "|".join(_openalex_value(t) for t in concept.free_text)
+    return f"title_abstract_keywords.search.exact:{values}"
+
+
 def build_openalex(protocol: Protocol) -> OpenAlexQuery:
     notes = _heading_notes(protocol.concepts, "OpenAlex")
-    search = " AND ".join(_concept(c, notes) for c in protocol.concepts)
-    filters = []
+    filters = [_openalex_concept(c) for c in protocol.concepts]
     if (years := _openalex_years(protocol.limits)) is not None:
         filters.append(years)
     if codes := _language_codes(protocol.limits, 0, notes):
         filters.append("language:" + "|".join(codes))
-    return OpenAlexQuery(
-        search=search, filter=",".join(filters) or None, notes=tuple(dict.fromkeys(notes))
-    )
+    return OpenAlexQuery(filter=",".join(filters), notes=tuple(dict.fromkeys(notes)))
 
 
 def build_europepmc(protocol: Protocol) -> EuropePmcQuery:

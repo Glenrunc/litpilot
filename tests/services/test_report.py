@@ -72,8 +72,9 @@ def test_direct_searches_become_entries_with_exact_queries() -> None:
     )
     assert openalex == SourceEntry(
         name="OpenAlex",
-        interface="OpenAlex API (title and abstract, exact words), searched by sysrev-search",
-        strategy=build_openalex(PROTOCOL).search,
+        interface="OpenAlex API (title, abstract and keywords, exact words), searched by "
+        "sysrev-search",
+        strategy=build_openalex(PROTOCOL).filter,
         searched_on=date(2026, 11, 1),
         records=0,
         notes=("Search failed: openalex: no key",),

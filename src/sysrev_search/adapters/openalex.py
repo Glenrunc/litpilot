@@ -98,10 +98,8 @@ def search_openalex(
     api_key: str | None = None,
     max_records: int = 50_000,
 ) -> SourceResult:
-    params = {"search.title_and_abstract.exact": query.search, "select": SELECT}
-    if query.filter:
-        params["filter"] = query.filter
-    described = query.search + (f" | filter={query.filter}" if query.filter else "")
+    params = {"filter": query.filter, "select": SELECT}
+    described = f"filter={query.filter}"
     total, works = _fetch(params, client, throttle, api_key, max_records)
     records = tuple(_record(work) for work in works)
     return SourceResult("openalex", described, total, records, query.notes)

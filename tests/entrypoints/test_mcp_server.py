@@ -159,8 +159,8 @@ async def test_create_review_returns_strings_for_every_database() -> None:
         "AND (HIIT[tiab])"
     )
     assert created["open_source_queries"]["openalex"] == {
-        "search": '("type 2 diabetes" OR T2DM) AND (HIIT)',
-        "filter": None,
+        "filter": 'title_abstract_keywords.search.exact:"type 2 diabetes"|T2DM,'
+        "title_abstract_keywords.search.exact:HIIT"
     }
 
 
@@ -458,8 +458,8 @@ async def test_server_name_limits_and_full_open_source_queries() -> None:
     assert created["search_strings"][0]["query"].endswith(" AND 2015:2020[dp]")
     assert created["open_source_queries"] == {
         "openalex": {
-            "search": '("type 2 diabetes" OR T2DM) AND (HIIT)',
-            "filter": "publication_year:2015-2020",
+            "filter": 'title_abstract_keywords.search.exact:"type 2 diabetes"|T2DM,'
+            "title_abstract_keywords.search.exact:HIIT,publication_year:2015-2020"
         },
         "europepmc": {
             "query": 'TITLE_ABS:("type 2 diabetes" OR T2DM) AND TITLE_ABS:(HIIT) '
