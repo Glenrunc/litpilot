@@ -303,3 +303,28 @@ def test_several_registers_are_listed_in_item_3() -> None:
         "2026-12-01: 99 records; ISRCTN (ISRCTN export), searched on 2026-12-01: 3 records. "
         in text
     )
+
+
+def test_failed_search_is_marked_and_left_out_of_the_dates() -> None:
+    arxiv = SourceEntry(
+        name="arXiv",
+        interface="arXiv API",
+        strategy="ti:HIIT",
+        searched_on=date(2026, 12, 2),
+        records=0,
+        failed=True,
+    )
+    registry = dataclasses.replace(REGISTRY, records=0, failed=True)
+    text = to_markdown(_report(sources=(PUBMED, arxiv, registry)))
+    assert "| arXiv | arXiv API | search failed | — | 0 |" in text
+    assert (
+        "**3. Study registries.** ClinicalTrials.gov (ClinicalTrials.gov API v2), search "
+        "failed: 0 records." in text
+    )
+    assert "**13. Dates of searches.** PubMed: 2026-11-02." in text
+
+
+def test_dates_of_searches_to_complete_when_every_search_failed() -> None:
+    failed = dataclasses.replace(PUBMED, records=0, failed=True)
+    text = to_markdown(_report(sources=(failed,)))
+    assert "**13. Dates of searches.** [to complete]." in text

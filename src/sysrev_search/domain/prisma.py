@@ -27,6 +27,7 @@ class SourceEntry:
     strategy_note: str | None = None
     notes: tuple[str, ...] = ()
     kind: str = "database"  # or REGISTER for trial registries (PRISMA-S item 3)
+    failed: bool = False  # the search was attempted but returned nothing usable
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,10 @@ def _day(value: date | None) -> str:
     return value.isoformat() if value is not None else TO_COMPLETE
 
 
+def _searched(source: SourceEntry) -> str:
+    return "search failed" if source.failed else _day(source.searched_on)
+
+
 def limits_text(limits: Limits) -> str:
     if limits.year_from is None and limits.year_to is None:
         years = "no publication date limit"
@@ -79,7 +84,7 @@ def _sources_table(report: SearchReport) -> list[str]:
         "|---|---|---|---:|---:|",
     ]
     lines += [
-        f"| {s.name} | {s.interface} | {_day(s.searched_on)} | "
+        f"| {s.name} | {s.interface} | {_searched(s)} | "
         f"{'—' if s.hits is None else s.hits} | {s.records} |"
         for s in report.sources
         if s.kind != REGISTER
@@ -92,7 +97,9 @@ def _registries_text(report: SearchReport) -> str:
     if not registers:
         return f"{TO_COMPLETE} (none searched with sysrev-search)."
     searched = "; ".join(
-        f"{s.name} ({s.interface}), searched on {_day(s.searched_on)}: {s.records} records"
+        f"{s.name} ({s.interface}), "
+        f"{'search failed' if s.failed else 'searched on ' + _day(s.searched_on)}: "
+        f"{s.records} records"
         for s in registers
     )
     return (
@@ -192,7 +199,10 @@ def to_markdown(report: SearchReport) -> str:
         f"**12. Updates.** {TO_COMPLETE}",
         "",
         "**13. Dates of searches.** "
-        + "; ".join(f"{s.name}: {_day(s.searched_on)}" for s in report.sources)
+        + (
+            "; ".join(f"{s.name}: {_day(s.searched_on)}" for s in report.sources if not s.failed)
+            or TO_COMPLETE
+        )
         + ".",
         "",
         "## Peer review",

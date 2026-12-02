@@ -77,12 +77,20 @@ def test_direct_searches_become_entries_with_exact_queries() -> None:
         searched_on=date(2026, 11, 1),
         records=0,
         notes=("Search failed: openalex: no key",),
+        failed=True,
     )
-    assert (europepmc.name, europepmc.strategy, europepmc.searched_on, europepmc.notes) == (
+    assert (
+        europepmc.name,
+        europepmc.strategy,
+        europepmc.searched_on,
+        europepmc.notes,
+        europepmc.failed,
+    ) == (
         "Europe PMC",
         build_europepmc(PROTOCOL).query,
         None,
         ("Search failed: europepmc: down",),
+        True,
     )
 
 
@@ -184,7 +192,7 @@ def test_finished_search_without_result_or_error_has_no_notes() -> None:
     review = Review(id="r", protocol=PROTOCOL)
     review.searches = {"pubmed": SourceSearch(SearchStatus.DONE, finished_at=DAY1)}
     [entry] = build_report(review, TODAY, "1").sources
-    assert (entry.records, entry.notes) == (0, ())
+    assert (entry.records, entry.notes, entry.failed) == (0, (), False)
 
 
 def test_registry_search_is_reported_as_a_register() -> None:

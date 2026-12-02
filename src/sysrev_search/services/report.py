@@ -48,7 +48,10 @@ def _direct_entry(name: str, search: SourceSearch, review: Review) -> SourceEntr
     if search.result is None:
         strategy = _direct_strategy(name, review)
         notes = (f"Search failed: {search.error}",) if search.error else ()
-        return SourceEntry(label, interface, strategy, searched_on, 0, notes=notes, kind=kind)
+        failed = search.status == SearchStatus.FAILED
+        return SourceEntry(
+            label, interface, strategy, searched_on, 0, notes=notes, kind=kind, failed=failed
+        )
     r = search.result
     return SourceEntry(
         label,
