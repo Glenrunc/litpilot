@@ -19,6 +19,7 @@ class Database(StrEnum):
     SCOPUS = "scopus"
     WOS = "wos"
     COCHRANE = "cochrane"
+    IEEE = "ieee"
 
 
 DATABASE_LABELS: dict[Database, str] = {
@@ -27,6 +28,7 @@ DATABASE_LABELS: dict[Database, str] = {
     Database.SCOPUS: "Scopus",
     Database.WOS: "Web of Science Core Collection",
     Database.COCHRANE: "Cochrane Library",
+    Database.IEEE: "IEEE Xplore",
 }
 
 
@@ -89,6 +91,19 @@ def _cochrane_term(term: str) -> str:
 def _concept_cochrane(c: Concept) -> str:
     free = _or([_cochrane_term(t) for t in c.free_text])
     parts = [f'[mh "{h}"]' for h in c.mesh] + [f"({free}):ti,ab,kw"]
+    return f"({_or(parts)})"
+
+
+_IEEE_FIELDS = ("Document Title", "Abstract", "Index Terms")
+IEEE_MAX_WILDCARDS = 10
+
+
+def _concept_ieee(c: Concept) -> str:
+    # IEEE Xplore Command Search allows no OR inside one field, so each term is repeated
+    # per field; '*' is allowed inside quoted phrases.
+    parts = [
+        f'"{field}":{_quoted_if_phrase(t, '"')}' for t in c.free_text for field in _IEEE_FIELDS
+    ]
     return f"({_or(parts)})"
 
 
@@ -156,6 +171,12 @@ def _limits_cochrane(limits: Limits) -> _Limited:
     return [], []
 
 
+def _limits_ieee(limits: Limits) -> _Limited:
+    if _has_years(limits) or limits.languages:
+        return [], ["Year and language limits: apply them with the IEEE Xplore result filters"]
+    return [], []
+
+
 # --------------------------------------------------------------------------- dispatch
 
 
@@ -165,6 +186,7 @@ class _Syntax:
     limits: Callable[[Limits], _Limited]
     uses_mesh: bool
     uses_emtree: bool
+    max_wildcards: int | None = None
 
 
 _SYNTAX: dict[Database, _Syntax] = {
@@ -174,6 +196,13 @@ _SYNTAX: dict[Database, _Syntax] = {
     Database.WOS: _Syntax(_concept_wos, _limits_wos, uses_mesh=False, uses_emtree=False),
     Database.COCHRANE: _Syntax(
         _concept_cochrane, _limits_cochrane, uses_mesh=True, uses_emtree=False
+    ),
+    Database.IEEE: _Syntax(
+        _concept_ieee,
+        _limits_ieee,
+        uses_mesh=False,
+        uses_emtree=False,
+        max_wildcards=IEEE_MAX_WILDCARDS,
     ),
 }
 
@@ -197,6 +226,14 @@ def build_search(protocol: Protocol, database: Database) -> SearchString:
     limit_parts, limit_notes = syntax.limits(protocol.limits)
     query = " AND ".join([syntax.concept(c) for c in protocol.concepts] + limit_parts)
     notes = _dropped_heading_notes(protocol.concepts, syntax, DATABASE_LABELS[database])
+    wildcards = query.count("*")
+    if syntax.max_wildcards is not None and wildcards > syntax.max_wildcards:
+        limit_notes.append(
+            f"{DATABASE_LABELS[database]} accepts at most {syntax.max_wildcards} wildcards (*) "
+            "per search and "
+            f"this string has {wildcards}: split it into several searches or replace "
+            "truncated terms by their word forms"
+        )
     return SearchString(database=database, query=query, notes=tuple(notes + limit_notes))
 
 

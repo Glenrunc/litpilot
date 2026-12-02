@@ -152,6 +152,7 @@ async def test_create_review_returns_strings_for_every_database() -> None:
         "Scopus",
         "Web of Science Core Collection",
         "Cochrane Library",
+        "IEEE Xplore",
     ]
     assert created["search_strings"][0]["query"] == (
         '("Diabetes Mellitus, Type 2"[Mesh] OR "type 2 diabetes"[tiab] OR T2DM[tiab]) '

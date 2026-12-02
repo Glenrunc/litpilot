@@ -22,8 +22,8 @@ Zotero).
    and their official synonyms from the NLM's MeSH database; nothing is added until you
    click it.
 2. **Get a search string for each database**, in that database's exact syntax.
-   Licensed databases (Embase, Scopus, Web of Science, Cochrane) cannot be queried on
-   your behalf: you paste the string, run it and export the results.
+   Licensed databases (Embase, Scopus, Web of Science, Cochrane, IEEE Xplore) cannot be
+   queried on your behalf: you paste the string, run it and export the results.
 3. **Search open sources directly**: OpenAlex, PubMed, Europe PMC, Semantic Scholar, arXiv
    (preprints in physics, computer science, quantitative biology and related fields) and
    the ClinicalTrials.gov trial registry (unpublished trials, PRISMA-S item 3).
@@ -44,7 +44,7 @@ Zotero).
 |---|---|
 | Review protocol (PICO / PCC / SPIDER, limits, JSON) | Done |
 | MeSH heading and synonym suggestions (NLM) | Done |
-| Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane | Done, live validation pending |
+| Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane, IEEE Xplore | Done, live validation pending |
 | Import of database exports (RIS, BibTeX, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
@@ -165,8 +165,10 @@ print(build_search(protocol, Database.PUBMED).query)
 | Cochrane | `([mh "Diabetes Mellitus, Type 2"] OR ("type 2 diabetes" OR T2DM):ti,ab,kw) AND ([mh "Exercise"] OR (exercise OR physical NEXT activit*):ti,ab,kw)` |
 
 When a database cannot express part of the protocol (MeSH headings in Scopus, year
-limits in the Cochrane query), the part is left out and a note tells you what to apply
-by hand.
+limits in the Cochrane or IEEE Xplore query), the part is left out and a note tells you
+what to apply by hand. IEEE Xplore accepts at most 10 wildcards per search; each
+truncated term counts three times (title, abstract, index terms), and a note warns when a
+string goes over the limit.
 
 ## Development
 

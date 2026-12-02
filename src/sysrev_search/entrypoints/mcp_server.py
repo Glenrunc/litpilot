@@ -61,7 +61,7 @@ Typical workflow:
    NLM. Offer them to the user; do not add terms they have not agreed to.
 1. create_review: describe the question (PICO, PICOC, PCC or SPIDER concepts with free-text
    synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
-   Embase, Scopus, Web of Science and Cochrane, to run in those databases.
+   Embase, Scopus, Web of Science, Cochrane and IEEE Xplore, to run in those databases.
 2. search_sources: searches PubMed, Europe PMC, OpenAlex, ClinicalTrials.gov, Semantic
    Scholar and arXiv directly (choose the sources that fit the topic). It runs in the
    background: call search_status until searching is false. If a source failed, rerun
@@ -217,7 +217,7 @@ class ReviewTools:
         framework is PICO, PICOC (PICO plus Context, common outside health), PCC or
         SPIDER. Concepts are combined with AND and the terms of one concept with OR.
         Search strings come with notes on what a database cannot express. Run the strings
-        in Embase, Scopus, Web of Science and Cochrane yourself, then import the exports
+        in Embase, Scopus, Web of Science, Cochrane or IEEE Xplore yourself, then import the exports
         with import_export.
         """
         data = {"title": title, "framework": framework, "concepts": concepts, "limits": limits}

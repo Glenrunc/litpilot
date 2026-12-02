@@ -5,6 +5,9 @@ the Cochrane Library syntax guide (Aug 2024: [mh "..."], :ti,ab,kw, truncation i
 inside double quotes, NEXT). From working knowledge, still to be confirmed by a librarian
 or by running them: PubMed ([tiab], [Mesh], yyyy:yyyy[dp], [la]), Scopus (TITLE-ABS-KEY,
 PUBYEAR, LANGUAGE), Web of Science (TS, PY, LA), Embase [language]/lim.
+IEEE Xplore: its Command Search and Search Tips help pages (read on 2026-12-02): quoted
+"Field Name":value, no OR inside one field, wildcards allowed inside quotes, at most 10
+wildcards per search, no year or language in the command string.
 """
 
 import pytest
@@ -109,6 +112,7 @@ def test_build_all_returns_one_string_per_database_in_fixed_order() -> None:
         Database.SCOPUS,
         Database.WOS,
         Database.COCHRANE,
+        Database.IEEE,
     ]
 
 
@@ -129,6 +133,10 @@ PLAIN = Protocol(
         (Database.SCOPUS, "TITLE-ABS-KEY(hospital*)"),
         (Database.WOS, "TS=(hospital*)"),
         (Database.COCHRANE, "((hospital*):ti,ab,kw)"),
+        (
+            Database.IEEE,
+            '("Document Title":hospital* OR "Abstract":hospital* OR "Index Terms":hospital*)',
+        ),
     ],
 )
 def test_single_concept_without_headings_or_limits(database: Database, expected: str) -> None:
@@ -207,3 +215,49 @@ def test_cochrane_language_only_limit_still_gets_note() -> None:
 def test_same_protocol_gives_same_strings() -> None:
     rebuilt = Protocol.from_dict(FULL.to_dict())
     assert build_all(rebuilt) == build_all(FULL)
+
+
+# ------------------------------------------------------------------------ IEEE Xplore
+
+
+def test_ieee_full_repeats_each_term_per_field_and_notes_limits() -> None:
+    result = build_search(FULL, Database.IEEE)
+    assert result.query == (
+        '("Document Title":"type 2 diabetes" OR "Abstract":"type 2 diabetes"'
+        ' OR "Index Terms":"type 2 diabetes"'
+        ' OR "Document Title":T2DM OR "Abstract":T2DM OR "Index Terms":T2DM)'
+        ' AND ("Document Title":exercise OR "Abstract":exercise OR "Index Terms":exercise'
+        ' OR "Document Title":"physical activit*" OR "Abstract":"physical activit*"'
+        ' OR "Index Terms":"physical activit*")'
+    )
+    assert result.notes == (
+        "type 2 diabetes: MeSH and Emtree headings not used in IEEE Xplore",
+        "exercise: MeSH and Emtree headings not used in IEEE Xplore",
+        "Year and language limits: apply them with the IEEE Xplore result filters",
+    )
+
+
+def test_ieee_warns_beyond_ten_wildcards() -> None:
+    terms = ("alpha*", "bravo*", "charl*", "delta*")  # 4 terms x 3 fields = 12 wildcards
+    concept = Concept(element="Context", label="c", free_text=terms)
+    many = Protocol(title="t", framework=Framework.PCC, concepts=(concept,))
+    assert build_search(many, Database.IEEE).notes == (
+        "IEEE Xplore accepts at most 10 wildcards (*) per search and this string has 12: "
+        "split it into several searches or replace truncated terms by their word forms",
+    )
+    three = Protocol(
+        title="t",
+        framework=Framework.PCC,
+        concepts=(Concept(element="Context", label="c", free_text=(*terms[:3], "echo")),),
+    )
+    assert build_search(three, Database.IEEE).notes == ()  # 9 wildcards
+
+
+@pytest.mark.parametrize(
+    "limits", [Limits(languages=("english",)), Limits(year_from=2020), Limits(year_to=2020)]
+)
+def test_ieee_any_limit_alone_gets_the_filter_note(limits: Limits) -> None:
+    assert build_search(_with_limits(limits), Database.IEEE).notes == (
+        "exercise: MeSH and Emtree headings not used in IEEE Xplore",
+        "Year and language limits: apply them with the IEEE Xplore result filters",
+    )
