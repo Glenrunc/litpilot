@@ -92,7 +92,7 @@ def _review(review_id: str = "abc123def456") -> Review:
                     error="claude: no answer",
                     batches=3,
                     decided=60,
-                    cost_usd=1.25,
+                    api_equivalent_usd=1.25,
                 )
             }
         },
@@ -223,3 +223,20 @@ def test_screening_pass_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Pa
         "interrupted: the server stopped before this search finished; search again",
         40,
     )
+
+
+def test_run_saved_with_the_old_cost_name_loads(tmp_path: Path) -> None:
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.screening_runs = {
+        "title_abstract": {"first": ScreeningRun("m", "v", "h", DAY, api_equivalent_usd=2.5)}
+    }
+    files = ReviewFiles(tmp_path)
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    run = data["screening_runs"]["title_abstract"]["first"]
+    run["cost_usd"] = run.pop("api_equivalent_usd")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.screening_runs["title_abstract"]["first"].api_equivalent_usd == 2.5

@@ -23,7 +23,7 @@ class JudgeError(RuntimeError):
 class JudgeReply:
     structured: object  # the JSON object that matched the schema
     model: str | None  # model that answered, as reported by the CLI
-    cost_usd: float | None
+    api_equivalent_usd: float | None  # API-price estimate; not billed on a subscription
 
 
 Run = Callable[..., subprocess.CompletedProcess[str]]

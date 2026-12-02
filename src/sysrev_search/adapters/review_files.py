@@ -164,7 +164,8 @@ def _run(data: dict[str, Any]) -> ScreeningRun:
         error=interrupted or data["error"],
         batches=data["batches"],
         decided=data["decided"],
-        cost_usd=data["cost_usd"],
+        # Saved before the field was renamed (cost_usd): same value under the old name.
+        api_equivalent_usd=data.get("api_equivalent_usd", data.get("cost_usd", 0.0)),
     )
 
 

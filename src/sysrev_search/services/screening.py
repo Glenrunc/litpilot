@@ -315,7 +315,7 @@ class PassRunner:
                 entries = parse_reply(answer.structured, ids)
                 record_decisions(review, stage, reviewer, entries, self.now)
                 run.model = answer.model or run.model
-                run.cost_usd += answer.cost_usd or 0.0
+                run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
                 run.batches += 1
                 run.decided += len(entries)
                 self.save(review)

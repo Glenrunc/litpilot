@@ -261,7 +261,7 @@ def test_title_abstract_reasons_and_a_reason_with_two_colons() -> None:
 class JudgeAnswer:
     structured: object
     model: str | None
-    cost_usd: float | None
+    api_equivalent_usd: float | None
 
 
 class FakeJudge:
@@ -342,7 +342,7 @@ def test_run_provenance_is_recorded() -> None:
         error=None,
         batches=2,
         decided=3,
-        cost_usd=1.0,
+        api_equivalent_usd=1.0,
     )
     assert review.screening_criteria == {"title_abstract": CRITERIA_TEXT}
 
@@ -457,7 +457,7 @@ def test_prompt_carries_the_record_fields_stage_and_system_prompt() -> None:
     assert "abstract: We protect data.\n" in prompt
     assert judge.systems == [SYSTEM_PROMPT]
     run = review.screening_runs["title_abstract"]["first"]
-    assert (run.cost_usd, run.model) == (0.0, None)
+    assert (run.api_equivalent_usd, run.model) == (0.0, None)
 
 
 def test_batch_size_below_one_means_one_record_per_batch() -> None:

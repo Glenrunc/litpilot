@@ -1175,7 +1175,7 @@ def test_direct_screening_defaults_and_batch_cap() -> None:
 class _Answer:
     structured: object
     model: str | None
-    cost_usd: float | None
+    api_equivalent_usd: float | None
 
 
 class _Judge:
@@ -1247,7 +1247,7 @@ async def test_automated_passes_screen_every_record_with_a_trace() -> None:
             "prompt_version": "screening-v1",
             "batches": 1,
             "decided": 2,
-            "cost_usd": 0.25,
+            "api_equivalent_usd": 0.25,
             "error": None,
         },
         "second": {
@@ -1256,7 +1256,7 @@ async def test_automated_passes_screen_every_record_with_a_trace() -> None:
             "prompt_version": "screening-v1",
             "batches": 1,
             "decided": 2,
-            "cost_usd": 0.25,
+            "api_equivalent_usd": 0.25,
             "error": None,
         },
     }

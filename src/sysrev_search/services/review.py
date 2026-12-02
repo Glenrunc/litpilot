@@ -43,7 +43,7 @@ class JudgeAnswer(Port):
     @property
     def model(self) -> str | None: ...
     @property
-    def cost_usd(self) -> float | None: ...
+    def api_equivalent_usd(self) -> float | None: ...
 
 
 class Judge(Port):
@@ -127,7 +127,9 @@ class ScreeningRun:
     error: str | None = None
     batches: int = 0
     decided: int = 0
-    cost_usd: float = 0.0
+    # What the calls would cost at API prices, as the CLI reports it; with a Claude
+    # subscription nothing is billed, the calls count against the plan's usage limits.
+    api_equivalent_usd: float = 0.0
 
 
 @dataclass

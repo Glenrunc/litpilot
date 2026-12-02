@@ -505,7 +505,7 @@ class ReviewTools:
                     "prompt_version": run.prompt_version,
                     "batches": run.batches,
                     "decided": run.decided,
-                    "cost_usd": run.cost_usd,
+                    "api_equivalent_usd": run.api_equivalent_usd,
                     "error": run.error,
                 }
                 for reviewer, run in review.screening_runs.get(stage, {}).items()
@@ -526,8 +526,10 @@ class ReviewTools:
 
         criteria: the protocol's eligibility criteria, verbatim; every pass of a stage
         must use the same text. Run reviewer="first" and "second", then "resolver" for
-        the disagreements. Follow progress with screening_status (runs); a failed pass
-        resumes where it stopped when started again. Only title and abstract screening is
+        the disagreements. Follow progress with screening_status (runs; api_equivalent_usd
+        is what the calls would cost at API prices: with a Claude subscription nothing is
+        billed, they count against the plan's usage limits); a failed pass resumes where it
+        stopped when started again. Only title and abstract screening is
         automated: full-text passes need the full texts.
         """
         review = self._review(review_id)
