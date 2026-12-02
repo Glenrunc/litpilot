@@ -356,3 +356,23 @@ def test_preprint_still_needs_a_matching_first_author() -> None:
         ("db:a1",),
         ("db:p1",),
     ]
+
+
+def test_zenodo_deposit_is_not_a_published_version_of_an_arxiv_preprint() -> None:
+    # Real case (December 2026): Semantic Scholar returned the AIRA preprint's title with
+    # a Zenodo DOI and the abstract of another work. Merged as "published version", that
+    # record overwrote the correct arXiv DOI and abstract.
+    zenodo = {
+        **PREPRINT,
+        "doi": "10.5281/zenodo.20249103",
+        "journal": None,
+        "abstract": "Public-sector modernization initiatives frequently fail.",
+    }
+    groups = _groups([_rec("oa", source="openalex", **PREPRINT), _rec("s2", **zenodo)])
+    assert groups == [("openalex:oa",), ("db:s2",)]
+
+
+def test_zenodo_deposit_still_merges_with_a_journal_version() -> None:
+    zenodo = {**PREPRINT, "doi": "10.5281/zenodo.123", "journal": "Zenodo"}
+    [merged] = deduplicate([_rec("z", **zenodo), _rec("p", **PUBLISHED)]).records
+    assert (merged.members, merged.record.doi) == (("db:z", "db:p"), PUBLISHED["doi"])

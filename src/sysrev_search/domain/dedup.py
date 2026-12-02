@@ -4,9 +4,11 @@ Records are grouped in three passes: same DOI, same PMID, then near-identical ti
 The rules are deliberately conservative, because merging two different studies loses
 one of them from the review, while a missed duplicate is still caught at screening:
 
-- two records with different DOIs (or different PMIDs) are never merged, except an
-  arXiv preprint (DOI 10.48550/arxiv.*) with its published version; the merged record
-  keeps the published version, and volume and pages are not compared for a preprint;
+- two records with different DOIs (or different PMIDs) are never merged, except a
+  preprint or repository deposit (arXiv 10.48550/arxiv.*, Zenodo 10.5281/zenodo.*) with
+  its published version; the merged record keeps the published version, and volume and
+  pages are not compared for a preprint. Two different preprint DOIs never merge: a
+  Zenodo deposit is not the publication of an arXiv preprint;
 - titles must be at least 30 characters once normalised and score >= 95/100;
 - years may differ by at most one (online-first versus print, or a preprint published
   the next year; one published later stays a duplicate to remove at screening);
@@ -35,19 +37,19 @@ _NOTICE_WORDS = frozenset(
 )
 _FILLABLE = ("authors", "year", "journal", "volume", "issue", "pages", "doi", "pmid")
 _FILLABLE += ("abstract", "keywords")
-ARXIV_DOI_PREFIX = "10.48550/arxiv."
+PREPRINT_DOI_PREFIXES = ("10.48550/arxiv.", "10.5281/zenodo.")
 
 
 def is_preprint(record: Record) -> bool:
-    return record.doi is not None and record.doi.startswith(ARXIV_DOI_PREFIX)
+    return record.doi is not None and record.doi.startswith(PREPRINT_DOI_PREFIXES)
 
 
 def _conflict(a: set[str], b: set[str]) -> bool:
-    """Different DOIs conflict, except an arXiv DOI against a publisher's DOI: two
+    """Different DOIs conflict, except a preprint DOI against a publisher's DOI: two
     preprints, or two published versions, still never merge."""
     for preprint in (True, False):
-        ids_a = {d for d in a if d.startswith(ARXIV_DOI_PREFIX) == preprint}
-        ids_b = {d for d in b if d.startswith(ARXIV_DOI_PREFIX) == preprint}
+        ids_a = {d for d in a if d.startswith(PREPRINT_DOI_PREFIXES) == preprint}
+        ids_b = {d for d in b if d.startswith(PREPRINT_DOI_PREFIXES) == preprint}
         if ids_a and ids_b and ids_a != ids_b:
             return True
     return False
