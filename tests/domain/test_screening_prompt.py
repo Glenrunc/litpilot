@@ -1,13 +1,19 @@
+import re
+
 import pytest
 
 from sysrev_search.domain.screening import Verdict
 from sysrev_search.domain.screening_prompt import (
+    MAX_TEXT_CHARS,
     PROMPT_VERSION,
     SYSTEM_PROMPT,
     PriorDecision,
     RecordText,
     ReplyError,
+    build_full_text_prompt,
     build_prompt,
+    full_text_schema,
+    parse_full_text_reply,
     parse_reply,
     reply_schema,
 )
@@ -146,3 +152,116 @@ def test_reason_absent_and_several_missing_records() -> None:
         parse_reply(no_reason, ["a:1"])
     with pytest.raises(ReplyError, match=r"^No decision for a:1, b:2$"):
         parse_reply({"decisions": []}, ["a:1", "b:2"])
+
+
+# ------------------------------------------------------------------------ full text
+
+TEXT = (
+    "Introduction\nWe study GitHub Copilot in banks. Customer records are pseudo-\n"
+    "nymised before   any prompt is sent, using a local proxy."
+)
+
+
+def test_full_text_prompt_gives_the_whole_text() -> None:
+    prompt = build_full_text_prompt(CRITERIA, ONE, TEXT)
+    assert prompt == (
+        "Stage: full text screening.\n\n"
+        "Eligibility criteria:\n"
+        "Include: studies on AI coding assistants that protect customer data.\n\n"
+        "Record:\n\n"
+        "record_id: openalex:W1\n"
+        "title: Redacting secrets before prompting\n"
+        "year: 2025\n"
+        "journal: ICSE\n"
+        "keywords: privacy\n"
+        "abstract: We redact.\n\n"
+        "Full text (extracted from the PDF):\n"
+        f"{TEXT}\n\n"
+        "Quote, word for word, the passage of the full text your decision rests on.\n"
+    )
+
+
+def test_long_full_texts_are_cut_with_a_mark() -> None:
+    prompt = build_full_text_prompt(CRITERIA, ONE, "x" * (MAX_TEXT_CHARS + 10))
+    assert "x" * MAX_TEXT_CHARS + "\n[... full text cut here ...]\n" in prompt
+    assert "x" * (MAX_TEXT_CHARS + 1) not in prompt
+
+
+def test_full_text_schema_requires_a_quote() -> None:
+    item = full_text_schema("a:1")["properties"]["decisions"]["items"]
+    assert item["properties"]["quote"] == {"type": "string", "minLength": 20}
+    assert item["required"] == ["record_id", "decision", "reason", "quote"]
+    assert item["properties"]["record_id"]["enum"] == ["a:1"]
+
+
+def _ft_reply(quote: object) -> dict:
+    return {
+        "decisions": [
+            {"record_id": "a:1", "decision": "include", "reason": "Fits: proxy", "quote": quote}
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Customer records are pseudonymised before any prompt",  # hyphenated at line end
+        "customer RECORDS are pseudo-nymised, before any prompt",  # case and punctuation
+    ],
+)
+def test_quote_found_despite_pdf_line_breaks_case_and_punctuation(quote: str) -> None:
+    assert parse_full_text_reply(_ft_reply(quote), "a:1", TEXT) == [
+        ("a:1", Verdict.INCLUDE, f'Fits: proxy | quote: "{quote}"')
+    ]
+
+
+@pytest.mark.parametrize(
+    ("quote", "message"),
+    [
+        (
+            "Customer records are encrypted before any prompt",
+            "Quote for a:1 not found in its full text",
+        ),
+        ("before any", "Quote for a:1 is shorter than 20 characters"),
+        (None, "Quote for a:1 is shorter than 20 characters"),
+    ],
+)
+def test_quote_that_is_not_in_the_text_is_refused(quote: object, message: str) -> None:
+    with pytest.raises(ReplyError, match=f"^{re.escape(message)}$"):
+        parse_full_text_reply(_ft_reply(quote), "a:1", TEXT)
+
+
+def test_full_text_reply_is_checked_like_any_reply() -> None:
+    with pytest.raises(ReplyError, match=r"^No decision for a:1$"):
+        parse_full_text_reply({"decisions": []}, "a:1", TEXT)
+
+
+def test_quote_is_checked_against_the_whole_text_not_the_cut_prompt() -> None:
+    long = "y" * (MAX_TEXT_CHARS + 50) + " the decisive sentence about customer data."
+    reply = _ft_reply("the decisive sentence about customer data")
+    assert parse_full_text_reply(reply, "a:1", long)[0][1] == Verdict.INCLUDE
+
+
+def test_text_of_exactly_the_maximum_is_not_cut() -> None:
+    prompt = build_full_text_prompt(CRITERIA, ONE, "x" * MAX_TEXT_CHARS)
+    assert "cut here" not in prompt
+
+
+def test_full_text_resolver_prompt_shows_both_passes() -> None:
+    priors = [
+        PriorDecision("first", Verdict.INCLUDE, "Fits: proxy"),
+        PriorDecision("second", Verdict.EXCLUDE, "No assistant: generic LLM"),
+    ]
+    prompt = build_full_text_prompt(CRITERIA, ONE, TEXT, priors)
+    assert prompt.startswith("Stage: full text screening.\n")
+    assert "first reviewer: include (Fits: proxy)\nsecond reviewer: exclude" in prompt
+    assert prompt.endswith(
+        "passage of the full text your decision rests on.\n"
+        "The two reviewers disagreed on this record: settle it.\n"
+    )
+
+
+def test_quote_of_exactly_twenty_characters_is_accepted() -> None:
+    quote = "using a local proxy."
+    assert len(quote) == 20
+    assert parse_full_text_reply(_ft_reply(quote), "a:1", TEXT)[0][0] == "a:1"

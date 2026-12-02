@@ -6,6 +6,7 @@ The reply must be JSON with exactly one decision per record; anything else is re
 rather than guessed at.
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -102,16 +103,23 @@ def reply_schema(record_ids: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def parse_reply(reply: object, record_ids: Sequence[str]) -> list[tuple[str, Verdict, str]]:
-    """Exactly one valid decision per expected record, in the reply's order."""
+def _decisions(reply: object) -> list[dict[str, Any]]:
     if not isinstance(reply, dict) or not isinstance(reply.get("decisions"), list):
         raise ReplyError(_MISSING)
-    expected = set(record_ids)
-    entries: list[tuple[str, Verdict, str]] = []
-    seen: set[str] = set()
+    items: list[dict[str, Any]] = []
     for position, item in enumerate(reply["decisions"], 1):
         if not isinstance(item, dict):
             raise ReplyError(f"Decision {position} is not an object")
+        items.append(item)
+    return items
+
+
+def parse_reply(reply: object, record_ids: Sequence[str]) -> list[tuple[str, Verdict, str]]:
+    """Exactly one valid decision per expected record, in the reply's order."""
+    expected = set(record_ids)
+    entries: list[tuple[str, Verdict, str]] = []
+    seen: set[str] = set()
+    for item in _decisions(reply):
         record_id = str(item.get("record_id"))
         if record_id not in expected:
             raise ReplyError(f"Unexpected record {record_id}")
@@ -128,3 +136,61 @@ def parse_reply(reply: object, record_ids: Sequence[str]) -> list[tuple[str, Ver
     if missing := [i for i in record_ids if i not in seen]:
         raise ReplyError(f"No decision for {', '.join(missing)}")
     return entries
+
+
+# ------------------------------------------------------------------------ full text
+
+MAX_TEXT_CHARS = 150_000  # about 40,000 tokens: a long article, well within the context
+MIN_QUOTE_CHARS = 20
+_CUT_MARK = "\n[... full text cut here ...]"
+_NOT_ALNUM = re.compile(r"[^0-9a-z]+")
+
+
+def build_full_text_prompt(
+    criteria: str,
+    record: RecordText,
+    text: str,
+    priors: Sequence[PriorDecision] = (),
+) -> str:
+    """The user message for one record's full-text decision (one record per call)."""
+    shown = text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS] + _CUT_MARK
+    prompt = (
+        "Stage: full text screening.\n\n"
+        f"Eligibility criteria:\n{criteria.strip()}\n\n"
+        f"Record:\n\n{_record_block(record, priors)}\n"
+        f"Full text (extracted from the PDF):\n{shown}\n\n"
+        "Quote, word for word, the passage of the full text your decision rests on.\n"
+    )
+    if priors:
+        prompt += "The two reviewers disagreed on this record: settle it.\n"
+    return prompt
+
+
+def full_text_schema(record_id: str) -> dict[str, Any]:
+    """Like reply_schema, plus a required quote from the full text."""
+    schema = reply_schema([record_id])
+    item = schema["properties"]["decisions"]["items"]
+    item["properties"]["quote"] = {"type": "string", "minLength": MIN_QUOTE_CHARS}
+    item["required"] = [*item["required"], "quote"]
+    return schema
+
+
+def _letters(text: str) -> str:
+    """Lower-case letters and digits only: ignores case, punctuation, spacing and the
+    hyphenation and line breaks PDF extraction leaves in a text."""
+    return _NOT_ALNUM.sub("", text.lower())
+
+
+def parse_full_text_reply(
+    reply: object, record_id: str, text: str
+) -> list[tuple[str, Verdict, str]]:
+    """The decision, accepted only if its quote really is in the record's full text; the
+    quote is kept with the reason."""
+    [(key, verdict, reason)] = parse_reply(reply, [record_id])
+    [item] = _decisions(reply)
+    quote = str(item.get("quote") or "").strip()
+    if len(quote) < MIN_QUOTE_CHARS:
+        raise ReplyError(f"Quote for {record_id} is shorter than {MIN_QUOTE_CHARS} characters")
+    if _letters(quote) not in _letters(text):
+        raise ReplyError(f"Quote for {record_id} not found in its full text")
+    return [(key, verdict, f'{reason} | quote: "{quote}"')]
