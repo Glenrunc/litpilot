@@ -90,7 +90,7 @@ def test_ris_round_trips_through_our_own_importer() -> None:
         record.doi,
         record.keywords,
     ) == (
-        "SRS00001",
+        "pubmed:31978945",  # the real key from the note, not the file's SRS number
         "A title with a line break",
         ("Zhu, Na", "Zhang, D"),
         2020,

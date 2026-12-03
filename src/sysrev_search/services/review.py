@@ -4,6 +4,8 @@ Reviews are kept in memory for now (no accounts yet): they are lost when the ser
 restarts, which is why the protocol can be downloaded and reloaded as JSON.
 """
 
+import dataclasses
+import hashlib
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -291,6 +293,27 @@ def update_protocol(review: Review, protocol: Protocol) -> None:
     review.searches = {}
 
 
+def _unique_ids(records: list[Record], review: Review, text: str) -> list[Record]:
+    """Give every imported record a key unused in the review: an id that is taken (e.g.
+    the same RIS numbering in two files) becomes the DOI, else the id tagged with the
+    file's hash. A key still taken means the file was imported before: refused."""
+    used = {r.key for r in review.records()}
+    digest = hashlib.sha256(text.encode()).hexdigest()[:8]
+    unique: list[Record] = []
+    for record in records:
+        if record.key in used:
+            renamed = f"doi:{record.doi}" if record.doi else f"{record.source_id}@{digest}"
+            if f"{record.source}:{renamed}" in used:
+                raise ImportFormatError(
+                    f"Record {record.key} is already in the review: was this file imported before?"
+                )
+            unique.append(dataclasses.replace(record, source_id=renamed))
+        else:
+            unique.append(record)
+        used.add(unique[-1].key)
+    return unique
+
+
 def import_export(
     review: Review, filename: str, source: str, text: str, now: Clock = utc_now
 ) -> ImportedFile:
@@ -298,7 +321,7 @@ def import_export(
     source = source.strip().lower()
     if not source:
         raise ImportFormatError("Name the database the export comes from")
-    records = parse_export(text, source)
+    records = _unique_ids(parse_export(text, source), review, text)
     imported = ImportedFile(filename, source, detect_format(text), len(records), now())
     review.imports.append(imported)
     review.imported_records += records

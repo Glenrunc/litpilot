@@ -1,3 +1,4 @@
+import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -465,3 +466,49 @@ def test_store_keeps_full_texts_in_its_archive_or_in_memory() -> None:
     memory.save_text("r1", "a:1", "kept in memory")
     assert memory.load_text("r1", "a:1") == "kept in memory"
     assert memory.load_text("r1", "a:2") is None
+
+
+# ------------------------------------------------------------- unique imported ids
+
+PLAIN_RIS = "TY  - JOUR\nID  - SRS00001\nTI  - {title}\n{doi}ER  - \n\n"
+
+
+def _ris(title: str, doi: str | None = None) -> str:
+    return PLAIN_RIS.format(title=title, doi=f"DO  - {doi}\n" if doi else "")
+
+
+def test_colliding_imported_ids_are_renamed_by_doi_or_by_file() -> None:
+    review = _review()
+    import_export(review, "a.ris", "arxiv", _ris("First study title long enough to compare"))
+    import_export(
+        review, "b.ris", "arxiv", _ris("Second study title long enough to compare", "10.9/b")
+    )
+    third = _ris("Third study title long enough to compare")
+    import_export(review, "c.ris", "arxiv", third)
+    digest = hashlib.sha256(third.encode()).hexdigest()[:8]
+    assert [r.key for r in review.imported_records] == [
+        "arxiv:SRS00001",
+        "arxiv:doi:10.9/b",
+        f"arxiv:SRS00001@{digest}",
+    ]
+
+
+def test_ids_colliding_within_one_file_are_renamed_too() -> None:
+    review = _review()
+    text = _ris("First study title long enough to compare", "10.9/a") + _ris(
+        "Second study title long enough to compare", "10.9/b"
+    )
+    import_export(review, "a.ris", "arxiv", text)
+    assert [r.key for r in review.imported_records] == ["arxiv:SRS00001", "arxiv:doi:10.9/b"]
+
+
+def test_importing_the_same_file_twice_is_refused() -> None:
+    review = _review()
+    text = _ris("First study title long enough to compare") + _ris(
+        "Second study title long enough to compare"
+    )
+    import_export(review, "a.ris", "arxiv", text)
+    with pytest.raises(ImportFormatError, match=r"^Record arxiv:SRS00001 is already in the review"):
+        import_export(review, "a-again.ris", "arxiv", text)
+    assert len(review.imported_records) == 2
+    assert len(review.imports) == 1

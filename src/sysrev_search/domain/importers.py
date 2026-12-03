@@ -66,13 +66,27 @@ def _strip_bom(text: str) -> str:
 _RIS_LINE = re.compile(r"^([A-Z][A-Z0-9])  -(?: (.*))?$")
 
 
+_SOURCE_RECORDS = "Source records:"
+
+
+def _exported_id(fields: _Fields, source: str) -> str | None:
+    """The real id of a record exported by sysrev-search, whose RIS ID is only its number
+    in the file ("SRS00001"): a note lists its source keys ("arxiv:2203.15851; ...")."""
+    note = next((n for n in _all(fields, "N1") if n.startswith(_SOURCE_RECORDS)), None)
+    if note is None:
+        return None
+    keys = [k.strip() for k in note.removeprefix(_SOURCE_RECORDS).split(";") if k.strip()]
+    same = next((k for k in keys if k.startswith(f"{source}:")), None)
+    return same.removeprefix(f"{source}:") if same else keys[0]
+
+
 def _ris_record(fields: _Fields, source: str, position: int) -> Record:
     doi = normalise_doi(_first(fields, "DO"))
     if doi is None:
         doi = next((d for url in _all(fields, "UR") if (d := normalise_doi(url)) is not None), None)
     return Record(
         source=source,
-        source_id=_first(fields, "AN", "ID") or f"#{position}",
+        source_id=_exported_id(fields, source) or _first(fields, "AN", "ID") or f"#{position}",
         title=_first(fields, "TI", "T1") or "",
         authors=_all(fields, "AU") or _all(fields, "A1"),
         year=parse_year(_first(fields, "PY", "Y1", "DA")),

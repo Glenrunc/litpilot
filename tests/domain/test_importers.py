@@ -506,3 +506,34 @@ def test_bibtex_entry_without_title_gets_an_empty_title() -> None:
 def test_bibtex_unreadable_first_entry_is_reported_on_line_1() -> None:
     with pytest.raises(ImportFormatError, match="starting on line 1 could not"):
         parse_bibtex("@article{broken, title = {never closed\n", "x")
+
+
+# ------------------------------------------------------- re-importing our own exports
+
+
+def _our_export(*records: tuple[str, str, str]) -> str:
+    """RIS as export_records writes it: ID numbered per file, real keys in a note."""
+    return "".join(
+        f"TY  - JOUR\nID  - {sid}\nTI  - {title}\nN1  - Source records: {members}\nER  - \n\n"
+        for sid, title, members in records
+    )
+
+
+def test_our_exports_keep_the_real_source_id() -> None:
+    text = _our_export(
+        ("SRS00001", "A first title long enough", "arxiv:2203.15851; openalex:W1"),
+        ("SRS00002", "A second title long enough", "openalex:W2; arxiv:2401.00001"),
+        ("SRS00003", "A third title long enough", "openalex:W3"),
+    )
+    records = parse_ris(text, "arxiv")
+    assert [r.key for r in records] == [
+        "arxiv:2203.15851",
+        "arxiv:2401.00001",  # the member from the same database wins
+        "arxiv:openalex:W3",  # none from it: the whole first key, still unique
+    ]
+
+
+def test_ris_without_source_note_keeps_its_own_id() -> None:
+    assert parse_ris("TY  - JOUR\nID  - ABC1\nTI  - T\nN1  - just a note\nER  - \n", "x")[
+        0
+    ].key == ("x:ABC1")

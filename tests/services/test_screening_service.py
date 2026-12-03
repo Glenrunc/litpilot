@@ -604,3 +604,30 @@ def test_missing_stored_text_stops_the_pass_with_its_record() -> None:
         SearchStatus.FAILED,
         "The stored full text of db:1 is missing",
     )
+
+
+def test_duplicate_keys_in_a_batch_stop_the_pass_before_the_model_is_called() -> None:
+    twins = (
+        Record(
+            "arxiv", "SRS00001", "A first study about hospital records protection", doi="10.1/x"
+        ),
+        Record(
+            "arxiv", "SRS00001", "A second study about hospital records protection", doi="10.1/y"
+        ),
+    )
+    review = Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={"a": SourceSearch(SearchStatus.DONE, SourceResult("arxiv", "q", 2, twins))},
+    )
+    judge = FakeJudge()
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 20)
+    runner.begin(review, TA, FIRST, CRITERIA_TEXT)
+    runner.run(review, TA, FIRST)
+    run = review.screening_runs["title_abstract"]["first"]
+    assert (run.status, run.error) == (
+        SearchStatus.FAILED,
+        "Two records share the key arxiv:SRS00001: rebuild the review with unique ids "
+        "(re-import the file) before screening",
+    )
+    assert judge.prompts == []

@@ -343,6 +343,11 @@ class PassRunner:
             return parse_full_text_reply(answer.structured, key, text), answer
         records = [_record_text(m) for m in batch]
         ids = [r.record_id for r in records]
+        if duplicate := next((i for i in ids if ids.count(i) > 1), None):
+            raise ScreeningError(
+                f"Two records share the key {duplicate}: rebuild the review with unique ids "
+                "(re-import the file) before screening"
+            )
         priors_by_key = {_key(m): self._priors(review, stage, reviewer, m) for m in batch}
         prompt = build_prompt(
             _STAGE_LABEL[stage],
