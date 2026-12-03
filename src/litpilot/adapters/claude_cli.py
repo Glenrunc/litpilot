@@ -7,6 +7,7 @@ keeps two screening passes independent. It uses the user's Claude login.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,6 +28,61 @@ class JudgeReply:
 
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
+
+MAX_ERROR = 300  # characters of an error text kept in the message
+
+# How the CLI words a stopped plan ("You've hit your session limit · resets 3pm",
+# "Claude AI usage limit reached", "5-hour limit reached"); a context or rate limit is not one.
+_USAGE_LIMIT = re.compile(
+    r"hit your\b[^·∙\n]*\blimit|usage limit|\b(?:session|weekly|\d+-hour) limit reached",
+    re.IGNORECASE,
+)
+_RESETS = re.compile(r"\bresets\s+([^·∙;\n]+)", re.IGNORECASE)
+
+
+def _usage_limit(result: str) -> str | None:
+    """'usage limit reached[, resets <when>]' if the text says the plan's limit stopped it."""
+    if not _USAGE_LIMIT.search(result):
+        return None
+    reset = _RESETS.search(result)
+    return "usage limit reached" + (f", resets {reset.group(1).strip()}" if reset else "")
+
+
+def _error(context: str, result: str) -> JudgeError:
+    """'claude: [usage limit reached...; ]<context>: <result>', the result cut to MAX_ERROR."""
+    limit = _usage_limit(result)
+    prefix = f"{limit}; " if limit else ""
+    text = result[:MAX_ERROR]
+    return JudgeError(
+        f"claude: {prefix}{context}: {text}" if context else f"claude: {prefix}{text}"
+    )
+
+
+def _json_error(stdout: str) -> dict[str, Any] | None:
+    """The error object the CLI wrote on stdout, if it wrote one with a result text."""
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(data, dict) and str(data.get("result") or "").strip():
+        return data
+    return None
+
+
+def _failed(completed: subprocess.CompletedProcess[str]) -> JudgeError:
+    """Why the CLI exited with a non-zero code: its JSON error on stdout, else stderr."""
+    context = f"exit code {completed.returncode}"
+    data = _json_error(completed.stdout)
+    if data is not None:
+        status = data.get("api_error_status")
+        details = [
+            *([str(data["terminal_reason"])] if data.get("terminal_reason") else []),
+            *([f"HTTP {status}"] if status is not None else []),
+        ]
+        if details:
+            context += f" ({', '.join(details)})"
+        return _error(context, str(data["result"]).strip())
+    return _error(context, completed.stderr.strip() or "no output on stdout or stderr")
 
 
 @dataclass(frozen=True)
@@ -71,15 +127,13 @@ class ClaudeCli:
             except subprocess.TimeoutExpired as exc:
                 raise JudgeError(f"claude: no answer within {self.timeout:g} s") from exc
         if completed.returncode != 0:
-            raise JudgeError(
-                f"claude: exit code {completed.returncode}: {completed.stderr.strip()[:300]}"
-            )
+            raise _failed(completed)
         try:
             data = json.loads(completed.stdout)
         except json.JSONDecodeError as exc:
             raise JudgeError("claude: output is not JSON") from exc
         if data.get("is_error"):
-            raise JudgeError(f"claude: {str(data.get('result'))[:300]}")
+            raise _error("", str(data.get("result")))
         if "structured_output" not in data:
             raise JudgeError("claude: no structured output in the reply")
         models = list(data.get("modelUsage") or {})
