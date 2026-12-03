@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from sysrev_search.domain.extraction import (
+from litpilot.domain.extraction import (
     EXTRACTOR_PROMPT,
     VERIFIER_PROMPT,
     Charted,
@@ -14,11 +14,11 @@ from sysrev_search.domain.extraction import (
     FormField,
     form_sha256,
 )
-from sysrev_search.domain.protocol import Concept, Framework, Protocol
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.screening import Verdict
-from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.extraction import (
+from litpilot.domain.protocol import Concept, Framework, Protocol
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
+from litpilot.domain.sources import SourceResult
+from litpilot.services.extraction import (
     DEFAULT_EXTRACTION_MODELS,
     ExtractionRunner,
     ExtractionStatus,
@@ -28,14 +28,14 @@ from sysrev_search.services.extraction import (
     pending_charting,
     set_form,
 )
-from sysrev_search.services.review import (
+from litpilot.services.review import (
     FullTextInfo,
     Review,
     ScreeningRun,
     SearchStatus,
     SourceSearch,
 )
-from sysrev_search.services.screening import Reviewer, Stage, record_decisions
+from litpilot.services.screening import Reviewer, Stage, record_decisions
 
 NOON = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 TECHNIQUE = FormField("technique", "Protection technique", ("masking", "redaction"))

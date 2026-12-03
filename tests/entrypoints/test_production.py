@@ -5,24 +5,24 @@ from typing import Any
 import httpx
 import pytest
 
-from sysrev_search.adapters.claude_cli import ClaudeCli
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.adapters.mesh import MeshClient
-from sysrev_search.domain.api_queries import (
+from litpilot.adapters.claude_cli import ClaudeCli
+from litpilot.adapters.http import Throttle
+from litpilot.adapters.mesh import MeshClient
+from litpilot.domain.api_queries import (
     build_arxiv,
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
     build_semantic_scholar,
 )
-from sysrev_search.domain.chasing import ChaseResult, Seeds
-from sysrev_search.domain.mesh import MeshSuggestion
-from sysrev_search.domain.protocol import Concept, Framework, Protocol
-from sysrev_search.domain.query import Database, build_search
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.sources import SourceResult
-from sysrev_search.entrypoints import production as main
-from sysrev_search.services.review import ApiKeys
+from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.mesh import MeshSuggestion
+from litpilot.domain.protocol import Concept, Framework, Protocol
+from litpilot.domain.query import Database, build_search
+from litpilot.domain.record import Record
+from litpilot.domain.sources import SourceResult
+from litpilot.entrypoints import production as main
+from litpilot.services.review import ApiKeys
 
 PROTOCOL = Protocol(
     title="t",
@@ -72,7 +72,7 @@ def test_searchers_are_wired_with_queries_and_keys(
     term, client = pubmed["args"]
     assert term == build_search(PROTOCOL, Database.PUBMED).query
     assert (client.identity, client.throttle.min_interval) == (
-        {"tool": "sysrev-search", "api_key": "ncbi-key", "email": "me@example.org"},
+        {"tool": "litpilot", "api_key": "ncbi-key", "email": "me@example.org"},
         0.11,
     )
     assert pubmed["kwargs"] == {"current_year": datetime.date.today().year}
@@ -110,7 +110,7 @@ def test_missing_keys_use_slower_ncbi_rate_and_no_openalex_key(
     searchers["semanticscholar"](PROTOCOL)
     assert calls["search_semantic_scholar"]["kwargs"] == {"api_key": None}
     client = calls["search_pubmed"]["args"][1]
-    assert (client.identity, client.throttle.min_interval) == ({"tool": "sysrev-search"}, 0.34)
+    assert (client.identity, client.throttle.min_interval) == ({"tool": "litpilot"}, 0.34)
     assert calls["search_openalex"]["kwargs"] == {"api_key": None}
 
 
@@ -186,7 +186,7 @@ def test_suggester_is_wired_with_ncbi_identity_and_rate(
     assert isinstance(mesh, MeshClient)
     assert (text, mesh.identity, mesh.throttle.min_interval) == (
         "melatonin",
-        {"tool": "sysrev-search", **identity},
+        {"tool": "litpilot", **identity},
         interval,
     )
     assert mesh.client.timeout == httpx.Timeout(60.0)

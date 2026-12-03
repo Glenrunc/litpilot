@@ -2,7 +2,7 @@ from collections.abc import Callable
 
 import pytest
 
-from sysrev_search.domain.protocol import (
+from litpilot.domain.protocol import (
     FRAMEWORK_ELEMENTS,
     Concept,
     Framework,
@@ -12,7 +12,7 @@ from sysrev_search.domain.protocol import (
     validate_free_text,
     validate_heading,
 )
-from sysrev_search.domain.query import Database, build_search
+from litpilot.domain.query import Database, build_search
 
 # ------------------------------------------------------------------ free-text terms
 

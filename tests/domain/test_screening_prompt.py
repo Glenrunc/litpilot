@@ -2,8 +2,8 @@ import re
 
 import pytest
 
-from sysrev_search.domain.screening import Verdict
-from sysrev_search.domain.screening_prompt import (
+from litpilot.domain.screening import Verdict
+from litpilot.domain.screening_prompt import (
     MAX_TEXT_CHARS,
     PROMPT_VERSION,
     SYSTEM_PROMPT,

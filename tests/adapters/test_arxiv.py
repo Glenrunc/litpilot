@@ -3,10 +3,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from sysrev_search.adapters.arxiv import PAGE_SIZE, arxiv_id, search_arxiv
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.domain.api_queries import ArxivQuery
-from sysrev_search.domain.sources import SourceError, TooManyResultsError
+from litpilot.adapters.arxiv import PAGE_SIZE, arxiv_id, search_arxiv
+from litpilot.adapters.http import Throttle
+from litpilot.domain.api_queries import ArxivQuery
+from litpilot.domain.sources import SourceError, TooManyResultsError
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "api"
 QUERY = ArxivQuery('ti:"systematic review" AND abs:screening', ("a note",))

@@ -2,18 +2,18 @@ from datetime import UTC, datetime
 
 import pytest
 
-from sysrev_search.domain.protocol import Concept, Framework, Protocol
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.screening import Verdict
-from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.review import (
+from litpilot.domain.protocol import Concept, Framework, Protocol
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
+from litpilot.domain.sources import SourceResult
+from litpilot.services.review import (
     JudgeAnswer,
     OutsideScreening,
     Review,
     SearchStatus,
     SourceSearch,
 )
-from sysrev_search.services.screening import (
+from litpilot.services.screening import (
     IncludedFile,
     PassRunner,
     Reviewer,
@@ -147,14 +147,14 @@ def test_a_stage_screened_here_cannot_be_imported_and_the_reverse() -> None:
     fresh = _review()
     _import(fresh, TA, Record("included", "db:1", "x"))
     refusal = (
-        "title_abstract screening was done outside sysrev-search (Rayyan): its decisions "
+        "title_abstract screening was done outside litpilot (Rayyan): its decisions "
         "cannot be added to here"
     )
     for reviewer in (Reviewer.FIRST, Reviewer.SECOND, Reviewer.RESOLVER):
         with pytest.raises(ScreeningError) as exc_info:
             pending(fresh, TA, reviewer)
         assert str(exc_info.value) == refusal
-    with pytest.raises(ScreeningError, match="done outside sysrev-search"):
+    with pytest.raises(ScreeningError, match="done outside litpilot"):
         record_decisions(fresh, TA, Reviewer.FIRST, [("db:1", Verdict.EXCLUDE, "x")], lambda: NOON)
 
 
@@ -182,7 +182,7 @@ def test_an_automated_pass_on_an_imported_stage_fails_with_the_reason() -> None:
     run = review.screening_runs["title_abstract"]["first"]
     assert (run.status, run.decided) == (SearchStatus.FAILED, 0)
     assert run.error is not None
-    assert "done outside sysrev-search" in run.error
+    assert "done outside litpilot" in run.error
 
 
 def test_full_text_exclusions_are_counted_and_none_gives_no_reason() -> None:

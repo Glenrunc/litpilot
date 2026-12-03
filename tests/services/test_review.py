@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from sysrev_search.domain.chasing import ChaseResult, Seeds
-from sysrev_search.domain.importers import ImportFormatError
-from sysrev_search.domain.protocol import Concept, Framework, Protocol
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.sources import SourceError, SourceResult
-from sysrev_search.services.review import (
+from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.importers import ImportFormatError
+from litpilot.domain.protocol import Concept, Framework, Protocol
+from litpilot.domain.record import Record
+from litpilot.domain.sources import SourceError, SourceResult
+from litpilot.services.review import (
     ImportedFile,
     NoSeedsError,
     Review,

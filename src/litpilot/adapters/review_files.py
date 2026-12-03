@@ -1,0 +1,370 @@
+"""Reviews saved as JSON files, so they survive a restart of the MCP server.
+
+Each review gets its own folder: `review.json` holds everything (protocol, searches with
+their records, imports, citation search) and `protocol.json` the protocol alone, the
+reproducible artefact, also used to list reviews without reading the large file. Files
+are written to a temporary name and then renamed, so a crash never leaves half a file.
+"""
+
+import json
+import os
+import re
+import threading
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
+from litpilot.domain.protocol import Protocol, ProtocolError
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
+from litpilot.domain.sources import SourceResult
+from litpilot.services.review import (
+    CitationSearch,
+    FullTextInfo,
+    ImportedFile,
+    OutsideScreening,
+    Review,
+    ReviewSummary,
+    ScreeningDecision,
+    ScreeningRun,
+    SearchStatus,
+    SourceSearch,
+)
+
+REVIEW_FILE = "review.json"
+PROTOCOL_FILE = "protocol.json"
+INTERRUPTED = "interrupted: the server stopped before this search finished; search again"
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")  # in a record key used as a file name
+FULL_TEXT_FOLDER = "fulltext"
+
+
+class ReviewFileError(ValueError):
+    """Raised for an unsafe review id or a review file that cannot be read."""
+
+
+def _time(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _parse_time(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value is not None else None
+
+
+def _record(data: dict[str, Any]) -> Record:
+    return Record(
+        **{**data, "authors": tuple(data["authors"]), "keywords": tuple(data["keywords"])}
+    )
+
+
+def _records(items: list[dict[str, Any]]) -> tuple[Record, ...]:
+    return tuple(_record(r) for r in items)
+
+
+def _result_to_dict(result: SourceResult | None) -> dict[str, Any] | None:
+    return asdict(result) if result is not None else None
+
+
+def _result(data: dict[str, Any] | None) -> SourceResult | None:
+    if data is None:
+        return None
+    return SourceResult(
+        data["source"],
+        data["query"],
+        data["total"],
+        _records(data["records"]),
+        tuple(data["notes"]),
+    )
+
+
+def _chase_result(data: dict[str, Any] | None) -> ChaseResult | None:
+    if data is None:
+        return None
+    return ChaseResult(
+        seeds=_records(data["seeds"]),
+        unresolved=tuple(data["unresolved"]),
+        backward=_records(data["backward"]),
+        forward=_records(data["forward"]),
+        notes=tuple(data["notes"]),
+    )
+
+
+def _status(value: str) -> tuple[SearchStatus, str | None]:
+    """Searches still pending or running when saved were cut off by a stopped server."""
+    status = SearchStatus(value)
+    if status in {SearchStatus.PENDING, SearchStatus.RUNNING}:
+        return SearchStatus.FAILED, INTERRUPTED
+    return status, None
+
+
+def _run_to_dict(run: ScreeningRun) -> dict[str, Any]:
+    return {
+        **asdict(run),
+        "started_at": _time(run.started_at),
+        "finished_at": _time(run.finished_at),
+        "status": run.status.value,
+    }
+
+
+def _value(data: dict[str, Any]) -> FieldValue:
+    return FieldValue(tuple(data["values"]), data["quote"])
+
+
+def _check(data: dict[str, Any]) -> FieldCheck:
+    correction = data["correction"]
+    return FieldCheck(data["correct"], _value(correction) if correction else None, data["note"])
+
+
+def _to_dict(review: Review) -> dict[str, Any]:
+    chase = review.chase
+    return {
+        "id": review.id,
+        "protocol": review.protocol.to_dict(),
+        "searches": {
+            name: {
+                "status": s.status.value,
+                "result": _result_to_dict(s.result),
+                "error": s.error,
+                "finished_at": _time(s.finished_at),
+            }
+            for name, s in review.searches.items()
+        },
+        "imports": [{**asdict(f), "imported_at": _time(f.imported_at)} for f in review.imports],
+        "imported_records": [asdict(r) for r in review.imported_records],
+        "chase": None
+        if chase is None
+        else {
+            "seeds": asdict(chase.seeds),
+            "status": chase.status.value,
+            "result": asdict(chase.result) if chase.result is not None else None,
+            "error": chase.error,
+            "finished_at": _time(chase.finished_at),
+        },
+        "screening": {
+            stage: {
+                reviewer: {
+                    key: {
+                        "verdict": d.verdict.value,
+                        "reason": d.reason,
+                        "decided_at": _time(d.decided_at),
+                    }
+                    for key, d in decisions.items()
+                }
+                for reviewer, decisions in reviewers.items()
+            }
+            for stage, reviewers in review.screening.items()
+        },
+        "audit": review.audit,
+        "screening_criteria": review.screening_criteria,
+        "screening_runs": {
+            stage: {reviewer: _run_to_dict(run) for reviewer, run in runs.items()}
+            for stage, runs in review.screening_runs.items()
+        },
+        "full_texts": {
+            key: {**asdict(info), "retrieved_at": _time(info.retrieved_at)}
+            for key, info in review.full_texts.items()
+        },
+        "outside_screening": {
+            stage: {**asdict(o), "imported_at": _time(o.imported_at)}
+            for stage, o in review.outside_screening.items()
+        },
+        "extraction_form": [asdict(f) for f in review.extraction_form],
+        "extractions": {
+            key: {name: asdict(value) for name, value in fields.items()}
+            for key, fields in review.extractions.items()
+        },
+        "verifications": {
+            key: {name: asdict(check) for name, check in fields.items()}
+            for key, fields in review.verifications.items()
+        },
+        "extraction_runs": {
+            role: _run_to_dict(run) for role, run in review.extraction_runs.items()
+        },
+    }
+
+
+def _run(data: dict[str, Any]) -> ScreeningRun:
+    status, interrupted = _status(data["status"])
+    return ScreeningRun(
+        method=data["method"],
+        prompt_version=data["prompt_version"],
+        criteria_sha256=data["criteria_sha256"],
+        started_at=datetime.fromisoformat(data["started_at"]),
+        model=data["model"],
+        finished_at=_parse_time(data["finished_at"]),
+        status=status,
+        error=interrupted or data["error"],
+        batches=data["batches"],
+        decided=data["decided"],
+        omitted=data.get("omitted", 0),  # absent before omissions were counted
+        # Saved before the field was renamed (cost_usd): same value under the old name.
+        api_equivalent_usd=data.get("api_equivalent_usd", data.get("cost_usd", 0.0)),
+    )
+
+
+def _screening(data: dict[str, Any]) -> dict[str, dict[str, dict[str, ScreeningDecision]]]:
+    return {
+        stage: {
+            reviewer: {
+                key: ScreeningDecision(
+                    Verdict(d["verdict"]), d["reason"], datetime.fromisoformat(d["decided_at"])
+                )
+                for key, d in decisions.items()
+            }
+            for reviewer, decisions in reviewers.items()
+        }
+        for stage, reviewers in data.items()
+    }
+
+
+def _search(data: dict[str, Any]) -> SourceSearch:
+    status, interrupted = _status(data["status"])
+    return SourceSearch(
+        status=status,
+        result=_result(data["result"]),
+        error=interrupted or data["error"],
+        finished_at=_parse_time(data["finished_at"]),
+    )
+
+
+def _chase(data: dict[str, Any] | None) -> CitationSearch | None:
+    if data is None:
+        return None
+    status, interrupted = _status(data["status"])
+    seeds = data["seeds"]
+    return CitationSearch(
+        seeds=Seeds(tuple(seeds["dois"]), tuple(seeds["pmids"]), tuple(seeds["unrecognised"])),
+        status=status,
+        result=_chase_result(data["result"]),
+        error=interrupted or data["error"],
+        finished_at=_parse_time(data["finished_at"]),
+    )
+
+
+def _from_dict(data: dict[str, Any]) -> Review:
+    return Review(
+        id=data["id"],
+        protocol=Protocol.from_dict(data["protocol"]),
+        searches={name: _search(s) for name, s in data["searches"].items()},
+        imports=[
+            ImportedFile(
+                f["filename"],
+                f["source"],
+                f["format"],
+                f["count"],
+                datetime.fromisoformat(f["imported_at"]),
+            )
+            for f in data["imports"]
+        ],
+        imported_records=list(_records(data["imported_records"])),
+        chase=_chase(data["chase"]),
+        screening=_screening(data.get("screening", {})),  # absent before screening existed
+        audit=data.get("audit", {}),
+        screening_criteria=data.get("screening_criteria", {}),
+        screening_runs={
+            stage: {reviewer: _run(run) for reviewer, run in runs.items()}
+            for stage, runs in data.get("screening_runs", {}).items()
+        },
+        full_texts={
+            key: FullTextInfo(
+                **{**info, "retrieved_at": datetime.fromisoformat(info["retrieved_at"])}
+            )
+            for key, info in data.get("full_texts", {}).items()
+        },
+        outside_screening={  # absent before screening could be imported
+            stage: OutsideScreening(
+                o["tool"],
+                o["filename"],
+                tuple(o["included"]),
+                datetime.fromisoformat(o["imported_at"]),
+            )
+            for stage, o in data.get("outside_screening", {}).items()
+        },
+        # absent before data charting existed
+        extraction_form=tuple(
+            FormField(f["name"], f["description"], tuple(f["values"]), f["multiple"])
+            for f in data.get("extraction_form", [])
+        ),
+        extractions={
+            key: {name: _value(value) for name, value in fields.items()}
+            for key, fields in data.get("extractions", {}).items()
+        },
+        verifications={
+            key: {name: _check(check) for name, check in fields.items()}
+            for key, fields in data.get("verifications", {}).items()
+        },
+        extraction_runs={role: _run(run) for role, run in data.get("extraction_runs", {}).items()},
+    )
+
+
+class ReviewFiles:
+    """Save, load and list reviews under one folder."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self._lock = threading.Lock()  # searches of one review finish in parallel threads
+
+    def _folder(self, review_id: str) -> Path:
+        if not _SAFE_ID.match(review_id):
+            raise ReviewFileError(f"Invalid review_id {review_id!r}")
+        return self.directory / review_id
+
+    def _write(self, path: Path, data: object) -> None:
+        self._write_text(path, json.dumps(data, ensure_ascii=False))
+
+    def _write_text(self, path: Path, text: str) -> None:
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+
+    def save(self, review: Review) -> None:
+        folder = self._folder(review.id)
+        with self._lock:
+            folder.mkdir(parents=True, exist_ok=True)
+            self._write(folder / PROTOCOL_FILE, review.protocol.to_dict())
+            self._write(folder / REVIEW_FILE, _to_dict(review))
+
+    def load(self, review_id: str) -> Review | None:
+        path = self._folder(review_id) / REVIEW_FILE
+        if not path.is_file():
+            return None
+        try:
+            return _from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (ValueError, KeyError, TypeError, ProtocolError) as exc:
+            raise ReviewFileError(f"{path} is not a readable review") from exc
+
+    def _text_path(self, review_id: str, key: str) -> Path:
+        return self._folder(review_id) / FULL_TEXT_FOLDER / f"{_UNSAFE.sub('_', key)}.txt"
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        """Store a record's extracted full text next to the review."""
+        path = self._text_path(review_id, key)
+        with self._lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._write_text(path, text)
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        path = self._text_path(review_id, key)
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    def summaries(self) -> list[ReviewSummary]:
+        """Saved reviews, most recently saved first."""
+        if not self.directory.is_dir():
+            return []
+        saved = [
+            folder
+            for folder in self.directory.iterdir()
+            if (folder / REVIEW_FILE).is_file() and (folder / PROTOCOL_FILE).is_file()
+        ]
+        summaries = [
+            ReviewSummary(
+                folder.name,
+                json.loads((folder / PROTOCOL_FILE).read_text(encoding="utf-8"))["title"],
+                datetime.fromtimestamp((folder / REVIEW_FILE).stat().st_mtime, UTC),
+            )
+            for folder in saved
+        ]
+        return sorted(summaries, key=lambda s: s.saved_at, reverse=True)

@@ -1,6 +1,6 @@
 import pytest
 
-from sysrev_search.domain.mesh import MeshSuggestion, free_text_synonyms, mesh_query_text
+from litpilot.domain.mesh import MeshSuggestion, free_text_synonyms, mesh_query_text
 
 
 def _suggestion(heading: str, *entry_terms: str) -> MeshSuggestion:

@@ -1,7 +1,7 @@
 import pytest
 
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.validation import KnownStudiesCheck, check_known_studies
+from litpilot.domain.record import Record
+from litpilot.domain.validation import KnownStudiesCheck, check_known_studies
 
 TITLE_A = "Inhaled fluticasone in adults with bronchiectasis: a randomised trial"
 TITLE_B = "Budesonide for non-cystic fibrosis bronchiectasis, a placebo controlled study"

@@ -5,11 +5,11 @@ from typing import Any
 import httpx
 import pytest
 
-from sysrev_search.adapters.clinicaltrials import FIELDS, PAGE_SIZE, search_clinicaltrials
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.domain.api_queries import ClinicalTrialsQuery
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.sources import SourceError, TooManyResultsError
+from litpilot.adapters.clinicaltrials import FIELDS, PAGE_SIZE, search_clinicaltrials
+from litpilot.adapters.http import Throttle
+from litpilot.domain.api_queries import ClinicalTrialsQuery
+from litpilot.domain.record import Record
+from litpilot.domain.sources import SourceError, TooManyResultsError
 
 API = Path(__file__).parent.parent / "fixtures" / "api"
 QUERY = ClinicalTrialsQuery(

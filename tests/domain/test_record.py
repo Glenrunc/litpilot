@@ -1,6 +1,6 @@
 import pytest
 
-from sysrev_search.domain.record import (
+from litpilot.domain.record import (
     Record,
     clean,
     first_author_surname,

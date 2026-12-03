@@ -5,11 +5,11 @@ from typing import Any
 import httpx
 import pytest
 
-from sysrev_search.adapters.http import MAX_RETRIES, Throttle
-from sysrev_search.adapters.semanticscholar import FIELDS, search_semantic_scholar
-from sysrev_search.domain.api_queries import SemanticScholarQuery
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.sources import SourceError, TooManyResultsError
+from litpilot.adapters.http import MAX_RETRIES, Throttle
+from litpilot.adapters.semanticscholar import FIELDS, search_semantic_scholar
+from litpilot.domain.api_queries import SemanticScholarQuery
+from litpilot.domain.record import Record
+from litpilot.domain.sources import SourceError, TooManyResultsError
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "api" / "semanticscholar_page1.json"
 QUERY = SemanticScholarQuery('"systematic review" + screening', "2024", ("a note",))

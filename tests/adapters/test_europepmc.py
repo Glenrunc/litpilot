@@ -5,11 +5,11 @@ from typing import Any
 import httpx
 import pytest
 
-from sysrev_search.adapters.europepmc import PAGE_SIZE, search_europepmc
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.domain.api_queries import EuropePmcQuery
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.sources import SourceError, TooManyResultsError
+from litpilot.adapters.europepmc import PAGE_SIZE, search_europepmc
+from litpilot.adapters.http import Throttle
+from litpilot.domain.api_queries import EuropePmcQuery
+from litpilot.domain.record import Record
+from litpilot.domain.sources import SourceError, TooManyResultsError
 
 API = Path(__file__).parent.parent / "fixtures" / "api"
 QUERY = EuropePmcQuery(query="TITLE_ABS:(x)", notes=("n",))

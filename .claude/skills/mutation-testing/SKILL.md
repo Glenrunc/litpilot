@@ -13,7 +13,7 @@ mutant **survived**: a real bug of that shape would go unnoticed.
 
 - Changed code only (default, fast): find the modules touched in this task, e.g. with
   `git diff --name-only main -- src/`, and convert each path to a module glob:
-  `src/sysrev_search/pricing.py` → `"sysrev_search.pricing*"`.
+  `src/litpilot/pricing.py` → `"litpilot.pricing*"`.
 - Whole project (slow, before a release or if asked): no argument.
 
 ## 2. Run

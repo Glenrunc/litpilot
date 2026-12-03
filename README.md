@@ -1,11 +1,11 @@
-# sysrev-search
+# litpilot
 
 **Exhaustive, reproducible literature reviews, from the search to data charting.**
 
 The search phase of a systematic review usually takes one to two weeks: translating the
 question into each database's syntax, running the searches, merging the exports,
 removing duplicates, chasing citations and documenting everything for PRISMA.
-sysrev-search automates that phase and keeps a complete audit trail. Through its MCP
+litpilot automates that phase and keeps a complete audit trail. Through its MCP
 server, Claude can also screen the records, retrieve the open-access full texts and chart
 the included studies, each step logged for the methods section.
 
@@ -71,7 +71,7 @@ Each step is separate, so a review uses only what it needs:
 
 ```bash
 uv sync
-uv run python -m sysrev_search   # http://127.0.0.1:8000
+uv run python -m litpilot   # http://127.0.0.1:8000
 ```
 
 Optional settings, read from the environment or from a `.env` file in the project
@@ -99,13 +99,13 @@ Each person uses their own free OpenAlex and Semantic Scholar keys; nobody needs
 
 ## Use it from Claude Code or Claude Desktop (MCP)
 
-The `sysrev-search-mcp` command is an MCP server exposing the whole search phase as tools:
+The `litpilot-mcp` command is an MCP server exposing every step of a review as tools:
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
 `retrieve_full_texts`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
-`export_extraction`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/sysrev-search/reviews`
-(default `~/.local/share/sysrev-search/reviews`), one folder per review with its
+`export_extraction`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/litpilot/reviews`
+(default `~/.local/share/litpilot/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
 most 2 minutes and `search_status` reports progress, so a slow source never blocks the
 conversation. A failed source can be rerun alone; the other results are kept. Tools return summaries;
@@ -185,14 +185,14 @@ are kept with each run.
 **Claude Code:**
 
 ```bash
-claude mcp add sysrev-search -- uv --directory /absolute/path/to/sysrev-search run sysrev-search-mcp
+claude mcp add litpilot -- uv --directory /absolute/path/to/litpilot run litpilot-mcp
 ```
 
 To pass your key in the registration instead of `.env` (it is stored in your own Claude
 Code settings):
 
 ```bash
-claude mcp add -e OPENALEX_API_KEY=your-key sysrev-search -- uv --directory /absolute/path/to/sysrev-search run sysrev-search-mcp
+claude mcp add -e OPENALEX_API_KEY=your-key litpilot -- uv --directory /absolute/path/to/litpilot run litpilot-mcp
 ```
 
 **Claude Desktop:** add to `claude_desktop_config.json` (use the absolute path of `uv`
@@ -201,9 +201,9 @@ if Claude Desktop does not find it, e.g. from `which uv`):
 ```json
 {
   "mcpServers": {
-    "sysrev-search": {
+    "litpilot": {
       "command": "uv",
-      "args": ["--directory", "/absolute/path/to/sysrev-search", "run", "sysrev-search-mcp"]
+      "args": ["--directory", "/absolute/path/to/litpilot", "run", "litpilot-mcp"]
     }
   }
 }
@@ -216,8 +216,8 @@ diabetes, search the open sources, deduplicate and export the records to
 ## Example (Python API)
 
 ```python
-from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
-from sysrev_search.domain.query import Database, build_search
+from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
+from litpilot.domain.query import Database, build_search
 
 protocol = Protocol(
     title="Exercise for type 2 diabetes",

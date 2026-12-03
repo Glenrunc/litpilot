@@ -4,9 +4,9 @@ from typing import Any
 
 import pytest
 
-from sysrev_search.domain.dedup import deduplicate
-from sysrev_search.domain.importers import parse_export
-from sysrev_search.domain.record import Record
+from litpilot.domain.dedup import deduplicate
+from litpilot.domain.importers import parse_export
+from litpilot.domain.record import Record
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 TITLE = "Supervised exercise training in adults with type 2 diabetes"  # 59 characters

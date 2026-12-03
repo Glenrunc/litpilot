@@ -1,13 +1,13 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sysrev_search.domain.protocol import Concept, Framework, Protocol
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.screening import Verdict
-from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.full_text import full_text_counts, retrieve_full_texts
-from sysrev_search.services.review import FullTextInfo, Review, SearchStatus, SourceSearch
-from sysrev_search.services.screening import Reviewer, Stage, record_decisions
+from litpilot.domain.protocol import Concept, Framework, Protocol
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
+from litpilot.domain.sources import SourceResult
+from litpilot.services.full_text import full_text_counts, retrieve_full_texts
+from litpilot.services.review import FullTextInfo, Review, SearchStatus, SourceSearch
+from litpilot.services.screening import Reviewer, Stage, record_decisions
 
 PROTOCOL = Protocol(
     title="t",

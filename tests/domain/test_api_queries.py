@@ -4,7 +4,7 @@ from urllib.parse import quote
 
 import pytest
 
-from sysrev_search.domain.api_queries import (
+from litpilot.domain.api_queries import (
     ARXIV_MAX_QUERY_BYTES,
     build_arxiv,
     build_clinicaltrials,
@@ -12,7 +12,7 @@ from sysrev_search.domain.api_queries import (
     build_openalex,
     build_semantic_scholar,
 )
-from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
+from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
 
 DIABETES = Concept(
     element="Population",

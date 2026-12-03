@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from sysrev_search.domain.importers import (
+from litpilot.domain.importers import (
     ImportFormatError,
     detect_format,
     parse_bibtex,
@@ -12,7 +12,7 @@ from sysrev_search.domain.importers import (
     parse_scopus_csv,
     parse_wos,
 )
-from sysrev_search.domain.record import Record
+from litpilot.domain.record import Record
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 

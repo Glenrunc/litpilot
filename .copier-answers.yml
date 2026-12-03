@@ -2,9 +2,9 @@
 _commit: v1.4.3
 _src_path: gh:Glenrunc/python-template
 author_name: Glen Morton
-description: 'Reproducible, exhaustive search phase for systematic reviews: query
-    building, multi-source search, dedup, citation chasing, PRISMA-S log.'
+description: 'Reproducible literature reviews: query building, multi-source search,
+    dedup, citation chasing, automated screening, data charting, PRISMA-S log.'
 license: Proprietary
-package_name: sysrev_search
-project_name: sysrev-search
+package_name: litpilot
+project_name: litpilot
 python_version: '3.13'

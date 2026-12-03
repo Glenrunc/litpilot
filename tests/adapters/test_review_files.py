@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from sysrev_search.adapters.review_files import ReviewFileError, ReviewFiles
-from sysrev_search.domain.chasing import ChaseResult, Seeds
-from sysrev_search.domain.extraction import FieldCheck, FieldValue, FormField
-from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.screening import Verdict
-from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.review import (
+from litpilot.adapters.review_files import ReviewFileError, ReviewFiles
+from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
+from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
+from litpilot.domain.sources import SourceResult
+from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,

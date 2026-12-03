@@ -4,13 +4,13 @@ from datetime import UTC, datetime
 
 import pytest
 
-from sysrev_search.domain.chasing import ChaseResult, Seeds
-from sysrev_search.domain.protocol import Concept, Framework, Protocol
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.screening import Verdict
-from sysrev_search.domain.screening_prompt import SYSTEM_PROMPT
-from sysrev_search.domain.sources import SourceResult
-from sysrev_search.services.review import (
+from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.protocol import Concept, Framework, Protocol
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
+from litpilot.domain.screening_prompt import SYSTEM_PROMPT
+from litpilot.domain.sources import SourceResult
+from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     Review,
@@ -18,7 +18,7 @@ from sysrev_search.services.review import (
     SearchStatus,
     SourceSearch,
 )
-from sysrev_search.services.screening import (
+from litpilot.services.screening import (
     PassRunner,
     Reviewer,
     ScreeningError,

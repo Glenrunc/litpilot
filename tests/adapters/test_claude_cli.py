@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from sysrev_search.adapters.claude_cli import ClaudeCli, JudgeError, JudgeReply
+from litpilot.adapters.claude_cli import ClaudeCli, JudgeError, JudgeReply
 
 SCHEMA = {"type": "object", "properties": {"decisions": {"type": "array"}}}
 CLAUDE = "/usr/local/bin/claude"

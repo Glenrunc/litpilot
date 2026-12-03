@@ -3,8 +3,8 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-from sysrev_search.adapters.http import MAX_RETRIES, USER_AGENT, Throttle, get
-from sysrev_search.domain.sources import SourceError
+from litpilot.adapters.http import MAX_RETRIES, USER_AGENT, Throttle, get
+from litpilot.domain.sources import SourceError
 
 
 class FakeClock:

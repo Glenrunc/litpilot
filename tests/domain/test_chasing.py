@@ -1,4 +1,4 @@
-from sysrev_search.domain.chasing import (
+from litpilot.domain.chasing import (
     BACKWARD,
     FORWARD,
     ChaseResult,
@@ -7,7 +7,7 @@ from sysrev_search.domain.chasing import (
     parse_seeds,
     seeds_from_records,
 )
-from sysrev_search.domain.record import Record
+from litpilot.domain.record import Record
 
 LONG = "A study title that is comfortably longer than thirty characters"
 

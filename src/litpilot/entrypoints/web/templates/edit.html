@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Edit protocol · litpilot{% endblock %}
+{% block content %}
+<p><a href="{{ action | replace('/protocol', '') }}">← Back to the review</a></p>
+<h1>Edit protocol</h1>
+<p class="hint">Saving clears the open-source search results, which belong to the old
+  protocol. Imported exports are kept.</p>
+{% include "_protocol_form.html" %}
+{% endblock %}

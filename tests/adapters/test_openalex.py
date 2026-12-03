@@ -5,11 +5,11 @@ from typing import Any
 import httpx
 import pytest
 
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.adapters.openalex import SELECT, abstract_from_index, search_openalex
-from sysrev_search.domain.api_queries import OpenAlexQuery
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.sources import SourceError, TooManyResultsError
+from litpilot.adapters.http import Throttle
+from litpilot.adapters.openalex import SELECT, abstract_from_index, search_openalex
+from litpilot.domain.api_queries import OpenAlexQuery
+from litpilot.domain.record import Record
+from litpilot.domain.sources import SourceError, TooManyResultsError
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "api" / "openalex_page1.json"
 FILTER = 'title_abstract_keywords.search.exact:"novel coronavirus",publication_year:2020'

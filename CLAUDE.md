@@ -1,4 +1,4 @@
-# sysrev-search
+# litpilot
 
 Reproducible literature reviews: query building, multi-source search, dedup, citation chasing, automated screening, data charting, PRISMA-S log.
 
@@ -8,7 +8,7 @@ This project is managed by **uv**. Never call `pip`, `python` or tools directly.
 
 - Install / sync: `uv sync`
 - Add a dependency: `uv add <pkg>` (dev: `uv add --dev <pkg>`)
-- Run code: `uv run python -m sysrev_search`
+- Run code: `uv run python -m litpilot`
 - Tests: `uv run pytest`
 - Lint + format: `uv run ruff check --fix . && uv run ruff format .`
 - Types: `uv run pyright`
@@ -24,7 +24,7 @@ why in your summary.
 
 ## Layout
 
-- `src/sysrev_search/`: application code (src layout, typed: `py.typed`)
+- `src/litpilot/`: application code (src layout, typed: `py.typed`)
 - `tests/`: pytest tests, mirroring the `src/` structure
 - `tools/`: project tooling scripts (not shipped)
 
@@ -35,10 +35,10 @@ the layers below it, never above. Create a layer only when you have code for it.
 
 | Layer | Package | Contains |
 |---|---|---|
-| entrypoints | `sysrev_search.entrypoints` | CLI, API routes, `main`: parse input, wire dependencies, call services. No logic. |
-| adapters | `sysrev_search.adapters` | I/O implementations: DB, HTTP clients, files, external services. |
-| services | `sysrev_search.services` | Use cases: orchestrate domain logic through Protocols (ports). |
-| domain | `sysrev_search.domain` | Pure business logic, dataclasses, Protocols. No I/O, no frameworks. |
+| entrypoints | `litpilot.entrypoints` | CLI, API routes, `main`: parse input, wire dependencies, call services. No logic. |
+| adapters | `litpilot.adapters` | I/O implementations: DB, HTTP clients, files, external services. |
+| services | `litpilot.services` | Use cases: orchestrate domain logic through Protocols (ports). |
+| domain | `litpilot.domain` | Pure business logic, dataclasses, Protocols. No I/O, no frameworks. |
 
 Small projects may keep everything in a few top-level modules; introduce layers when the
 code needs them. Never change the contract to make a violation pass: fix the dependency.

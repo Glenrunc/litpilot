@@ -1,0 +1,407 @@
+"""A review in progress: its protocol, the open-source searches and the imported exports.
+
+Reviews are kept in memory for now (no accounts yet): they are lost when the server
+restarts, which is why the protocol can be downloaded and reloaded as JSON.
+"""
+
+import dataclasses
+import hashlib
+import uuid
+from collections import OrderedDict
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+from typing import Protocol as Port
+
+from litpilot.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
+from litpilot.domain.dedup import DedupResult, deduplicate
+from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
+from litpilot.domain.importers import ImportFormatError, detect_format, parse_export
+from litpilot.domain.mesh import MeshSuggestion
+from litpilot.domain.protocol import Protocol
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
+from litpilot.domain.sources import SourceError, SourceResult
+
+Searcher = Callable[[Protocol], SourceResult]
+Chaser = Callable[[Seeds], ChaseResult]
+Suggester = Callable[[str], list[MeshSuggestion]]
+Submit = Callable[[Callable[[], None]], object]
+Clock = Callable[[], datetime]
+
+
+@dataclass(frozen=True)
+class ApiKeys:
+    """A user's own API keys; None means the server's settings, if any."""
+
+    openalex: str | None = None
+    semantic_scholar: str | None = None
+
+
+class JudgeAnswer(Port):
+    @property
+    def structured(self) -> object: ...
+    @property
+    def model(self) -> str | None: ...
+    @property
+    def api_equivalent_usd(self) -> float | None: ...
+
+
+class Judge(Port):
+    """A model judging one screening batch in a fresh context (port)."""
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer: ...
+
+
+JudgeFor = Callable[[str | None], Judge]  # model name (None: default) -> judge
+
+
+class FoundText(Port):
+    @property
+    def url(self) -> str: ...
+    @property
+    def sha256(self) -> str: ...
+    @property
+    def pages(self) -> int: ...
+    @property
+    def text(self) -> str: ...
+
+
+class FullTextFinder(Port):
+    """Finds and reads a record's open-access full text; raises, with the reason, when it
+    cannot (port; see adapters.full_text)."""
+
+    def fetch(self, record: Record) -> FoundText: ...
+
+
+@dataclass(frozen=True)
+class Sources:
+    """The external services a review uses: searchers, citation search, MeSH suggestions,
+    and the model that runs automated screening passes."""
+
+    searchers: Mapping[str, Searcher]
+    chaser: Chaser
+    suggester: Suggester
+    judge: JudgeFor | None = None
+    finder: FullTextFinder | None = None
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class SearchStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+@dataclass
+class SourceSearch:
+    status: SearchStatus = SearchStatus.PENDING
+    result: SourceResult | None = None
+    error: str | None = None
+    finished_at: datetime | None = None
+
+
+@dataclass
+class CitationSearch:
+    seeds: Seeds
+    status: SearchStatus = SearchStatus.PENDING
+    result: ChaseResult | None = None
+    error: str | None = None
+    finished_at: datetime | None = None
+
+
+_ACTIVE = frozenset({SearchStatus.PENDING, SearchStatus.RUNNING})
+
+
+@dataclass(frozen=True)
+class ImportedFile:
+    filename: str
+    source: str
+    format: str
+    count: int
+    imported_at: datetime
+
+
+@dataclass(frozen=True)
+class ScreeningDecision:
+    verdict: Verdict
+    reason: str
+    decided_at: datetime
+
+
+@dataclass(frozen=True)
+class FullTextInfo:
+    """Outcome of looking for a record's full text; the text itself is stored apart."""
+
+    retrieved: bool
+    retrieved_at: datetime
+    url: str | None = None
+    sha256: str | None = None  # of the PDF file
+    pages: int = 0
+    chars: int = 0
+    reason: str | None = None  # why it was not retrieved
+
+
+@dataclass(frozen=True)
+class OutsideScreening:
+    """A stage screened in another tool: only its list of included records is known."""
+
+    tool: str  # e.g. "Rayyan"
+    filename: str  # the export of the included records that was imported
+    included: tuple[str, ...]  # record keys, in screening order
+    imported_at: datetime
+
+
+@dataclass
+class ScreeningRun:
+    """How an automated screening pass was run, for the methods section."""
+
+    method: str  # e.g. "claude -p (isolated print session, no tools)"
+    prompt_version: str
+    criteria_sha256: str  # of the criteria; of the charting form for an extraction run
+    started_at: datetime
+    model: str | None = None  # as reported by the model's replies
+    finished_at: datetime | None = None
+    status: SearchStatus = SearchStatus.RUNNING
+    error: str | None = None
+    batches: int = 0
+    decided: int = 0
+    omitted: int = 0  # records the model left out of a reply and was asked again
+    # What the calls would cost at API prices, as the CLI reports it; with a Claude
+    # subscription nothing is billed, the calls count against the plan's usage limits.
+    api_equivalent_usd: float = 0.0
+
+
+@dataclass
+class Review:
+    id: str
+    protocol: Protocol
+    searches: dict[str, SourceSearch] = field(default_factory=dict)
+    imports: list[ImportedFile] = field(default_factory=list)
+    imported_records: list[Record] = field(default_factory=list)
+    chase: CitationSearch | None = None
+    # stage -> reviewer -> record key -> decision (see services.screening)
+    screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(default_factory=dict)
+    audit: dict[str, list[str]] = field(default_factory=dict)  # stage -> sampled record keys
+    screening_criteria: dict[str, str] = field(default_factory=dict)  # stage -> criteria
+    screening_runs: dict[str, dict[str, ScreeningRun]] = field(default_factory=dict)
+    full_texts: dict[str, FullTextInfo] = field(default_factory=dict)  # record key -> outcome
+    outside_screening: dict[str, OutsideScreening] = field(default_factory=dict)  # by stage
+    # Data charting of the included studies (see services.extraction)
+    extraction_form: tuple[FormField, ...] = ()
+    extractions: dict[str, dict[str, FieldValue]] = field(default_factory=dict)  # key -> field
+    verifications: dict[str, dict[str, FieldCheck]] = field(default_factory=dict)
+    extraction_runs: dict[str, ScreeningRun] = field(default_factory=dict)  # role -> run
+
+    @property
+    def searching(self) -> bool:
+        return any(s.status in _ACTIVE for s in self.searches.values())
+
+    @property
+    def chasing(self) -> bool:
+        return self.chase is not None and self.chase.status in _ACTIVE
+
+    def chase_candidates(self) -> ChaseCandidates | None:
+        """New records from citation searching, against the review's current records."""
+        if self.chase is None or self.chase.result is None:
+            return None
+        return new_candidates(self.chase.result, self.records())
+
+    def records(self) -> list[Record]:
+        searched = [
+            r for s in self.searches.values() if s.result is not None for r in s.result.records
+        ]
+        return searched + self.imported_records
+
+    def deduplicate(self) -> DedupResult:
+        return deduplicate(self.records())
+
+
+@dataclass(frozen=True)
+class ReviewSummary:
+    id: str
+    title: str
+    saved_at: datetime
+
+
+class ReviewArchive(Port):
+    """Where reviews are saved so that they outlive the process (port)."""
+
+    def save(self, review: Review) -> None: ...
+    def load(self, review_id: str) -> Review | None: ...
+    def summaries(self) -> list[ReviewSummary]: ...
+    def save_text(self, review_id: str, key: str, text: str) -> None: ...
+    def load_text(self, review_id: str, key: str) -> str | None: ...
+
+
+class ReviewStore:
+    """In-memory reviews, oldest dropped beyond `capacity` to bound memory use.
+
+    With an archive, every review is also saved there and a review missing from memory
+    (after a restart) is loaded back from it.
+    """
+
+    def __init__(
+        self,
+        capacity: int = 200,
+        new_id: Callable[[], str] = lambda: uuid.uuid4().hex[:12],
+        archive: ReviewArchive | None = None,
+    ) -> None:
+        self.capacity = capacity
+        self.new_id = new_id
+        self.archive = archive
+        self._reviews: OrderedDict[str, Review] = OrderedDict()
+        self._texts: dict[tuple[str, str], str] = {}
+
+    def _keep(self, review: Review) -> None:
+        self._reviews[review.id] = review
+        while len(self._reviews) > self.capacity:
+            self._reviews.popitem(last=False)
+
+    def create(self, protocol: Protocol) -> Review:
+        review = Review(id=self.new_id(), protocol=protocol)
+        self._keep(review)
+        self.save(review)
+        return review
+
+    def get(self, review_id: str) -> Review | None:
+        review = self._reviews.get(review_id)
+        if review is None and self.archive is not None:
+            review = self.archive.load(review_id)
+            if review is not None:
+                self._keep(review)
+        return review
+
+    def save(self, review: Review) -> None:
+        if self.archive is not None:
+            self.archive.save(review)
+
+    def summaries(self) -> list[ReviewSummary]:
+        """Saved reviews, most recent first; none without an archive."""
+        return self.archive.summaries() if self.archive is not None else []
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        """Keep a record's full text: in the archive, or in memory without one."""
+        if self.archive is not None:
+            self.archive.save_text(review_id, key, text)
+        else:
+            self._texts[(review_id, key)] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        if self.archive is not None:
+            return self.archive.load_text(review_id, key)
+        return self._texts.get((review_id, key))
+
+
+class ReviewBusyError(RuntimeError):
+    """Raised when the protocol is changed while its search is still running."""
+
+
+def update_protocol(review: Review, protocol: Protocol) -> None:
+    """Replace the protocol; earlier search results no longer match it and are dropped."""
+    if review.searching:
+        raise ReviewBusyError("Wait for the running search to finish before editing")
+    review.protocol = protocol
+    review.searches = {}
+
+
+def _unique_ids(records: list[Record], review: Review, text: str) -> list[Record]:
+    """Give every imported record a key unused in the review: an id that is taken (e.g.
+    the same RIS numbering in two files) becomes the DOI, else the id tagged with the
+    file's hash. A key still taken means the file was imported before: refused."""
+    used = {r.key for r in review.records()}
+    digest = hashlib.sha256(text.encode()).hexdigest()[:8]
+    unique: list[Record] = []
+    for record in records:
+        if record.key in used:
+            renamed = f"doi:{record.doi}" if record.doi else f"{record.source_id}@{digest}"
+            if f"{record.source}:{renamed}" in used:
+                raise ImportFormatError(
+                    f"Record {record.key} is already in the review: was this file imported before?"
+                )
+            unique.append(dataclasses.replace(record, source_id=renamed))
+        else:
+            unique.append(record)
+        used.add(unique[-1].key)
+    return unique
+
+
+def import_export(
+    review: Review, filename: str, source: str, text: str, now: Clock = utc_now
+) -> ImportedFile:
+    """Parse one export file into the review; raise ImportFormatError if unreadable."""
+    source = source.strip().lower()
+    if not source:
+        raise ImportFormatError("Name the database the export comes from")
+    records = _unique_ids(parse_export(text, source), review, text)
+    imported = ImportedFile(filename, source, detect_format(text), len(records), now())
+    review.imports.append(imported)
+    review.imported_records += records
+    return imported
+
+
+def _attempt[T](name: str, job: Callable[[], T]) -> tuple[T | None, str | None]:
+    """Run a background job; turn any failure into a message so status never hangs."""
+    try:
+        return job(), None
+    except SourceError as exc:
+        return None, str(exc)
+    except Exception as exc:  # a bug must not leave the job "running" forever
+        return None, f"{name}: unexpected error: {exc!r}"
+
+
+def start_search(
+    review: Review, searchers: Mapping[str, Searcher], submit: Submit, now: Clock = utc_now
+) -> None:
+    """Search the given sources in the background, in parallel; one failing source does
+    not stop the others. Results of sources not given are kept, so a failed source can be
+    rerun alone."""
+    if review.searching:
+        return
+    searches = {name: SourceSearch() for name in searchers}
+    review.searches = {**review.searches, **searches}
+    protocol = review.protocol
+
+    def job(name: str, searcher: Searcher, search: SourceSearch) -> Callable[[], None]:
+        def run() -> None:
+            search.status = SearchStatus.RUNNING
+            search.result, search.error = _attempt(name, lambda: searcher(protocol))
+            search.finished_at = now()
+            search.status = SearchStatus.FAILED if search.error else SearchStatus.DONE
+
+        return run
+
+    # One job per source: each source has its own host and rate limit, so they can run
+    # at the same time and the search takes as long as the slowest source.
+    for name, searcher in searchers.items():
+        submit(job(name, searcher, searches[name]))
+
+
+class NoSeedsError(ValueError):
+    """Raised when citation searching is started without any DOI or PMID."""
+
+
+def start_chase(
+    review: Review, seeds: Seeds, chaser: Chaser, submit: Submit, now: Clock = utc_now
+) -> None:
+    """Search citations of the included studies in the background."""
+    if review.chasing:
+        return
+    if seeds.count == 0:
+        raise NoSeedsError("Give at least one DOI or PMID of an included study")
+    chase = CitationSearch(seeds)
+    review.chase = chase
+
+    def run() -> None:
+        chase.status = SearchStatus.RUNNING
+        chase.result, chase.error = _attempt("citations", lambda: chaser(seeds))
+        chase.finished_at = now()
+        chase.status = SearchStatus.FAILED if chase.error else SearchStatus.DONE
+
+    submit(run)

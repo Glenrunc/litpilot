@@ -5,10 +5,10 @@ from typing import Any
 import httpx
 import pytest
 
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.adapters.mesh import MeshClient, suggest_mesh
-from sysrev_search.domain.mesh import free_text_synonyms
-from sysrev_search.domain.sources import SourceError
+from litpilot.adapters.http import Throttle
+from litpilot.adapters.mesh import MeshClient, suggest_mesh
+from litpilot.domain.mesh import free_text_synonyms
+from litpilot.domain.sources import SourceError
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "api"
 
@@ -83,7 +83,7 @@ def test_requests_exact_then_relevance_then_one_summary() -> None:
     fake = _recorded()
     suggest_mesh('type 2 "diabetes"', fake.mesh(api_key="k", email="a@b.c"), limit=4)
     params = [dict(r.url.params) for r in fake.requests]
-    identity = {"db": "mesh", "retmode": "json", "tool": "sysrev-search", "api_key": "k"}
+    identity = {"db": "mesh", "retmode": "json", "tool": "litpilot", "api_key": "k"}
     identity["email"] = "a@b.c"
     assert params == [
         {**identity, "term": '"type 2 diabetes"[MH]', "retmax": "1"},

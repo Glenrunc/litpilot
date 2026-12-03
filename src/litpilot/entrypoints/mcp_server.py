@@ -1,0 +1,899 @@
+"""MCP server: a literature review, from the search to data charting, as tools for Claude.
+
+Works in Claude Code and Claude Desktop (stdio transport). Run it with
+`uv --directory /path/to/litpilot run litpilot-mcp`; see the README for the
+registration commands. Tools return summaries, never thousands of records: full record
+lists go to files (RIS/CSV) written to absolute paths the caller chooses.
+"""
+
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Literal, NotRequired, TypedDict
+
+from dotenv import load_dotenv
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from litpilot import __version__
+from litpilot.adapters.review_files import ReviewFileError, ReviewFiles
+from litpilot.domain.api_queries import (
+    build_arxiv,
+    build_clinicaltrials,
+    build_europepmc,
+    build_openalex,
+    build_semantic_scholar,
+)
+from litpilot.domain.chasing import parse_seeds, seeds_from_records
+from litpilot.domain.dedup import MergedRecord
+from litpilot.domain.export import screening_id, to_csv, to_ris
+from litpilot.domain.extraction import ExtractionError, FormField, charting_csv
+from litpilot.domain.importers import ImportFormatError, parse_export
+from litpilot.domain.mesh import free_text_synonyms
+from litpilot.domain.prisma import flow_svg, to_markdown
+from litpilot.domain.protocol import Protocol, ProtocolError
+from litpilot.domain.query import DATABASE_LABELS, build_all
+from litpilot.domain.record import Record
+from litpilot.domain.screening import Agreement, Verdict
+from litpilot.domain.sources import SourceError
+from litpilot.domain.validation import check_known_studies
+from litpilot.entrypoints.production import production_sources
+from litpilot.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
+from litpilot.services.extraction import (
+    DEFAULT_EXTRACTION_MODELS,
+    ExtractionRunner,
+    Role,
+    charting_rows,
+    extraction_status,
+    set_form,
+)
+from litpilot.services.full_text import full_text_counts, retrieve_full_texts
+from litpilot.services.report import build_report
+from litpilot.services.review import (
+    Clock,
+    NoSeedsError,
+    Review,
+    ReviewStore,
+    ScreeningRun,
+    SearchStatus,
+    Sources,
+    Submit,
+    import_export,
+    start_chase,
+    start_search,
+    utc_now,
+)
+from litpilot.services.screening import (
+    DEFAULT_MODELS,
+    IncludedFile,
+    PassRunner,
+    Reviewer,
+    ScreeningError,
+    Stage,
+    draw_audit,
+    import_included,
+    included,
+    pass_decisions,
+    pending,
+    record_decisions,
+    screening_status,
+)
+
+INSTRUCTIONS = """\
+Tools for literature reviews (systematic, scoping, rapid), from the search to the
+charting of the included studies. Each step is a separate tool: use only the steps the
+review needs, and stop after any of them.
+- Search only: steps 0-4, then export_records to screen in Rayyan, Covidence or Zotero.
+- Screened elsewhere: import_included with that tool's export of the included records,
+  then carry on here (full texts, charting) from that stage.
+- Whole review here: every step.
+Steps:
+0. suggest_terms: MeSH headings and their official synonyms for each concept, from the
+   NLM. Offer them to the user; do not add terms they have not agreed to.
+1. create_review: describe the question (PICO, PICOC, PCC or SPIDER concepts with free-text
+   synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
+   Embase, Scopus, Web of Science, Cochrane and IEEE Xplore, to run in those databases.
+2. search_sources: searches PubMed, Europe PMC, OpenAlex, ClinicalTrials.gov, Semantic
+   Scholar and arXiv directly (choose the sources that fit the topic). It runs in the
+   background: call search_status until searching is false. If a source failed, rerun
+   it alone with search_sources(sources=[...]); the other results are kept.
+3. import_export: imports exports the user downloaded from licensed databases.
+4. deduplicate, then check_known_studies against studies known to be relevant, and
+   export_records to a .ris or .csv file for another screening tool.
+5. Screening in two independent passes. Automated: run_screening_pass with
+   reviewer="first", then "second", then "resolver", giving the protocol's eligibility
+   criteria verbatim; each batch is judged by a fresh isolated model session, so the
+   passes cannot see each other. By hand or by subagents: loop screening_batch ->
+   record_screening for each reviewer, in separate contexts. screening_status gives
+   Cohen's kappa, and screening_audit draws a sample for a human (reviewer="human").
+   Then retrieve_full_texts and repeat with stage="full_text"; export_records with
+   which="included_full_text" gives the included studies.
+6. chase_citations from the included studies; its new records join title/abstract
+   screening (or export_records with which="citations").
+7. Data charting of the included studies: set_extraction_form with the protocol's
+   charting form, run_extraction with role="extractor" (limit=5 for a pilot), then
+   role="verifier"; extraction_status follows them and export_extraction writes the
+   charting table (CSV) that the synthesis works from.
+8. prisma_report: PRISMA-S search report and PRISMA flow diagram.
+Reviews are saved on this computer and survive restarts: list_reviews finds their
+review_id. All file paths must be absolute.
+"""
+
+
+class ConceptInput(TypedDict):
+    element: str  # an element of the framework, e.g. "Population" for PICO
+    label: str
+    free_text: list[str]  # synonyms; trailing * truncates (root of at least 4 letters)
+    mesh: NotRequired[list[str]]
+    emtree: NotRequired[list[str]]
+
+
+class ScreeningInput(TypedDict):
+    record_id: str  # as given by screening_batch
+    decision: Literal["include", "exclude"]
+    reason: str  # "Category: detail", e.g. "Wrong population: students, not developers"
+
+
+class FieldInput(TypedDict):
+    name: str  # a-z, 0-9 and _, e.g. "data_type"
+    description: str  # what to chart, as defined in the protocol
+    values: NotRequired[list[str]]  # allowed values; omit for free text
+    multiple: NotRequired[bool]  # several values allowed (default false)
+
+
+class LimitsInput(TypedDict, total=False):
+    year_from: int
+    year_to: int
+    languages: list[str]
+
+
+POLL_SECONDS = 1.0
+MAX_WAIT_SECONDS = 120
+
+
+def _run_now(job: Callable[[], None]) -> None:
+    job()
+
+
+def _in_background(job: Callable[[], None]) -> None:
+    threading.Thread(target=job, daemon=True).start()
+
+
+def _absolute(path: str) -> Path:
+    resolved = Path(path).expanduser()
+    if not resolved.is_absolute():
+        raise ToolError(f"Use an absolute path, not {path!r}")
+    return resolved
+
+
+def _write(path: str, text: str, overwrite: bool) -> str:
+    target = _absolute(path)
+    if target.exists() and not overwrite:
+        raise ToolError(f"{target} already exists; pass overwrite=true to replace it")
+    if not target.parent.is_dir():
+        raise ToolError(f"Folder {target.parent} does not exist")
+    target.write_text(text, encoding="utf-8")
+    return str(target)
+
+
+def _read_export(path: str) -> str:
+    source = _absolute(path)
+    if not source.is_file():
+        raise ToolError(f"No file at {source}")
+    data = source.read_bytes()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ToolError(f"{source.name} is larger than 50 MB")
+    return decode_upload(data)
+
+
+def _screening_record(merged: MergedRecord) -> dict[str, Any]:
+    r = merged.record
+    return {
+        "record_id": merged.members[0],
+        "title": r.title,
+        "abstract": r.abstract,
+        "year": r.year,
+        "journal": r.journal,
+        "keywords": list(r.keywords),
+        "doi": r.doi,
+        "sources": list(merged.sources),
+    }
+
+
+def _agreement(agreement: Agreement) -> dict[str, Any]:
+    return {
+        "compared": agreement.compared,
+        "agreed": agreement.agreed,
+        "percent": agreement.percent,
+        "kappa": agreement.kappa,
+        "disagreements": list(agreement.disagreements),
+    }
+
+
+def _run_summary(run: ScreeningRun) -> dict[str, Any]:
+    return {
+        "status": run.status.value,
+        "model": run.model,
+        "prompt_version": run.prompt_version,
+        "batches": run.batches,
+        "decided": run.decided,
+        "omitted": run.omitted,
+        "api_equivalent_usd": run.api_equivalent_usd,
+        "error": run.error,
+    }
+
+
+def _summary(merged: MergedRecord, position: int) -> dict[str, Any]:
+    r = merged.record
+    return {
+        "id": screening_id(position),
+        "title": r.title,
+        "year": r.year,
+        "doi": r.doi,
+        "sources": list(merged.sources),
+    }
+
+
+class ReviewTools:
+    """The tool implementations; each public method becomes one MCP tool."""
+
+    def __init__(
+        self,
+        store: ReviewStore,
+        sources: Sources,
+        now: Clock = utc_now,
+        submit: Submit = _in_background,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.store = store
+        self.searchers = sources.searchers
+        self.chaser = sources.chaser
+        self.suggester = sources.suggester
+        self.judge_for = sources.judge
+        self.finder = sources.finder
+        self._retrieving: set[str] = set()  # review ids whose full texts are being sought
+        self.now = now
+        self.submit = submit
+        self.sleep = sleep
+
+    def _review(self, review_id: str) -> Review:
+        try:
+            review = self.store.get(review_id)
+        except ReviewFileError as exc:
+            raise ToolError(str(exc)) from exc
+        if review is None:
+            raise ToolError(
+                f"Unknown review_id {review_id!r}: call list_reviews to find saved reviews"
+            )
+        return review
+
+    def list_reviews(self) -> dict[str, Any]:
+        """List saved reviews, most recently changed first, with their review_id."""
+        return {
+            "reviews": [
+                {"review_id": s.id, "title": s.title, "saved_at": s.saved_at.isoformat()}
+                for s in self.store.summaries()
+            ]
+        }
+
+    def suggest_terms(
+        self, text: str, existing_free_text: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Suggest MeSH headings for a concept (e.g. "type 2 diabetes") and the official
+        synonyms of each heading usable as free-text terms, minus those in
+        existing_free_text. Suggestions only: confirm them with the user."""
+        if not text.strip():
+            raise ToolError("Give a concept or term to look up")
+        try:
+            suggestions = self.suggester(text.strip())
+        except SourceError as exc:
+            raise ToolError(str(exc)) from exc
+        existing = existing_free_text or []
+        return {
+            "text": text.strip(),
+            "suggestions": [
+                {
+                    "heading": s.heading,
+                    "ui": s.ui,
+                    "scope_note": s.scope_note,
+                    "free_text_synonyms": list(free_text_synonyms(s, existing)),
+                }
+                for s in suggestions
+            ],
+        }
+
+    def create_review(
+        self,
+        title: str,
+        framework: Literal["PICO", "PICOC", "PCC", "SPIDER"],
+        concepts: list[ConceptInput],
+        limits: LimitsInput | None = None,
+    ) -> dict[str, Any]:
+        """Create a review from its question and return the search string for each database.
+
+        framework is PICO, PICOC (PICO plus Context, common outside health), PCC or
+        SPIDER. Concepts are combined with AND and the terms of one concept with OR.
+        Search strings come with notes on what a database cannot express. Run the strings
+        in Embase, Scopus, Web of Science, Cochrane or IEEE Xplore yourself, then import the exports
+        with import_export.
+        """
+        data = {"title": title, "framework": framework, "concepts": concepts, "limits": limits}
+        try:
+            protocol = Protocol.from_dict(data)
+        except ProtocolError as exc:
+            raise ToolError(str(exc)) from exc
+        review = self.store.create(protocol)
+        openalex = build_openalex(protocol)
+        europepmc = build_europepmc(protocol)
+        registry = build_clinicaltrials(protocol)
+        semantic_scholar = build_semantic_scholar(protocol)
+        return {
+            "review_id": review.id,
+            "search_strings": [
+                {"database": DATABASE_LABELS[s.database], "query": s.query, "notes": list(s.notes)}
+                for s in build_all(protocol)
+            ],
+            "open_source_queries": {
+                "openalex": {"filter": openalex.filter},
+                "europepmc": {"query": europepmc.query},
+                "clinicaltrials": {"term": registry.term, "filter": registry.filter},
+                "semanticscholar": {
+                    "query": semantic_scholar.query,
+                    "year": semantic_scholar.year,
+                },
+                "arxiv": {"search_query": build_arxiv(protocol).search_query},
+            },
+        }
+
+    def search_sources(
+        self, review_id: str, sources: list[str] | None = None, wait_seconds: int = 30
+    ) -> dict[str, Any]:
+        """Start searching the open sources directly, wait up to wait_seconds (at most
+        120), and report each source's status, hits and errors so far.
+
+        sources defaults to all of: pubmed, europepmc, openalex, clinicaltrials,
+        semanticscholar, arxiv (arXiv covers preprints in physics, computer science,
+        quantitative biology and related fields). Results of sources not listed are
+        kept, so a failed source can be rerun alone. A full search can take several
+        minutes: while searching is true, call search_status.
+        """
+        review = self._review(review_id)
+        names = sources or list(self.searchers)
+        unknown = [n for n in names if n not in self.searchers]
+        if unknown:
+            raise ToolError(f"Unknown sources {unknown}; choose from {list(self.searchers)}")
+        if review.searching:
+            raise ToolError("A search is already running for this review; call search_status")
+
+        def submit_and_save(job: Callable[[], None]) -> None:
+            def run() -> None:
+                job()
+                self.store.save(review)
+
+            self.submit(run)
+
+        start_search(review, {n: self.searchers[n] for n in names}, submit_and_save, self.now)
+        self.store.save(review)
+        return self._search_report(review, wait_seconds)
+
+    def search_status(self, review_id: str, wait_seconds: int = 60) -> dict[str, Any]:
+        """Wait up to wait_seconds (at most 120) for the running search to finish, then
+        report each source's status, hits and errors, and the PRISMA counts so far.
+        How each source adapted the search is in prisma_report (item 8)."""
+        return self._search_report(self._review(review_id), wait_seconds)
+
+    def _wait_while(self, busy: Callable[[], bool], wait_seconds: int) -> None:
+        """Poll until busy() is false or wait_seconds (at most MAX_WAIT_SECONDS) passed."""
+        waited = 0.0
+        while busy() and waited < min(wait_seconds, MAX_WAIT_SECONDS):
+            self.sleep(POLL_SECONDS)
+            waited += POLL_SECONDS
+
+    def _search_report(self, review: Review, wait_seconds: int) -> dict[str, Any]:
+        self._wait_while(lambda: review.searching, wait_seconds)
+        results = {
+            name: {
+                "status": search.status.value,
+                "hits": search.result.total if search.result else None,
+                "retrieved": len(search.result.records) if search.result else 0,
+                "error": search.error,
+            }
+            for name, search in review.searches.items()
+        }
+        return {"searching": review.searching, "sources": results, **self._counts(review)}
+
+    def _counts(self, review: Review) -> dict[str, Any]:
+        dedup = review.deduplicate()
+        return {
+            "identified": dict(dedup.identified),
+            "duplicates_removed": dedup.duplicates_removed,
+            "to_screen": len(dedup.records),
+        }
+
+    def import_export(self, review_id: str, path: str, database: str) -> dict[str, Any]:
+        """Import an export file from a database (RIS, BibTeX, PubMed MEDLINE, Web of
+        Science tab-delimited or Scopus CSV). database names its source, e.g. embase,
+        acm or ieee."""
+        review = self._review(review_id)
+        try:
+            imported = import_export(
+                review, Path(path).name, database, _read_export(path), self.now
+            )
+        except ImportFormatError as exc:
+            raise ToolError(f"Could not import {path}: {exc}") from exc
+        self.store.save(review)
+        return {
+            "file": imported.filename,
+            "database": imported.source,
+            "format": imported.format,
+            "records": imported.count,
+            **self._counts(review),
+        }
+
+    def deduplicate(self, review_id: str, sample: int = 10) -> dict[str, Any]:
+        """Deduplicate every record of the review and return PRISMA counts plus the first
+        `sample` records. Use export_records for the full list."""
+        review = self._review(review_id)
+        dedup = review.deduplicate()
+        shown = dedup.records[: max(sample, 0)]
+        return {
+            **self._counts(review),
+            "merged_groups": len(dedup.merges),
+            "sample": [_summary(m, i) for i, m in enumerate(shown, 1)],
+        }
+
+    def export_records(
+        self,
+        review_id: str,
+        path: str,
+        which: Literal[
+            "search", "citations", "included_title_abstract", "included_full_text"
+        ] = "search",
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Write records to an absolute .ris or .csv path for screening tools.
+
+        which="search" exports the deduplicated search results; which="citations"
+        exports the new records found by chase_citations; which="included_title_abstract"
+        or "included_full_text" exports the records included at that screening stage.
+        """
+        review = self._review(review_id)
+        suffix = Path(path).suffix.lower()
+        if suffix not in {".ris", ".csv"}:
+            raise ToolError(f"Path must end in .ris or .csv, not {suffix or 'no extension'!r}")
+        if which == "search":
+            records = review.deduplicate().records
+        elif which.startswith("included_"):
+            records = included(review, Stage(which.removeprefix("included_")))
+        else:
+            candidates = review.chase_candidates()
+            if candidates is None:
+                raise ToolError("No citation search yet: call chase_citations first")
+            records = candidates.records
+        text = to_ris(records) if suffix == ".ris" else to_csv(records)
+        return {"path": _write(path, text, overwrite), "records": len(records)}
+
+    def screening_batch(
+        self,
+        review_id: str,
+        reviewer: Literal["first", "second", "resolver", "human"],
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+        size: int = 20,
+    ) -> dict[str, Any]:
+        """Next records (at most size, up to 100) the reviewer has not decided yet.
+
+        first and second are independent passes: each sees the records only, never the
+        other pass's decisions. resolver gets only the records they disagree on, with both
+        decisions and reasons. human gets the audit sample, without any decision. Judge
+        each record against the protocol's eligibility criteria, then call
+        record_screening. full_text covers the records included on title and abstract:
+        read their full text (DOI or arXiv) before deciding.
+        """
+        review = self._review(review_id)
+        try:
+            todo = pending(review, Stage(stage), Reviewer(reviewer))
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        shown = todo[: max(1, min(size, 100))]
+        records = []
+        for merged in shown:
+            entry = _screening_record(merged)
+            if reviewer == "resolver":
+                entry["decisions"] = {
+                    name: {"decision": d.verdict.value, "reason": d.reason}
+                    for name, d in pass_decisions(review, Stage(stage), merged).items()
+                }
+            records.append(entry)
+        return {"stage": stage, "reviewer": reviewer, "remaining": len(todo), "records": records}
+
+    def record_screening(
+        self,
+        review_id: str,
+        reviewer: Literal["first", "second", "resolver", "human"],
+        decisions: list[ScreeningInput],
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+    ) -> dict[str, Any]:
+        """Record the reviewer's include/exclude decisions, each with its reason written as
+        "Category: detail" (e.g. "Wrong population: students, not developers"); the PRISMA
+        flow diagram counts exclusions per category, so reuse the same categories. A record
+        decided again keeps the latest decision. Returns the stage's screening status."""
+        review = self._review(review_id)
+        entries = [(d["record_id"], Verdict(d["decision"]), d["reason"]) for d in decisions]
+        try:
+            record_decisions(review, Stage(stage), Reviewer(reviewer), entries, self.now)
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        return self.screening_status(review_id, stage)
+
+    def screening_status(
+        self, review_id: str, stage: Literal["title_abstract", "full_text"] = "title_abstract"
+    ) -> dict[str, Any]:
+        """Progress of each pass, agreement and Cohen's kappa between the first and second
+        passes, unresolved disagreements, final include/exclude counts, and the human
+        audit's agreement with the final verdicts."""
+        review = self._review(review_id)
+        status = screening_status(review, Stage(stage))
+        return {
+            "stage": stage,
+            "records": status.records,
+            "decided": dict(status.decided),
+            "agreement": _agreement(status.agreement),
+            "unresolved": status.unresolved,
+            "included": status.included,
+            "excluded": status.excluded,
+            "undecided": status.undecided,
+            "human": _agreement(status.human) if status.human else None,
+            "full_texts": full_text_counts(review)._asdict(),
+            "runs": {
+                reviewer: _run_summary(run)
+                for reviewer, run in review.screening_runs.get(stage, {}).items()
+            },
+        }
+
+    def run_screening_pass(
+        self,
+        review_id: str,
+        reviewer: Literal["first", "second", "resolver"],
+        criteria: str,
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a whole screening pass in the background, each batch judged by a fresh,
+        isolated model session (claude -p: no tools, no settings, no memory), so the pass
+        never sees another pass's decisions or this conversation.
+
+        criteria: the protocol's eligibility criteria, verbatim; every pass of a stage must
+        use the same text. model: a Claude Code model name or alias; by default both passes
+        use "sonnet" (they judge every record) and the resolver "opus" (it only settles
+        disagreements); give the second pass another model for two different judges. Run
+        reviewer="first" and "second", then "resolver" for the disagreements. Follow
+        progress with screening_status (runs; api_equivalent_usd is what the calls would
+        cost at API prices: with a Claude subscription nothing is billed, they count against
+        the plan's usage limits); a failed pass resumes where it stopped when started again.
+        stage="full_text" needs retrieve_full_texts first: each record is judged alone from
+        its full text, records without a retrieved text are skipped, and every decision must
+        quote the text (a quote not found in it stops the pass).
+        """
+        review = self._review(review_id)
+        pass_stage = Stage(stage)
+        if self.judge_for is None:
+            raise ToolError("No model is configured for automated screening on this server")
+        current = review.screening_runs.get(pass_stage, {}).get(reviewer)
+        if current is not None and current.status == SearchStatus.RUNNING:
+            raise ToolError(
+                f"The {reviewer} pass is already running at {stage}; follow it with "
+                "screening_status"
+            )
+        requested = model or DEFAULT_MODELS[Reviewer(reviewer)]
+        judge = self.judge_for(requested)
+        runner = PassRunner(judge, self.now, self.store.save, texts=self.store, model=requested)
+        try:
+            runner.begin(review, pass_stage, Reviewer(reviewer), criteria)
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        self.submit(lambda: runner.run(review, pass_stage, Reviewer(reviewer)))
+        return {"stage": stage, "reviewer": reviewer, "started": True}
+
+    def retrieve_full_texts(self, review_id: str, wait_seconds: int = 30) -> dict[str, Any]:
+        """Seek the open-access full text (PDF) of every record included on title and
+        abstract, in the background, waiting up to wait_seconds (at most 120). Records
+        sought before are not sought again. Returns the counts and, for each record not
+        retrieved, why; follow progress with screening_status (full_texts)."""
+        review = self._review(review_id)
+        if self.finder is None:
+            raise ToolError("No full-text finder is configured on this server")
+        finder = self.finder
+        if review.id not in self._retrieving:
+            self._retrieving.add(review.id)
+
+            def job() -> None:
+                try:
+                    retrieve_full_texts(review, finder, self.store, self.now, self.store.save)
+                finally:
+                    self._retrieving.discard(review.id)
+
+            self.submit(job)
+        self._wait_while(lambda: review.id in self._retrieving, wait_seconds)
+        return {
+            "running": review.id in self._retrieving,
+            "full_texts": full_text_counts(review)._asdict(),
+            "not_retrieved": {
+                key: info.reason for key, info in review.full_texts.items() if not info.retrieved
+            },
+        }
+
+    def import_included(
+        self,
+        review_id: str,
+        path: str,
+        screened_in: str,
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+    ) -> dict[str, Any]:
+        """Take a screening stage done in another tool (Rayyan, Covidence, Zotero...): path
+        is that tool's export of the records it included at the stage (RIS, BibTeX, MEDLINE,
+        Web of Science, Scopus CSV), and screened_in the tool's name. Every record of the
+        file must be in the review (matched by its key from export_records, DOI, PMID or
+        title); the stage's other records count as excluded, with no recorded reason. The
+        next steps then work as usual: retrieve_full_texts, full-text screening, data
+        charting. A stage imported this way takes no decisions made here, and the reverse;
+        importing again replaces the stage's earlier import."""
+        review = self._review(review_id)
+        try:
+            records = parse_export(_read_export(path), "included")
+            import_included(
+                review, Stage(stage), IncludedFile(screened_in, Path(path).name, records), self.now
+            )
+        except (ImportFormatError, ScreeningError) as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        status = screening_status(review, Stage(stage))
+        return {
+            "stage": stage,
+            "screened_in": screened_in,
+            "included": status.included,
+            "excluded": status.excluded,
+        }
+
+    def set_extraction_form(
+        self, review_id: str, form: list[FieldInput], replace: bool = False
+    ) -> dict[str, Any]:
+        """Fix the charting form for the review's included studies, before reading any
+        of them: the protocol's form, each field with a name, a definition and, for
+        categories, the allowed values. Giving the same form again changes nothing; a
+        different form is refused once studies are charted, unless replace=true, which
+        discards all charting done so far (after the pilot, for instance)."""
+        review = self._review(review_id)
+        if any(r.status == SearchStatus.RUNNING for r in review.extraction_runs.values()):
+            raise ToolError("Charting is running; wait for it to finish (extraction_status)")
+        fields = [
+            FormField(
+                f["name"], f["description"], tuple(f.get("values", ())), f.get("multiple", False)
+            )
+            for f in form
+        ]
+        try:
+            discarded = set_form(review, fields, replace)
+        except ExtractionError as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        return {"fields": [f.name for f in review.extraction_form], "discarded": discarded}
+
+    def run_extraction(
+        self,
+        review_id: str,
+        role: Literal["extractor", "verifier"],
+        model: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Chart the studies included on full text with the form set by
+        set_extraction_form, in the background, one study per fresh isolated model session
+        (claude -p), saving after each study.
+
+        role="extractor" fills in the form from each study's full text; role="verifier"
+        then checks each charting against the same text and corrects it. Every reported
+        value must quote the full text word for word: a quote not found in it stops the
+        run (running it again resumes). limit: chart at most this many studies in all,
+        e.g. 5 for the pilot that tests the form. model: by default "sonnet" for the
+        extractor and "opus" for the verifier. Studies without a retrieved full text are
+        not charted (extraction_status lists them).
+        """
+        review = self._review(review_id)
+        if self.judge_for is None:
+            raise ToolError("No model is configured for automated charting on this server")
+        current = review.extraction_runs.get(role)
+        if current is not None and current.status == SearchStatus.RUNNING:
+            raise ToolError(f"The {role} is already running; follow it with extraction_status")
+        requested = model or DEFAULT_EXTRACTION_MODELS[Role(role)]
+        runner = ExtractionRunner(
+            self.judge_for(requested), self.now, self.store.save, self.store, requested
+        )
+        try:
+            runner.begin(review, Role(role))
+        except ExtractionError as exc:
+            raise ToolError(str(exc)) from exc
+        self.submit(lambda: runner.run(review, Role(role), limit))
+        return {"role": role, "started": True}
+
+    def extraction_status(self, review_id: str) -> dict[str, Any]:
+        """Progress of data charting: studies included on full text, those without a full
+        text (not charted), studies charted and verified, fields the verifier corrected,
+        and each run (model, api_equivalent_usd, error)."""
+        review = self._review(review_id)
+        status = extraction_status(review)
+        return {
+            "fields": [f.name for f in review.extraction_form],
+            "studies": status.studies,
+            "without_text": status.without_text,
+            "extracted": status.extracted,
+            "verified": status.verified,
+            "corrected_fields": status.corrected_fields,
+            "runs": {role: _run_summary(run) for role, run in review.extraction_runs.items()},
+        }
+
+    def export_extraction(
+        self, review_id: str, path: str, overwrite: bool = False
+    ) -> dict[str, Any]:
+        """Write the charting table to an absolute .csv path: one row per charted study,
+        and per field its value, the quote it rests on, whether the verifier confirmed
+        ("verified") or corrected it ("corrected", with its note) or has not checked it
+        yet ("unverified")."""
+        review = self._review(review_id)
+        rows = charting_rows(review)
+        if not rows:
+            raise ToolError(
+                'No study is charted yet: run run_extraction with role="extractor" first'
+            )
+        text = charting_csv(review.extraction_form, rows)
+        return {"path": _write(path, text, overwrite), "studies": len(rows)}
+
+    def screening_audit(
+        self,
+        review_id: str,
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+        size: int = 50,
+    ) -> dict[str, Any]:
+        """Draw a reproducible random sample of records with a final verdict for a human
+        audit (replacing any earlier sample of the stage). Show them to the user without
+        the decisions, then record theirs with reviewer="human"."""
+        review = self._review(review_id)
+        try:
+            sample = draw_audit(review, Stage(stage), size)
+        except (ScreeningError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        records = [_screening_record(m) for m in sample]
+        return {"stage": stage, "sample_size": len(sample), "records": records}
+
+    def chase_citations(
+        self,
+        review_id: str,
+        identifiers: list[str] | None = None,
+        included_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Find works cited by, and citing, the included studies (OpenAlex), keeping only
+        records not already in the review.
+
+        Give DOIs/PMIDs in identifiers, and/or included_path: an export of the included
+        studies from the screening tool. Can take several minutes.
+        """
+        review = self._review(review_id)
+        seeds = parse_seeds(" ".join(identifiers or []))
+        try:
+            if included_path:
+                text = _read_export(included_path)
+                seeds = seeds + seeds_from_records(parse_export(text, "included"))
+            start_chase(review, seeds, self.chaser, _run_now, self.now)
+        except (ImportFormatError, NoSeedsError) as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        chase = review.chase
+        candidates = review.chase_candidates()
+        if chase is None or chase.result is None or candidates is None:
+            error = chase.error if chase is not None else None
+            raise ToolError(error or "Citation search did not finish")
+        return {
+            "seeds_given": chase.seeds.count,
+            "seeds_found": len(chase.result.seeds),
+            "unresolved": list(chase.result.unresolved),
+            "cited_by_included": len(chase.result.backward),
+            "citing_included": len(chase.result.forward),
+            "new_records": len(candidates.records),
+            "notes": list(chase.result.notes),
+        }
+
+    def prisma_report(
+        self,
+        review_id: str,
+        markdown_path: str | None = None,
+        svg_path: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Return the PRISMA-S search report (Markdown) and optionally write it and the
+        PRISMA flow diagram (SVG) to absolute paths. Items the tool cannot know are
+        marked [to complete]."""
+        review = self._review(review_id)
+        report = build_report(review, self.now().date(), __version__)
+        markdown = to_markdown(report)
+        written = []
+        if markdown_path:
+            written.append(_write(markdown_path, markdown, overwrite))
+        if svg_path:
+            written.append(_write(svg_path, flow_svg(report), overwrite))
+        return {"markdown": markdown, "written": written}
+
+    def check_known_studies(self, review_id: str, identifiers: list[str]) -> dict[str, Any]:
+        """Check which known relevant studies (DOIs or PMIDs) the review's records contain,
+        a recommended way to validate a search strategy."""
+        review = self._review(review_id)
+        seeds = parse_seeds(" ".join(identifiers))
+        if seeds.count == 0:
+            raise ToolError("Give at least one DOI or PMID")
+        known = [Record("known", d, "", doi=d) for d in seeds.dois]
+        known += [Record("known", p, "", pmid=p) for p in seeds.pmids]
+        check = check_known_studies(known, review.records())
+        return {
+            "known": len(known),
+            "found": len(check.found),
+            "recall": check.recall,
+            "missing": [r.doi or r.pmid for r in check.missing],
+            "unrecognised": list(seeds.unrecognised),
+        }
+
+
+TOOL_NAMES = (
+    "list_reviews",
+    "suggest_terms",
+    "create_review",
+    "search_sources",
+    "search_status",
+    "import_export",
+    "deduplicate",
+    "export_records",
+    "chase_citations",
+    "screening_batch",
+    "record_screening",
+    "screening_status",
+    "screening_audit",
+    "run_screening_pass",
+    "retrieve_full_texts",
+    "import_included",
+    "set_extraction_form",
+    "run_extraction",
+    "extraction_status",
+    "export_extraction",
+    "prisma_report",
+    "check_known_studies",
+)
+
+
+def create_server(
+    store: ReviewStore,
+    sources: Sources,
+    now: Clock = utc_now,
+    submit: Submit = _in_background,
+    sleep: Callable[[float], None] = time.sleep,
+) -> MCPServer:
+    tools = ReviewTools(store, sources, now, submit, sleep)
+    server = MCPServer("litpilot", instructions=INSTRUCTIONS)
+    for name in TOOL_NAMES:
+        server.tool()(getattr(tools, name))
+    return server
+
+
+def reviews_folder() -> Path:
+    """Where reviews are saved: $XDG_DATA_HOME (default ~/.local/share)/litpilot."""
+    data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(data_home) / "litpilot" / "reviews"
+
+
+def main(env_file: Path = Path(".env")) -> None:
+    """Entry point of `litpilot-mcp`: stdio server with the real sources."""
+    load_dotenv(env_file, override=False)
+    # httpx logs every request URL at INFO; NCBI only accepts its API key in the URL.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    store = ReviewStore(archive=ReviewFiles(reviews_folder()))
+    create_server(store, production_sources()).run("stdio")

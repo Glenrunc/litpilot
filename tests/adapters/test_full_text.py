@@ -5,15 +5,15 @@ import httpx
 import pytest
 from pdf_maker import make_pdf
 
-from sysrev_search.adapters.full_text import (
+from litpilot.adapters.full_text import (
     MAX_PDF_BYTES,
     FullText,
     FullTextError,
     FullTextFetcher,
     extract_text,
 )
-from sysrev_search.adapters.http import USER_AGENT, Throttle
-from sysrev_search.domain.record import Record
+from litpilot.adapters.http import USER_AGENT, Throttle
+from litpilot.domain.record import Record
 
 PDF = make_pdf([["Redacting customer data", "before prompting."], ["Second page."]])
 WORK = {

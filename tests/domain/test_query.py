@@ -12,8 +12,8 @@ wildcards per search, no year or language in the command string.
 
 import pytest
 
-from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
-from sysrev_search.domain.query import Database, build_all, build_search
+from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
+from litpilot.domain.query import Database, build_all, build_search
 
 DIABETES = Concept(
     element="Population",

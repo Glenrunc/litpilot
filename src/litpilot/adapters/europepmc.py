@@ -1,0 +1,70 @@
+"""Europe PMC REST search (https://europepmc.org/RestfulWebService), cursor paging."""
+
+import re
+from typing import Any
+
+import httpx
+
+from litpilot.adapters.http import Throttle, get
+from litpilot.domain.api_queries import EuropePmcQuery
+from litpilot.domain.record import Record, clean, normalise_doi, normalise_pmid, parse_year
+from litpilot.domain.sources import SourceResult, TooManyResultsError
+
+URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+PAGE_SIZE = 1000
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _strip_tags(text: str | None) -> str | None:
+    return clean(_TAG.sub(" ", text)) if text else None
+
+
+def _record(result: dict[str, Any]) -> Record:
+    journal_info = result.get("journalInfo") or {}
+    authors = (result.get("authorList") or {}).get("author") or []
+    keywords = (result.get("keywordList") or {}).get("keyword") or []
+    return Record(
+        source="europepmc",
+        source_id=f"{result['source']}:{result['id']}",
+        title=_strip_tags(result.get("title")) or "",
+        authors=tuple(name for a in authors if (name := clean(a.get("fullName")))),
+        year=parse_year(result.get("pubYear")),
+        journal=clean((journal_info.get("journal") or {}).get("title")),
+        volume=clean(journal_info.get("volume")),
+        issue=clean(journal_info.get("issue")),
+        pages=clean(result.get("pageInfo")),
+        doi=normalise_doi(result.get("doi")),
+        pmid=normalise_pmid(result.get("pmid")),
+        abstract=_strip_tags(result.get("abstractText")),
+        keywords=tuple(k for kw in keywords if (k := clean(kw))),
+    )
+
+
+def search_europepmc(
+    query: EuropePmcQuery,
+    client: httpx.Client,
+    throttle: Throttle,
+    max_records: int = 50_000,
+) -> SourceResult:
+    params = {
+        "query": query.query,
+        "format": "json",
+        "resultType": "core",
+        "pageSize": str(PAGE_SIZE),
+        "cursorMark": "*",
+    }
+    records: list[Record] = []
+    total = 0
+    while True:
+        data = get(client, URL, params, throttle, "europepmc").json()
+        if params["cursorMark"] == "*":
+            total = int(data["hitCount"])
+            if total > max_records:
+                raise TooManyResultsError("europepmc", total, max_records)
+        results = (data.get("resultList") or {}).get("result") or []
+        records += [_record(r) for r in results]
+        cursor = data.get("nextCursorMark")
+        if not results or not cursor or cursor == params["cursorMark"]:
+            break
+        params["cursorMark"] = cursor
+    return SourceResult("europepmc", query.query, total, tuple(records), query.notes)

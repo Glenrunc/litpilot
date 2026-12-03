@@ -1,5 +1,5 @@
-import sysrev_search
+import litpilot
 
 
 def test_package_imports() -> None:
-    assert sysrev_search.__version__
+    assert litpilot.__version__

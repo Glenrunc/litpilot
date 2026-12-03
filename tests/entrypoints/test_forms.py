@@ -2,8 +2,8 @@ import codecs
 
 import pytest
 
-from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol, ProtocolError
-from sysrev_search.entrypoints.web.forms import (
+from litpilot.domain.protocol import Concept, Framework, Limits, Protocol, ProtocolError
+from litpilot.entrypoints.web.forms import (
     ConceptFields,
     ProtocolFields,
     decode_upload,

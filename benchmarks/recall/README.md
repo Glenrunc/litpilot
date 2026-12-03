@@ -1,7 +1,7 @@
 # Recall benchmark
 
 **Question:** starting from a review question, how many of the studies that a published
-Cochrane review finally included does sysrev-search retrieve, and how many records does
+Cochrane review finally included does litpilot retrieve, and how many records does
 the reviewer have to screen to get them?
 
 ## Method

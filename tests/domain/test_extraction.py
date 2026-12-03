@@ -2,7 +2,7 @@ from collections.abc import Sequence
 
 import pytest
 
-from sysrev_search.domain.extraction import (
+from litpilot.domain.extraction import (
     EXTRACTION_PROMPT_VERSION,
     EXTRACTOR_PROMPT,
     VERIFIER_PROMPT,
@@ -22,7 +22,7 @@ from sysrev_search.domain.extraction import (
     parse_verification,
     verification_schema,
 )
-from sysrev_search.domain.screening_prompt import MAX_TEXT_CHARS, RecordText
+from litpilot.domain.screening_prompt import MAX_TEXT_CHARS, RecordText
 
 APPROACH = FormField(
     "approach",

@@ -32,17 +32,17 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.adapters.pubmed import PubMedClient
-from sysrev_search.domain.api_queries import build_europepmc, build_openalex
-from sysrev_search.domain.chasing import new_candidates, seeds_from_records
-from sysrev_search.domain.dedup import deduplicate
-from sysrev_search.domain.protocol import Protocol
-from sysrev_search.domain.query import Database, build_search
-from sysrev_search.domain.record import Record
-from sysrev_search.domain.sources import SourceError
-from sysrev_search.domain.validation import check_known_studies
-from sysrev_search.entrypoints.production import production_chaser, production_searchers
+from litpilot.adapters.http import Throttle
+from litpilot.adapters.pubmed import PubMedClient
+from litpilot.domain.api_queries import build_europepmc, build_openalex
+from litpilot.domain.chasing import new_candidates, seeds_from_records
+from litpilot.domain.dedup import deduplicate
+from litpilot.domain.protocol import Protocol
+from litpilot.domain.query import Database, build_search
+from litpilot.domain.record import Record
+from litpilot.domain.sources import SourceError
+from litpilot.domain.validation import check_known_studies
+from litpilot.entrypoints.production import production_chaser, production_searchers
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "benchmarks" / "recall"

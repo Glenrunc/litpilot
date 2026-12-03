@@ -1,10 +1,10 @@
 import csv
 import io
 
-from sysrev_search.domain.dedup import MergedRecord, deduplicate
-from sysrev_search.domain.export import CSV_COLUMNS, screening_id, to_csv, to_ris
-from sysrev_search.domain.importers import parse_ris
-from sysrev_search.domain.record import Record
+from litpilot.domain.dedup import MergedRecord, deduplicate
+from litpilot.domain.export import CSV_COLUMNS, screening_id, to_csv, to_ris
+from litpilot.domain.importers import parse_ris
+from litpilot.domain.record import Record
 
 FULL = MergedRecord(
     record=Record(

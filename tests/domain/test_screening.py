@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from sysrev_search.domain.screening import (
+from litpilot.domain.screening import (
     Verdict,
     agreement,
     audit_sample,

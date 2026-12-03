@@ -3,10 +3,10 @@ from typing import Any
 import httpx
 import pytest
 
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.adapters.openalex import SELECT, chase_openalex
-from sysrev_search.domain.chasing import Seeds
-from sysrev_search.domain.sources import TooManyResultsError
+from litpilot.adapters.http import Throttle
+from litpilot.adapters.openalex import SELECT, chase_openalex
+from litpilot.domain.chasing import Seeds
+from litpilot.domain.sources import TooManyResultsError
 
 
 def _work(work_id: str, **fields: object) -> dict[str, Any]:

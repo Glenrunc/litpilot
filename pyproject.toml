@@ -1,5 +1,5 @@
 [project]
-name = "sysrev-search"
+name = "litpilot"
 version = "0.1.0"
 description = "Reproducible literature reviews: query building, multi-source search, dedup, citation chasing, automated screening, data charting, PRISMA-S log."
 readme = "README.md"
@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.scripts]
-sysrev-search-mcp = "sysrev_search.entrypoints.mcp_server:main"
+litpilot-mcp = "litpilot.entrypoints.mcp_server:main"
 
 [dependency-groups]
 dev = [
@@ -120,10 +120,10 @@ also_copy = [".claude/hooks/"]
 #   services     use cases: orchestrate domain + ports
 #   domain       pure business logic and Protocols (ports); no I/O, no frameworks
 [tool.importlinter]
-root_package = "sysrev_search"
+root_package = "litpilot"
 
 [[tool.importlinter.contracts]]
 name = "Layered architecture (outer may import inner, never the reverse)"
 type = "layers"
-containers = ["sysrev_search"]
+containers = ["litpilot"]
 layers = ["(entrypoints)", "(adapters)", "(services)", "(domain)"]

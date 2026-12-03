@@ -5,9 +5,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from sysrev_search.adapters.http import Throttle
-from sysrev_search.adapters.pubmed import BATCH, PubMedClient, search_pubmed
-from sysrev_search.domain.sources import SourceError, TooManyResultsError
+from litpilot.adapters.http import Throttle
+from litpilot.adapters.pubmed import BATCH, PubMedClient, search_pubmed
+from litpilot.domain.sources import SourceError, TooManyResultsError
 
 API = Path(__file__).parent.parent / "fixtures" / "api"
 _RANGE = re.compile(r"^\((.*)\) AND (\d+):(\d+)\[dp\]$")
@@ -88,7 +88,7 @@ def test_small_search_with_real_responses() -> None:
         "retmode": "json",
         "usehistory": "y",
         "retmax": "0",
-        "tool": "sysrev-search",
+        "tool": "litpilot",
     }
     assert dict(seen[1].url.params) == {
         "db": "pubmed",
@@ -98,7 +98,7 @@ def test_small_search_with_real_responses() -> None:
         "retmax": str(BATCH),
         "rettype": "medline",
         "retmode": "text",
-        "tool": "sysrev-search",
+        "tool": "litpilot",
     }
 
 
@@ -109,7 +109,7 @@ def test_identity_includes_key_and_email_only_when_given() -> None:
     assert (params["api_key"], params["email"], params["tool"]) == (
         "K",
         "me@example.org",
-        "sysrev-search",
+        "litpilot",
     )
 
 
