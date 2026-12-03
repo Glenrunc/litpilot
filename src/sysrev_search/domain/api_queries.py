@@ -41,8 +41,10 @@ full word forms; the other sources still truncate. Unquoted hyphenated words are
 they are quoted.
 """
 
+import itertools
 import re
 from dataclasses import dataclass
+from urllib.parse import quote
 
 from sysrev_search.domain.protocol import Concept, Limits, Protocol
 
@@ -81,8 +83,9 @@ class ClinicalTrialsQuery:
 
 @dataclass(frozen=True)
 class ArxivQuery:
-    search_query: str
+    search_query: str  # the whole query, as reported
     notes: tuple[str, ...]
+    parts: tuple[str, ...] = ()  # the requests actually sent; their results are merged
 
 
 @dataclass(frozen=True)
@@ -224,6 +227,8 @@ def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
 # ------------------------------------------------------------------------- arXiv
 
 ARXIV_FIELDS = ("ti", "abs")
+# arXiv refuses request lines over 4094 bytes; the rest of its request line takes ~120.
+ARXIV_MAX_QUERY_BYTES = 3800
 _ARXIV_FIRST_YEAR = 1991
 _ARXIV_LAST_YEAR = 9999
 
@@ -250,20 +255,52 @@ def _arxiv_term(term: str, notes: list[str]) -> list[str]:
     return [term]
 
 
-def _arxiv_concept(concept: Concept, notes: list[str]) -> str:
+def _arxiv_concept(concept: Concept, notes: list[str]) -> list[str]:
     forms = [form for term in concept.free_text for form in _arxiv_term(term, notes)]
-    parts = [f"{field}:{form}" for form in forms for field in ARXIV_FIELDS]
-    return "(" + " OR ".join(parts) + ")"
+    return [f"{field}:{form}" for form in forms for field in ARXIV_FIELDS]
+
+
+def _group(terms: list[str]) -> str:
+    return "(" + " OR ".join(terms) + ")"
+
+
+def _chunks(items: list[str], count: int) -> list[list[str]]:
+    size = -(-len(items) // count)  # ceiling: count chunks at most, none empty
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def _encoded(query: str) -> int:
+    return len(quote(query, safe=""))  # at least as long as the URL encoding arXiv gets
+
+
+def _arxiv_parts(concepts: list[list[str]], limits: list[str]) -> list[str]:
+    """Requests each under ARXIV_MAX_QUERY_BYTES whose results together equal the whole
+    query: a concept's OR list is cut into chunks and every combination of chunks is
+    searched (AND distributes over OR). The longest list is cut further until all fit."""
+    counts = [1] * len(concepts)
+    while True:
+        chunked = [_chunks(terms, n) for terms, n in zip(concepts, counts, strict=True)]
+        parts = [
+            " AND ".join([*(_group(c) for c in combination), *limits])
+            for combination in itertools.product(*chunked)
+        ]
+        if all(_encoded(p) <= ARXIV_MAX_QUERY_BYTES for p in parts):
+            return parts
+        longest = max(range(len(concepts)), key=lambda i: max(len(_group(c)) for c in chunked[i]))
+        if counts[longest] == len(concepts[longest]):
+            raise ValueError("An arXiv search term is too long for one request")
+        counts[longest] += 1
 
 
 def build_arxiv(protocol: Protocol) -> ArxivQuery:
     notes = _heading_notes(protocol.concepts, "arXiv")
-    parts = [_arxiv_concept(c, notes) for c in protocol.concepts]
+    concepts = [_arxiv_concept(c, notes) for c in protocol.concepts]
+    fixed: list[str] = []
     limits = protocol.limits
     if limits.year_from is not None or limits.year_to is not None:
         start = limits.year_from if limits.year_from is not None else _ARXIV_FIRST_YEAR
         end = limits.year_to if limits.year_to is not None else _ARXIV_LAST_YEAR
-        parts.append(f"submittedDate:[{start}01010000 TO {end}12312359]")
+        fixed.append(f"submittedDate:[{start}01010000 TO {end}12312359]")
         notes.append("Year limit applied to the date the first version was submitted to arXiv")
     if limits.languages:
         notes.append("Language limit not applied: arXiv has no language field")
@@ -271,7 +308,14 @@ def build_arxiv(protocol: Protocol) -> ArxivQuery:
         "arXiv matches word stems ('transformer' also finds 'transforms'): results are "
         "broader than the search string"
     )
-    return ArxivQuery(search_query=" AND ".join(parts), notes=tuple(dict.fromkeys(notes)))
+    parts = _arxiv_parts(concepts, fixed)
+    if len(parts) > 1:
+        notes.append(
+            f"Query split into {len(parts)} requests to stay under the arXiv URL length "
+            "limit; their results are merged"
+        )
+    whole = " AND ".join([*(_group(c) for c in concepts), *fixed])
+    return ArxivQuery(whole, tuple(dict.fromkeys(notes)), tuple(parts))
 
 
 # ------------------------------------------------------------- Semantic Scholar

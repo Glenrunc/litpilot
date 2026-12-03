@@ -1,6 +1,11 @@
 """Expected queries were checked against the live APIs in November 2026 (see module doc)."""
 
+from urllib.parse import quote
+
+import pytest
+
 from sysrev_search.domain.api_queries import (
+    ARXIV_MAX_QUERY_BYTES,
     build_arxiv,
     build_clinicaltrials,
     build_europepmc,
@@ -323,3 +328,62 @@ def test_semantic_scholar_note_names_the_last_word_as_root() -> None:
         "(plurals, verb forms); if 'heparin' is not a whole word, add the full word forms "
         "you need"
     )
+
+
+# ------------------------------------------------------------- arXiv length limit
+
+
+def _long_protocol(population: int, intervention: int) -> Protocol:
+    def concept(element: str, prefix: str, n: int) -> Concept:
+        terms = tuple(f"{prefix} long phrase number {i}" for i in range(n))
+        return Concept(element=element, label=prefix, free_text=terms)
+
+    return Protocol(
+        title="t",
+        framework=Framework.PICO,
+        concepts=(
+            concept("Population", "alpha", population),
+            concept("Intervention", "beta", intervention),
+        ),
+        limits=Limits(year_from=2021, year_to=2026),
+    )
+
+
+def test_short_arxiv_query_is_sent_as_one_request() -> None:
+    query = build_arxiv(_protocol(Limits(), EXERCISE))
+    assert query.parts == (query.search_query,)
+    assert not any("split" in n for n in query.notes)
+
+
+def test_long_arxiv_query_is_split_into_requests_under_the_limit() -> None:
+    query = build_arxiv(_long_protocol(40, 40))
+    assert len(query.parts) > 1
+    assert all(len(quote(p, safe="")) <= ARXIV_MAX_QUERY_BYTES for p in query.parts)
+    assert len(quote(query.search_query, safe="")) > ARXIV_MAX_QUERY_BYTES
+    # Every part keeps the year limit and searches one chunk of each concept: together the
+    # parts cover every pair of terms the full query covers, and nothing else.
+    for part in query.parts:
+        assert part.endswith("AND submittedDate:[202101010000 TO 202612312359]")
+    pairs = {
+        (a, b)
+        for part in query.parts
+        for a in range(40)
+        if f'ti:"alpha long phrase number {a}"' in part
+        for b in range(40)
+        if f'ti:"beta long phrase number {b}"' in part
+    }
+    assert pairs == {(a, b) for a in range(40) for b in range(40)}
+    assert (
+        f"Query split into {len(query.parts)} requests to stay under the arXiv URL length "
+        "limit; their results are merged"
+    ) in query.notes
+
+
+def test_arxiv_budget_leaves_room_for_the_rest_of_the_request_line() -> None:
+    assert ARXIV_MAX_QUERY_BYTES == 3800  # arXiv refuses request lines over 4094 bytes
+
+
+def test_a_single_term_too_long_for_one_request_is_refused() -> None:
+    concept = Concept(element="Population", label="p", free_text=("x" * 4000,))
+    with pytest.raises(ValueError, match=r"^An arXiv search term is too long for one request$"):
+        build_arxiv(_protocol(Limits(), concept))

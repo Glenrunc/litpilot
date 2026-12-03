@@ -178,3 +178,22 @@ def test_feed_without_a_total_counts_as_no_results() -> None:
     )
     result = search_arxiv(QUERY, client, _throttle())
     assert (len(seen), result.total, result.records) == (1, 0, ())
+
+
+def test_split_query_sends_each_part_and_merges_without_duplicates() -> None:
+    query = ArxivQuery("WHOLE", ("a note",), ("part one", "part two"))
+    client, seen = _serve(
+        _feed(2, "2101.00001", "2101.00002"),
+        _feed(2, "2101.00002", "2101.00003"),
+    )
+    result = search_arxiv(query, client, _throttle())
+    assert [r.url.params["search_query"] for r in seen] == ["part one", "part two"]
+    assert [r.source_id for r in result.records] == ["2101.00001", "2101.00002", "2101.00003"]
+    assert (result.total, result.query, result.notes) == (3, "part one\npart two", ("a note",))
+
+
+def test_each_part_is_held_to_the_result_limit() -> None:
+    query = ArxivQuery("WHOLE", (), ("part one", "part two"))
+    client, _ = _serve(_feed(1, "2101.00001"), _feed(5, "2101.00002"))
+    with pytest.raises(TooManyResultsError):
+        search_arxiv(query, client, _throttle(), max_records=4)

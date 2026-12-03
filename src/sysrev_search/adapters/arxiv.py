@@ -69,19 +69,15 @@ def _feed(client: httpx.Client, params: dict[str, str], throttle: Throttle) -> E
         raise
 
 
-def search_arxiv(
-    query: ArxivQuery,
-    client: httpx.Client,
-    throttle: Throttle,
-    max_records: int = MAX_RESULTS,
-) -> SourceResult:
-    limit = min(max_records, MAX_RESULTS)
+def _search_part(
+    search_query: str, client: httpx.Client, throttle: Throttle, limit: int
+) -> tuple[int, list[Record]]:
     records: list[Record] = []
     total = 0
     start = 0
     while True:
         params = {
-            "search_query": query.search_query,
+            "search_query": search_query,
             "start": str(start),
             "max_results": str(PAGE_SIZE),
             "sortBy": "submittedDate",
@@ -96,10 +92,30 @@ def search_arxiv(
         records += [_record(e) for e in entries]
         start += len(entries)
         if start >= total:
-            break
+            return total, records
         if not entries:
             raise SourceError(
                 f"arxiv: empty page at result {start} of {total}; arXiv sometimes returns "
                 "empty pages, search again"
             )
-    return SourceResult("arxiv", query.search_query, total, tuple(records), query.notes)
+
+
+def search_arxiv(
+    query: ArxivQuery,
+    client: httpx.Client,
+    throttle: Throttle,
+    max_records: int = MAX_RESULTS,
+) -> SourceResult:
+    """Search arXiv; a query split into parts (URL length limit) is sent part by part and
+    the results merged, each paper once, and the total is then the number of papers."""
+    limit = min(max_records, MAX_RESULTS)
+    parts = query.parts or (query.search_query,)
+    if len(parts) == 1:
+        total, records = _search_part(parts[0], client, throttle, limit)
+        return SourceResult("arxiv", parts[0], total, tuple(records), query.notes)
+    merged: dict[str, Record] = {}
+    for part in parts:
+        _, records = _search_part(part, client, throttle, limit)
+        merged.update((r.source_id, r) for r in records if r.source_id not in merged)
+    found = tuple(merged.values())
+    return SourceResult("arxiv", "\n".join(parts), len(found), found, query.notes)
