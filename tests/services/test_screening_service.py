@@ -678,3 +678,12 @@ def test_a_record_left_out_three_times_stops_the_pass() -> None:
         3,
     )
     assert sorted(review.screening["title_abstract"]["first"]) == ["db:1", "db:3"]
+
+
+def test_requested_model_is_shown_from_the_start_then_the_reported_one() -> None:
+    review = _review(2)
+    runner = PassRunner(FakeJudge(), lambda: NOON, lambda _: None, 20, model="opus")
+    runner.begin(review, TA, FIRST, CRITERIA_TEXT)
+    assert review.screening_runs["title_abstract"]["first"].model == "opus"
+    runner.run(review, TA, FIRST)
+    assert review.screening_runs["title_abstract"]["first"].model == "model-x"

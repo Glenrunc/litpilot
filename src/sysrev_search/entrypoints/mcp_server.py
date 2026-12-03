@@ -556,8 +556,9 @@ class ReviewTools:
                 f"The {reviewer} pass is already running at {stage}; follow it with "
                 "screening_status"
             )
-        judge = self.judge_for(model or DEFAULT_MODELS[Reviewer(reviewer)])
-        runner = PassRunner(judge, self.now, self.store.save, texts=self.store)
+        requested = model or DEFAULT_MODELS[Reviewer(reviewer)]
+        judge = self.judge_for(requested)
+        runner = PassRunner(judge, self.now, self.store.save, texts=self.store, model=requested)
         try:
             runner.begin(review, pass_stage, Reviewer(reviewer), criteria)
         except ScreeningError as exc:

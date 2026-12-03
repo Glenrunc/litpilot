@@ -282,6 +282,7 @@ class PassRunner:
     save: Callable[[Review], None]
     batch_size: int = 20
     texts: TextStore | None = None  # needed for full-text passes
+    model: str | None = None  # as requested; replaced by the model the replies report
 
     def begin(self, review: Review, stage: Stage, reviewer: Reviewer, criteria: str) -> None:
         """Check the pass may run, fix the stage's criteria and record a running run."""
@@ -306,6 +307,7 @@ class PassRunner:
             prompt_version=PROMPT_VERSION,
             criteria_sha256=hashlib.sha256(text.encode()).hexdigest(),
             started_at=self.now(),
+            model=self.model,
         )
         self.save(review)
 

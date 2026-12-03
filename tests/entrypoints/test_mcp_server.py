@@ -1461,3 +1461,23 @@ def test_direct_retrieval_waits_thirty_seconds_by_default() -> None:
     tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
     tools.retrieve_full_texts("r1")
     assert len(deferred.slept) == 30
+
+
+@pytest.mark.anyio
+async def test_status_shows_the_requested_model_before_any_batch() -> None:
+    deferred = Deferred(finish_after=1000)
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=lambda m: _Judge(m, []))
+    server = create_server(store, sources, submit=deferred.submit, sleep=deferred.sleep)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1", wait_seconds=0)
+        deferred.jobs.pop(0)()
+        await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="second", criteria=CRITERIA
+        )
+        status = await _call(client, "screening_status", review_id="r1")
+    assert (status["runs"]["second"]["status"], status["runs"]["second"]["model"]) == (
+        "running",
+        "sonnet",
+    )
