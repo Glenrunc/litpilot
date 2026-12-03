@@ -1,6 +1,6 @@
 # sysrev-search
 
-Reproducible, exhaustive search phase for systematic reviews: query building, multi-source search, dedup, citation chasing, PRISMA-S log.
+Reproducible literature reviews: query building, multi-source search, dedup, citation chasing, automated screening, data charting, PRISMA-S log.
 
 ## Commands
 

@@ -1,18 +1,26 @@
 # sysrev-search
 
-**Exhaustive, reproducible search for systematic reviews.**
+**Exhaustive, reproducible literature reviews, from the search to data charting.**
 
 The search phase of a systematic review usually takes one to two weeks: translating the
 question into each database's syntax, running the searches, merging the exports,
 removing duplicates, chasing citations and documenting everything for PRISMA.
-sysrev-search automates that phase and keeps a complete audit trail, then hands a clean,
-deduplicated set of records to the screening tool you already use (Rayyan, Covidence,
-Zotero).
+sysrev-search automates that phase and keeps a complete audit trail. Through its MCP
+server, Claude can also screen the records, retrieve the open-access full texts and chart
+the included studies, each step logged for the methods section.
 
-> **Status: early development.** The whole search phase works end to end in a local web
-> interface. Reviews are kept in memory only (no accounts yet). The generated strings have not yet been validated by running
-> them in every live database. Do not use them for a published review without checking
-> them first.
+Each step is separate, so a review uses only what it needs:
+
+| Use | Steps | Then |
+|---|---|---|
+| Search only (rapid review, or screening in another tool) | search, import, deduplicate, export | screen in Rayyan, Covidence or Zotero |
+| Screened elsewhere, the rest here | `import_included` with the other tool's export of the included records | full texts, data charting, PRISMA report |
+| Whole review here | every step | charting table (CSV) for the synthesis |
+
+> **Status: early development.** The local web interface covers the search phase only,
+> and keeps reviews in memory; the MCP server covers every step and saves reviews on your
+> computer. The generated strings have not yet been validated by running them in every
+> live database: do not use them for a published review without checking them first.
 
 ## How it works
 
@@ -95,7 +103,7 @@ The `sysrev-search-mcp` command is an MCP server exposing the whole search phase
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
-`retrieve_full_texts`, `set_extraction_form`, `run_extraction`, `extraction_status`,
+`retrieve_full_texts`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
 `export_extraction`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/sysrev-search/reviews`
 (default `~/.local/share/sysrev-search/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
@@ -145,6 +153,16 @@ retrieved article alone from its full text, and every decision must quote at lea
 characters of the article: the quote is checked against the extracted text (ignoring case,
 punctuation and PDF line breaks) and a quote that is not there stops the pass, so a
 decision cannot rest on an invented passage.
+
+**Screening done in another tool.** `import_included` takes a stage screened in Rayyan,
+Covidence or Zotero: give it that tool's export of the records it included (RIS, BibTeX,
+MEDLINE, Web of Science or Scopus CSV). Every record of the file must be in the review,
+matched by its key from `export_records`, its DOI, its PMID or its title; otherwise the
+import is refused and the unknown titles are listed. The stage's other records count as
+excluded. Exclusion reasons and agreement between reviewers are not known for that
+stage, and the PRISMA report says so rather than describing passes that did not run here.
+Full texts, full-text screening and data charting then work as usual. A stage imported
+this way takes no decisions made here, and the reverse.
 
 **Data charting.** The models keep no memory between sessions, so what they read in the
 included studies is written down as a charting table, which the synthesis then works from.

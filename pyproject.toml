@@ -1,7 +1,7 @@
 [project]
 name = "sysrev-search"
 version = "0.1.0"
-description = "Reproducible, exhaustive search phase for systematic reviews: query building, multi-source search, dedup, citation chasing, PRISMA-S log."
+description = "Reproducible literature reviews: query building, multi-source search, dedup, citation chasing, automated screening, data charting, PRISMA-S log."
 readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "Glen Morton" }]
