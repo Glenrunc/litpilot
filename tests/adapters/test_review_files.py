@@ -7,6 +7,7 @@ import pytest
 
 from sysrev_search.adapters.review_files import ReviewFileError, ReviewFiles
 from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.extraction import FieldCheck, FieldValue, FormField
 from sysrev_search.domain.protocol import Concept, Framework, Limits, Protocol
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.screening import Verdict
@@ -101,6 +102,27 @@ def _review(review_id: str = "abc123def456") -> Review:
                     api_equivalent_usd=1.25,
                 )
             }
+        },
+        extraction_form=(
+            FormField("technique", "Protection technique", ("masking", "redaction"), True),
+            FormField("metric", "Evaluation metric"),
+        ),
+        extractions={
+            "openalex:W1": {
+                "technique": FieldValue(("masking", "redaction"), "we mask and redact data"),
+                "metric": FieldValue((), ""),
+            }
+        },
+        verifications={
+            "openalex:W1": {
+                "technique": FieldCheck(True, None, ""),
+                "metric": FieldCheck(False, FieldValue(("recall",), "we report the recall"), "n"),
+            }
+        },
+        extraction_runs={
+            "extractor": ScreeningRun(
+                "claude -p", "extraction-v1", "cd34", DAY, status=SearchStatus.DONE, decided=1
+            )
         },
     )
 
@@ -207,11 +229,15 @@ def test_review_saved_before_screening_existed_loads_with_none(tmp_path: Path) -
     data = json.loads(path.read_text(encoding="utf-8"))
     for name in ("screening", "audit", "screening_criteria", "screening_runs", "full_texts"):
         del data[name]
+    for name in ("extraction_form", "extractions", "verifications", "extraction_runs"):
+        del data[name]
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = files.load("r1")
     assert loaded is not None
     assert (loaded.screening, loaded.audit) == ({}, {})
     assert (loaded.screening_criteria, loaded.screening_runs, loaded.full_texts) == ({}, {}, {})
+    assert (loaded.extraction_form, loaded.extractions) == ((), {})
+    assert (loaded.verifications, loaded.extraction_runs) == ({}, {})
 
 
 def test_screening_pass_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Path) -> None:
@@ -272,7 +298,22 @@ def test_two_texts_of_one_review_and_a_run_without_any_cost(tmp_path: Path) -> N
     path = tmp_path / "r2" / "review.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     del data["screening_runs"]["title_abstract"]["first"]["api_equivalent_usd"]
+    del data["screening_runs"]["title_abstract"]["first"]["omitted"]
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = files.load("r2")
     assert loaded is not None
-    assert loaded.screening_runs["title_abstract"]["first"].api_equivalent_usd == 0.0
+    run = loaded.screening_runs["title_abstract"]["first"]
+    assert (run.api_equivalent_usd, run.omitted) == (0.0, 0)
+
+
+def test_extraction_run_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Path) -> None:
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.extraction_runs = {"verifier": ScreeningRun("m", "extraction-v1", "h", DAY)}
+    ReviewFiles(tmp_path).save(review)
+    loaded = ReviewFiles(tmp_path).load("r1")
+    assert loaded is not None
+    run = loaded.extraction_runs["verifier"]
+    assert (run.status, run.error) == (
+        SearchStatus.FAILED,
+        "interrupted: the server stopped before this search finished; search again",
+    )

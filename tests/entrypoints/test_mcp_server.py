@@ -16,6 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from sysrev_search.adapters.review_files import ReviewFiles
 from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.extraction import FormField
 from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
 from sysrev_search.domain.record import Record
@@ -119,7 +120,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_seventeen_tools_with_instructions() -> None:
+async def test_lists_the_twenty_one_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -140,6 +141,10 @@ async def test_lists_the_seventeen_tools_with_instructions() -> None:
         "screening_audit",
         "run_screening_pass",
         "retrieve_full_texts",
+        "set_extraction_form",
+        "run_extraction",
+        "extraction_status",
+        "export_extraction",
         "prisma_report",
         "check_known_studies",
     ]
@@ -1481,3 +1486,262 @@ async def test_status_shows_the_requested_model_before_any_batch() -> None:
         "running",
         "sonnet",
     )
+
+
+# ------------------------------------------------------------------ data charting
+
+FORM: list[mcp_server.FieldInput] = [
+    {"name": "sample", "description": "Participants studied"},
+    {
+        "name": "outcome",
+        "description": "Main outcome",
+        "values": ["HbA1c", "HbA1c fell by 0.6%"],
+        "multiple": True,
+    },
+]
+
+
+class _ChartingJudge(_Judge):
+    """Screens like _Judge; charts pubmed:1, and the verifier corrects its outcome."""
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> _Answer:
+        if "decisions" in schema["properties"]:
+            return super().judge(system_prompt, prompt, schema)
+        self.prompts.append(prompt)
+        sample = {"values": ["40 adults"], "quote": "In 40 adults, high-intensity interval"}
+        if "correct" not in schema["properties"]["sample"]["properties"]:
+            outcome = {"values": ["HbA1c"], "quote": "interval training lowered HbA1c"}
+            return _Answer({"sample": sample, "outcome": outcome}, self.model, 0.5)
+        ok = {"correct": True, "values": [], "quote": "", "note": ""}
+        fixed = {
+            "correct": False,
+            "values": ["HbA1c fell by 0.6%"],
+            "quote": "lowered HbA1c by 0.6%",
+            "note": "Effect size left out",
+        }
+        return _Answer({"sample": ok, "outcome": fixed}, self.model, 1.0)
+
+
+def _charting_server(models: list[str | None], submit: Callable[..., None] = _run_now) -> MCPServer:
+    def judge_for(model: str | None) -> _ChartingJudge:
+        models.append(model)
+        return _ChartingJudge(model, [])
+
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex}
+    sources = Sources(searchers, _chaser, _suggest, judge=judge_for, finder=_Finder())
+    return create_server(store, sources, now=lambda: NOON, submit=submit)
+
+
+async def _included_on_full_text(client: Client) -> None:
+    await _call(client, "create_review", **PROTOCOL)
+    await _call(client, "search_sources", review_id="r1")
+    for reviewer in ("first", "second"):
+        await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+    await _call(client, "retrieve_full_texts", review_id="r1")
+    for reviewer in ("first", "second"):
+        await _call(
+            client,
+            "run_screening_pass",
+            review_id="r1",
+            reviewer=reviewer,
+            criteria=CRITERIA,
+            stage="full_text",
+        )
+
+
+@pytest.mark.anyio
+async def test_included_studies_are_charted_verified_and_exported(tmp_path: Path) -> None:
+    models: list[str | None] = []
+    csv_path = tmp_path / "charting.csv"
+    async with Client(_charting_server(models)) as client:
+        await _included_on_full_text(client)
+        form = await _call(client, "set_extraction_form", review_id="r1", form=FORM)
+        started = await _call(client, "run_extraction", review_id="r1", role="extractor")
+        checked = await _call(client, "run_extraction", review_id="r1", role="verifier")
+        status = await _call(client, "extraction_status", review_id="r1")
+        exported = await _call(client, "export_extraction", review_id="r1", path=str(csv_path))
+    assert models[-2:] == ["sonnet", "opus"]
+    assert form == {"fields": ["sample", "outcome"], "discarded": 0}
+    assert started == {"role": "extractor", "started": True}
+    assert checked == {"role": "verifier", "started": True}
+    assert status == {
+        "fields": ["sample", "outcome"],
+        "studies": 1,
+        "without_text": [],
+        "extracted": 1,
+        "verified": 1,
+        "corrected_fields": 1,
+        "runs": {
+            "extractor": {
+                "status": "done",
+                "model": "sonnet",
+                "prompt_version": "extraction-v1",
+                "batches": 1,
+                "decided": 1,
+                "omitted": 0,
+                "api_equivalent_usd": 0.5,
+                "error": None,
+            },
+            "verifier": {
+                "status": "done",
+                "model": "opus",
+                "prompt_version": "extraction-v1",
+                "batches": 1,
+                "decided": 1,
+                "omitted": 0,
+                "api_equivalent_usd": 1.0,
+                "error": None,
+            },
+        },
+    }
+    assert exported == {"path": str(csv_path), "studies": 1}
+    assert csv_path.read_text(encoding="utf-8") == (
+        "key,title,year,doi,sample,sample_quote,sample_check,sample_note,"
+        "outcome,outcome_quote,outcome_check,outcome_note\n"
+        f'pubmed:1,{TITLE},,10.1/a,40 adults,"In 40 adults, high-intensity interval",'
+        "verified,,HbA1c fell by 0.6%,lowered HbA1c by 0.6%,corrected,Effect size left out\n"
+    )
+
+
+@pytest.mark.anyio
+async def test_a_pilot_charts_only_the_first_studies_with_the_given_model() -> None:
+    models: list[str | None] = []
+    async with Client(_charting_server(models)) as client:
+        await _included_on_full_text(client)
+        await _call(client, "set_extraction_form", review_id="r1", form=FORM)
+        await _call(
+            client, "run_extraction", review_id="r1", role="extractor", limit=0, model="haiku"
+        )
+        status = await _call(client, "extraction_status", review_id="r1")
+    assert models[-1] == "haiku"
+    assert (status["extracted"], status["runs"]["extractor"]["model"]) == (0, "haiku")
+
+
+@pytest.mark.anyio
+async def test_charting_refusals_are_tool_errors(tmp_path: Path) -> None:
+    models: list[str | None] = []
+    async with Client(_charting_server(models)) as client:
+        await _included_on_full_text(client)
+        no_form = await _error(client, "run_extraction", review_id="r1", role="extractor")
+        bad_form = await _error(
+            client,
+            "set_extraction_form",
+            review_id="r1",
+            form=[{"name": "Bad Name", "description": "d"}],
+        )
+        nothing = await _error(
+            client, "export_extraction", review_id="r1", path=str(tmp_path / "x.csv")
+        )
+        await _call(client, "set_extraction_form", review_id="r1", form=FORM)
+        await _call(client, "run_extraction", review_id="r1", role="extractor")
+        changed = await _error(client, "set_extraction_form", review_id="r1", form=FORM[:1])
+        replaced = await _call(
+            client, "set_extraction_form", review_id="r1", form=FORM[:1], replace=True
+        )
+    assert no_form == (
+        "Error executing tool run_extraction: Set the charting form first "
+        "(set_extraction_form), before reading any study"
+    )
+    assert bad_form == (
+        "Error executing tool set_extraction_form: Field name 'Bad Name': use a-z, 0-9 and _"
+    )
+    assert nothing == (
+        "Error executing tool export_extraction: No study is charted yet: run run_extraction "
+        'with role="extractor" first'
+    )
+    assert changed == (
+        "Error executing tool set_extraction_form: This form differs from the one used to "
+        "chart 1 studies: pass replace=true to discard their charting and start again with "
+        "the new form"
+    )
+    assert replaced == {"fields": ["sample"], "discarded": 1}
+
+
+@pytest.mark.anyio
+async def test_charting_needs_a_judge_and_is_not_started_twice() -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    server = create_server(store, Sources({"pubmed": _pubmed}, _chaser, _suggest))
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        no_judge = await _error(client, "run_extraction", review_id="r1", role="extractor")
+    deferred = Deferred(finish_after=1000)
+    async with Client(_charting_server([], submit=deferred.submit)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "set_extraction_form", review_id="r1", form=FORM)
+        await _call(client, "run_extraction", review_id="r1", role="extractor")
+        twice = await _error(client, "run_extraction", review_id="r1", role="extractor")
+        locked = await _error(client, "set_extraction_form", review_id="r1", form=FORM[:1])
+        other_role = await _call(client, "run_extraction", review_id="r1", role="verifier")
+    assert no_judge == (
+        "Error executing tool run_extraction: No model is configured for automated charting "
+        "on this server"
+    )
+    assert twice == (
+        "Error executing tool run_extraction: The extractor is already running; follow it "
+        "with extraction_status"
+    )
+    assert locked == (
+        "Error executing tool set_extraction_form: Charting is running; wait for it to "
+        "finish (extraction_status)"
+    )
+    assert other_role["started"] is True
+
+
+def test_direct_charting_defaults(tmp_path: Path) -> None:
+    tools = mcp_server.ReviewTools(
+        ReviewStore(new_id=lambda: "r1"),
+        Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=lambda m: _ChartingJudge(m, [])),
+        submit=_run_now,
+    )
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    tools.set_extraction_form("r1", FORM)
+    assert tools.set_extraction_form("r1", FORM[:1]) == {"fields": ["sample"], "discarded": 0}
+    tools.run_extraction("r1", "extractor")
+    assert tools.extraction_status("r1")["runs"]["extractor"]["model"] == "sonnet"
+    tools.run_extraction("r1", "verifier")
+    assert tools.extraction_status("r1")["runs"]["verifier"]["model"] == "opus"
+    with pytest.raises(ToolError, match="No study is charted yet"):
+        tools.export_extraction("r1", str(tmp_path / "c.csv"))
+
+
+def test_direct_form_is_kept_whole_and_saved_and_defaults_protect_work(tmp_path: Path) -> None:
+    def tools_on(folder: Path) -> mcp_server.ReviewTools:
+        return mcp_server.ReviewTools(
+            ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(folder)),
+            Sources(
+                {"pubmed": _pubmed, "openalex": _openalex},
+                _chaser,
+                _suggest,
+                judge=lambda m: _ChartingJudge(m, []),
+                finder=_Finder(),
+            ),
+            submit=_run_now,
+        )
+
+    tools = tools_on(tmp_path / "reviews")
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    tools.search_sources("r1")
+    for reviewer in ("first", "second"):
+        tools.record_screening(
+            "r1", reviewer, [{"record_id": "pubmed:1", "decision": "include", "reason": "Fits: x"}]
+        )
+    tools.retrieve_full_texts("r1")
+    for reviewer in ("first", "second"):
+        tools.run_screening_pass("r1", reviewer, CRITERIA, stage="full_text")
+    tools.set_extraction_form("r1", FORM)
+    restarted = tools_on(tmp_path / "reviews")  # the form was saved with the review
+    review = restarted.store.get("r1")
+    assert review is not None
+    assert review.extraction_form == (
+        FormField("sample", "Participants studied"),
+        FormField("outcome", "Main outcome", ("HbA1c", "HbA1c fell by 0.6%"), multiple=True),
+    )
+    restarted.run_extraction("r1", "extractor")
+    with pytest.raises(ToolError, match="This form differs"):  # replace defaults to false
+        restarted.set_extraction_form("r1", FORM[:1])
+    path = tmp_path / "charting.csv"
+    path.write_text("earlier table", encoding="utf-8")
+    with pytest.raises(ToolError, match="already exists"):  # overwrite defaults to false
+        restarted.export_extraction("r1", str(path))
+    assert restarted.export_extraction("r1", str(path), overwrite=True)["studies"] == 1

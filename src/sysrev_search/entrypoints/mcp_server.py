@@ -30,6 +30,7 @@ from sysrev_search.domain.api_queries import (
 from sysrev_search.domain.chasing import parse_seeds, seeds_from_records
 from sysrev_search.domain.dedup import MergedRecord
 from sysrev_search.domain.export import screening_id, to_csv, to_ris
+from sysrev_search.domain.extraction import ExtractionError, FormField, charting_csv
 from sysrev_search.domain.importers import ImportFormatError, parse_export
 from sysrev_search.domain.mesh import free_text_synonyms
 from sysrev_search.domain.prisma import flow_svg, to_markdown
@@ -41,6 +42,14 @@ from sysrev_search.domain.sources import SourceError
 from sysrev_search.domain.validation import check_known_studies
 from sysrev_search.entrypoints.production import production_sources
 from sysrev_search.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
+from sysrev_search.services.extraction import (
+    DEFAULT_EXTRACTION_MODELS,
+    ExtractionRunner,
+    Role,
+    charting_rows,
+    extraction_status,
+    set_form,
+)
 from sysrev_search.services.full_text import full_text_counts, retrieve_full_texts
 from sysrev_search.services.report import build_report
 from sysrev_search.services.review import (
@@ -48,6 +57,7 @@ from sysrev_search.services.review import (
     NoSeedsError,
     Review,
     ReviewStore,
+    ScreeningRun,
     SearchStatus,
     Sources,
     Submit,
@@ -96,7 +106,11 @@ Typical workflow:
    which="included_full_text" gives the included studies.
 5. chase_citations from the included studies; its new records join title/abstract
    screening (or export_records with which="citations").
-6. prisma_report: PRISMA-S search report and PRISMA flow diagram.
+6. Data charting of the included studies: set_extraction_form with the protocol's
+   charting form, run_extraction with role="extractor" (limit=5 for a pilot), then
+   role="verifier"; extraction_status follows them and export_extraction writes the
+   charting table (CSV) that the synthesis works from.
+7. prisma_report: PRISMA-S search report and PRISMA flow diagram.
 Reviews are saved on this computer and survive restarts: list_reviews finds their
 review_id. All file paths must be absolute.
 """
@@ -114,6 +128,13 @@ class ScreeningInput(TypedDict):
     record_id: str  # as given by screening_batch
     decision: Literal["include", "exclude"]
     reason: str  # "Category: detail", e.g. "Wrong population: students, not developers"
+
+
+class FieldInput(TypedDict):
+    name: str  # a-z, 0-9 and _, e.g. "data_type"
+    description: str  # what to chart, as defined in the protocol
+    values: NotRequired[list[str]]  # allowed values; omit for free text
+    multiple: NotRequired[bool]  # several values allowed (default false)
 
 
 class LimitsInput(TypedDict, total=False):
@@ -182,6 +203,19 @@ def _agreement(agreement: Agreement) -> dict[str, Any]:
         "percent": agreement.percent,
         "kappa": agreement.kappa,
         "disagreements": list(agreement.disagreements),
+    }
+
+
+def _run_summary(run: ScreeningRun) -> dict[str, Any]:
+    return {
+        "status": run.status.value,
+        "model": run.model,
+        "prompt_version": run.prompt_version,
+        "batches": run.batches,
+        "decided": run.decided,
+        "omitted": run.omitted,
+        "api_equivalent_usd": run.api_equivalent_usd,
+        "error": run.error,
     }
 
 
@@ -508,16 +542,7 @@ class ReviewTools:
             "human": _agreement(status.human) if status.human else None,
             "full_texts": full_text_counts(review)._asdict(),
             "runs": {
-                reviewer: {
-                    "status": run.status.value,
-                    "model": run.model,
-                    "prompt_version": run.prompt_version,
-                    "batches": run.batches,
-                    "decided": run.decided,
-                    "omitted": run.omitted,
-                    "api_equivalent_usd": run.api_equivalent_usd,
-                    "error": run.error,
-                }
+                reviewer: _run_summary(run)
                 for reviewer, run in review.screening_runs.get(stage, {}).items()
             },
         }
@@ -593,6 +618,98 @@ class ReviewTools:
                 key: info.reason for key, info in review.full_texts.items() if not info.retrieved
             },
         }
+
+    def set_extraction_form(
+        self, review_id: str, form: list[FieldInput], replace: bool = False
+    ) -> dict[str, Any]:
+        """Fix the charting form for the review's included studies, before reading any
+        of them: the protocol's form, each field with a name, a definition and, for
+        categories, the allowed values. Giving the same form again changes nothing; a
+        different form is refused once studies are charted, unless replace=true, which
+        discards all charting done so far (after the pilot, for instance)."""
+        review = self._review(review_id)
+        if any(r.status == SearchStatus.RUNNING for r in review.extraction_runs.values()):
+            raise ToolError("Charting is running; wait for it to finish (extraction_status)")
+        fields = [
+            FormField(
+                f["name"], f["description"], tuple(f.get("values", ())), f.get("multiple", False)
+            )
+            for f in form
+        ]
+        try:
+            discarded = set_form(review, fields, replace)
+        except ExtractionError as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        return {"fields": [f.name for f in review.extraction_form], "discarded": discarded}
+
+    def run_extraction(
+        self,
+        review_id: str,
+        role: Literal["extractor", "verifier"],
+        model: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Chart the studies included on full text with the form set by
+        set_extraction_form, in the background, one study per fresh isolated model session
+        (claude -p), saving after each study.
+
+        role="extractor" fills in the form from each study's full text; role="verifier"
+        then checks each charting against the same text and corrects it. Every reported
+        value must quote the full text word for word: a quote not found in it stops the
+        run (running it again resumes). limit: chart at most this many studies in all,
+        e.g. 5 for the pilot that tests the form. model: by default "sonnet" for the
+        extractor and "opus" for the verifier. Studies without a retrieved full text are
+        not charted (extraction_status lists them).
+        """
+        review = self._review(review_id)
+        if self.judge_for is None:
+            raise ToolError("No model is configured for automated charting on this server")
+        current = review.extraction_runs.get(role)
+        if current is not None and current.status == SearchStatus.RUNNING:
+            raise ToolError(f"The {role} is already running; follow it with extraction_status")
+        requested = model or DEFAULT_EXTRACTION_MODELS[Role(role)]
+        runner = ExtractionRunner(
+            self.judge_for(requested), self.now, self.store.save, self.store, requested
+        )
+        try:
+            runner.begin(review, Role(role))
+        except ExtractionError as exc:
+            raise ToolError(str(exc)) from exc
+        self.submit(lambda: runner.run(review, Role(role), limit))
+        return {"role": role, "started": True}
+
+    def extraction_status(self, review_id: str) -> dict[str, Any]:
+        """Progress of data charting: studies included on full text, those without a full
+        text (not charted), studies charted and verified, fields the verifier corrected,
+        and each run (model, api_equivalent_usd, error)."""
+        review = self._review(review_id)
+        status = extraction_status(review)
+        return {
+            "fields": [f.name for f in review.extraction_form],
+            "studies": status.studies,
+            "without_text": status.without_text,
+            "extracted": status.extracted,
+            "verified": status.verified,
+            "corrected_fields": status.corrected_fields,
+            "runs": {role: _run_summary(run) for role, run in review.extraction_runs.items()},
+        }
+
+    def export_extraction(
+        self, review_id: str, path: str, overwrite: bool = False
+    ) -> dict[str, Any]:
+        """Write the charting table to an absolute .csv path: one row per charted study,
+        and per field its value, the quote it rests on, whether the verifier confirmed
+        ("verified") or corrected it ("corrected", with its note) or has not checked it
+        yet ("unverified")."""
+        review = self._review(review_id)
+        rows = charting_rows(review)
+        if not rows:
+            raise ToolError(
+                'No study is charted yet: run run_extraction with role="extractor" first'
+            )
+        text = charting_csv(review.extraction_form, rows)
+        return {"path": _write(path, text, overwrite), "studies": len(rows)}
 
     def screening_audit(
         self,
@@ -704,6 +821,10 @@ TOOL_NAMES = (
     "screening_audit",
     "run_screening_pass",
     "retrieve_full_texts",
+    "set_extraction_form",
+    "run_extraction",
+    "extraction_status",
+    "export_extraction",
     "prisma_report",
     "check_known_studies",
 )

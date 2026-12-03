@@ -17,6 +17,7 @@ from typing import Protocol as Port
 
 from sysrev_search.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
 from sysrev_search.domain.dedup import DedupResult, deduplicate
+from sysrev_search.domain.extraction import FieldCheck, FieldValue, FormField
 from sysrev_search.domain.importers import ImportFormatError, detect_format, parse_export
 from sysrev_search.domain.mesh import MeshSuggestion
 from sysrev_search.domain.protocol import Protocol
@@ -153,7 +154,7 @@ class ScreeningRun:
 
     method: str  # e.g. "claude -p (isolated print session, no tools)"
     prompt_version: str
-    criteria_sha256: str
+    criteria_sha256: str  # of the criteria; of the charting form for an extraction run
     started_at: datetime
     model: str | None = None  # as reported by the model's replies
     finished_at: datetime | None = None
@@ -181,6 +182,11 @@ class Review:
     screening_criteria: dict[str, str] = field(default_factory=dict)  # stage -> criteria
     screening_runs: dict[str, dict[str, ScreeningRun]] = field(default_factory=dict)
     full_texts: dict[str, FullTextInfo] = field(default_factory=dict)  # record key -> outcome
+    # Data charting of the included studies (see services.extraction)
+    extraction_form: tuple[FormField, ...] = ()
+    extractions: dict[str, dict[str, FieldValue]] = field(default_factory=dict)  # key -> field
+    verifications: dict[str, dict[str, FieldCheck]] = field(default_factory=dict)
+    extraction_runs: dict[str, ScreeningRun] = field(default_factory=dict)  # role -> run
 
     @property
     def searching(self) -> bool:

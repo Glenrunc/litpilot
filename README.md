@@ -55,6 +55,8 @@ Zotero).
 | PRISMA-S search report (16 items) and PRISMA 2020 flow diagram | Done |
 | Web interface (protocol editor, search, import, deduplication, export) | Done, in-memory MVP |
 | MCP server for Claude Code and Claude Desktop | Done |
+| Automated screening (two passes, resolver, full text with checked quotes) | Done |
+| Data charting of included studies (extractor and verifier, quoted values, CSV) | Done |
 | Accounts and saved reviews | Planned |
 
 ## Run the web interface
@@ -93,8 +95,8 @@ The `sysrev-search-mcp` command is an MCP server exposing the whole search phase
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
-`retrieve_full_texts`, `prisma_report` and
-`check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/sysrev-search/reviews`
+`retrieve_full_texts`, `set_extraction_form`, `run_extraction`, `extraction_status`,
+`export_extraction`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/sysrev-search/reviews`
 (default `~/.local/share/sysrev-search/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
 most 2 minutes and `search_status` reports progress, so a slow source never blocks the
@@ -143,6 +145,24 @@ retrieved article alone from its full text, and every decision must quote at lea
 characters of the article: the quote is checked against the extracted text (ignoring case,
 punctuation and PDF line breaks) and a quote that is not there stops the pass, so a
 decision cannot rest on an invented passage.
+
+**Data charting.** The models keep no memory between sessions, so what they read in the
+included studies is written down as a charting table, which the synthesis then works from.
+`set_extraction_form` fixes the protocol's charting form before any study is read: each
+field has a name, a definition and, for categories, the allowed values (one or several).
+`run_extraction` with `role="extractor"` (default `sonnet`) fills in the form for each
+study included on full text, from its full text, one study per fresh `claude -p` session;
+every reported value must quote the article, and the quote is checked against the text as
+in full-text screening. A field the text does not report stays empty rather than guessed.
+`limit=5` charts only the first five studies, for the pilot that tests the form; changing
+the form after that needs `replace=true`, which discards the charting done with the old
+one. `role="verifier"` (default `opus`) then checks each charting against the same text
+and confirms or corrects every field, a correction being quoted like an extraction.
+`export_extraction` writes the table as CSV: per study and field, the value, its quote and
+whether it was verified, corrected (with the verifier's note) or not checked yet. There is
+no automatic arbiter: a correction replaces the extractor's value and is flagged, so a
+human can review the corrected fields. The form's hash, the prompt version and the models
+are kept with each run.
 
 **Claude Code:**
 

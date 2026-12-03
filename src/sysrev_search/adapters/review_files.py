@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from sysrev_search.domain.chasing import ChaseResult, Seeds
+from sysrev_search.domain.extraction import FieldCheck, FieldValue, FormField
 from sysrev_search.domain.protocol import Protocol, ProtocolError
 from sysrev_search.domain.record import Record
 from sysrev_search.domain.screening import Verdict
@@ -98,6 +99,24 @@ def _status(value: str) -> tuple[SearchStatus, str | None]:
     return status, None
 
 
+def _run_to_dict(run: ScreeningRun) -> dict[str, Any]:
+    return {
+        **asdict(run),
+        "started_at": _time(run.started_at),
+        "finished_at": _time(run.finished_at),
+        "status": run.status.value,
+    }
+
+
+def _value(data: dict[str, Any]) -> FieldValue:
+    return FieldValue(tuple(data["values"]), data["quote"])
+
+
+def _check(data: dict[str, Any]) -> FieldCheck:
+    correction = data["correction"]
+    return FieldCheck(data["correct"], _value(correction) if correction else None, data["note"])
+
+
 def _to_dict(review: Review) -> dict[str, Any]:
     chase = review.chase
     return {
@@ -140,20 +159,24 @@ def _to_dict(review: Review) -> dict[str, Any]:
         "audit": review.audit,
         "screening_criteria": review.screening_criteria,
         "screening_runs": {
-            stage: {
-                reviewer: {
-                    **asdict(run),
-                    "started_at": _time(run.started_at),
-                    "finished_at": _time(run.finished_at),
-                    "status": run.status.value,
-                }
-                for reviewer, run in runs.items()
-            }
+            stage: {reviewer: _run_to_dict(run) for reviewer, run in runs.items()}
             for stage, runs in review.screening_runs.items()
         },
         "full_texts": {
             key: {**asdict(info), "retrieved_at": _time(info.retrieved_at)}
             for key, info in review.full_texts.items()
+        },
+        "extraction_form": [asdict(f) for f in review.extraction_form],
+        "extractions": {
+            key: {name: asdict(value) for name, value in fields.items()}
+            for key, fields in review.extractions.items()
+        },
+        "verifications": {
+            key: {name: asdict(check) for name, check in fields.items()}
+            for key, fields in review.verifications.items()
+        },
+        "extraction_runs": {
+            role: _run_to_dict(run) for role, run in review.extraction_runs.items()
         },
     }
 
@@ -246,6 +269,20 @@ def _from_dict(data: dict[str, Any]) -> Review:
             )
             for key, info in data.get("full_texts", {}).items()
         },
+        # absent before data charting existed
+        extraction_form=tuple(
+            FormField(f["name"], f["description"], tuple(f["values"]), f["multiple"])
+            for f in data.get("extraction_form", [])
+        ),
+        extractions={
+            key: {name: _value(value) for name, value in fields.items()}
+            for key, fields in data.get("extractions", {}).items()
+        },
+        verifications={
+            key: {name: _check(check) for name, check in fields.items()}
+            for key, fields in data.get("verifications", {}).items()
+        },
+        extraction_runs={role: _run(run) for role, run in data.get("extraction_runs", {}).items()},
     )
 
 
