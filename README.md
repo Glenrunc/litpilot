@@ -120,15 +120,17 @@ review and follow their records through a new deduplication.
 background: each batch of records goes to a fresh `claude -p` session with no tools, no
 settings files, no memory and no saved session, run from an empty folder, so the passes
 never see each other or the calling conversation. The reply must hold one valid decision
-with a reason per record, or the pass stops (running it again resumes). Both passes and the
+with a reason per record; records a reply leaves out are asked again, up to three times, and
+anything else invalid stops the pass (running it again resumes). Both passes and the
 resolver must use the same eligibility criteria; the method, model, prompt version and
-criteria hash of each pass go into the PRISMA report. It uses your Claude Code login. Two
-runs of the same model are consistent rather than truly independent judges, so by default
-the second pass uses another model (`sonnet`, against `opus` for the first pass and the
-resolver; `model=...` overrides it). A high kappa is still not proof of validity: keep the
-human audit. The `api_equivalent_usd` of a run is what its calls would cost at API prices;
-with a Claude subscription nothing is billed, the calls count against your plan's usage
-limits.
+criteria hash of each pass go into the PRISMA report. It uses your Claude Code login. By
+default both passes use `sonnet`, since they judge every record, and the resolver `opus`,
+since it only settles disagreements: this keeps usage down. Two runs of the same model are
+consistent rather than truly independent judges, so the kappa is likely optimistic; for two
+different judges give the second pass another model (`model=...`). A high kappa is still not
+proof of validity: keep the human audit. The `api_equivalent_usd` of a run is what its calls
+would cost at API prices; with a Claude subscription nothing is billed, the calls count
+against your plan's usage limits.
 
 **Full texts.** `retrieve_full_texts` seeks the open-access PDF of every record included on
 title and abstract: OpenAlex gives the open-access links by DOI, and an arXiv DOI gives the

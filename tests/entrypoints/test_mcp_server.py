@@ -1329,7 +1329,7 @@ def test_direct_pass_batches_twenty_records() -> None:
 
 
 @pytest.mark.anyio
-async def test_default_models_differ_between_passes() -> None:
+async def test_both_passes_default_to_sonnet_and_the_resolver_to_opus() -> None:
     models: list[str | None] = []
     async with Client(_judging_server([], models)) as client:
         await _call(client, "create_review", **PROTOCOL)
@@ -1338,7 +1338,7 @@ async def test_default_models_differ_between_passes() -> None:
             await _call(
                 client, "run_screening_pass", review_id="r1", reviewer=reviewer, criteria=CRITERIA
             )
-    assert models == ["opus", "sonnet", "opus"]
+    assert models == ["sonnet", "sonnet", "opus"]
 
 
 # ------------------------------------------------------------------------ full texts

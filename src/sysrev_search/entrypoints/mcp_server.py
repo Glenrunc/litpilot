@@ -534,17 +534,17 @@ class ReviewTools:
         isolated model session (claude -p: no tools, no settings, no memory), so the pass
         never sees another pass's decisions or this conversation.
 
-        criteria: the protocol's eligibility criteria, verbatim; every pass of a stage
-        must use the same text. model: a Claude Code model name or alias; by default the
-        first pass and the resolver use "opus" and the second pass "sonnet", so the two
-        passes are two different judges. Run reviewer="first" and "second", then "resolver" for
-        the disagreements. Follow progress with screening_status (runs; api_equivalent_usd
-        is what the calls would cost at API prices: with a Claude subscription nothing is
-        billed, they count against the plan's usage limits); a failed pass resumes where it
-        stopped when started again. stage="full_text" needs retrieve_full_texts first:
-        each record is judged alone from its full text, records without a retrieved text are
-        skipped, and every decision must quote the text (a quote not found in it stops the
-        pass).
+        criteria: the protocol's eligibility criteria, verbatim; every pass of a stage must
+        use the same text. model: a Claude Code model name or alias; by default both passes
+        use "sonnet" (they judge every record) and the resolver "opus" (it only settles
+        disagreements); give the second pass another model for two different judges. Run
+        reviewer="first" and "second", then "resolver" for the disagreements. Follow
+        progress with screening_status (runs; api_equivalent_usd is what the calls would
+        cost at API prices: with a Claude subscription nothing is billed, they count against
+        the plan's usage limits); a failed pass resumes where it stopped when started again.
+        stage="full_text" needs retrieve_full_texts first: each record is judged alone from
+        its full text, records without a retrieved text are skipped, and every decision must
+        quote the text (a quote not found in it stops the pass).
         """
         review = self._review(review_id)
         pass_stage = Stage(stage)

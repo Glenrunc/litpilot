@@ -251,9 +251,9 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
 
 MAX_LEFT_OUT = 3  # a record left out of this many replies stops the pass
 METHOD = "claude -p (isolated print session: no tools, no settings, empty folder)"
-# Default models (Claude Code aliases): the second pass uses another model than the first,
-# so the two passes are not the same judge run twice.
-DEFAULT_MODELS = {Reviewer.FIRST: "opus", Reviewer.SECOND: "sonnet", Reviewer.RESOLVER: "opus"}
+# Default models (Claude Code aliases): both passes, which judge every record, use the
+# cheaper sonnet; the resolver, which only settles disagreements, uses opus.
+DEFAULT_MODELS = {Reviewer.FIRST: "sonnet", Reviewer.SECOND: "sonnet", Reviewer.RESOLVER: "opus"}
 _STAGE_LABEL = {Stage.TITLE_ABSTRACT: "title and abstract", Stage.FULL_TEXT: "full text"}
 
 
