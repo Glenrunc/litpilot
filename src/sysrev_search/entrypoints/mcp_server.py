@@ -1,4 +1,4 @@
-"""MCP server: the search phase of a systematic review as tools for Claude.
+"""MCP server: a literature review, from the search to data charting, as tools for Claude.
 
 Works in Claude Code and Claude Desktop (stdio transport). Run it with
 `uv --directory /path/to/sysrev-search run sysrev-search-mcp`; see the README for the
@@ -68,11 +68,13 @@ from sysrev_search.services.review import (
 )
 from sysrev_search.services.screening import (
     DEFAULT_MODELS,
+    IncludedFile,
     PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
     draw_audit,
+    import_included,
     included,
     pass_decisions,
     pending,
@@ -81,8 +83,14 @@ from sysrev_search.services.screening import (
 )
 
 INSTRUCTIONS = """\
-Tools for the search phase of a systematic review.
-Typical workflow:
+Tools for literature reviews (systematic, scoping, rapid), from the search to the
+charting of the included studies. Each step is a separate tool: use only the steps the
+review needs, and stop after any of them.
+- Search only: steps 0-4, then export_records to screen in Rayyan, Covidence or Zotero.
+- Screened elsewhere: import_included with that tool's export of the included records,
+  then carry on here (full texts, charting) from that stage.
+- Whole review here: every step.
+Steps:
 0. suggest_terms: MeSH headings and their official synonyms for each concept, from the
    NLM. Offer them to the user; do not add terms they have not agreed to.
 1. create_review: describe the question (PICO, PICOC, PCC or SPIDER concepts with free-text
@@ -93,24 +101,23 @@ Typical workflow:
    background: call search_status until searching is false. If a source failed, rerun
    it alone with search_sources(sources=[...]); the other results are kept.
 3. import_export: imports exports the user downloaded from licensed databases.
-4. deduplicate, then export_records to a .ris or .csv file for Rayyan, Covidence or Zotero,
-   or screen here (4b).
-4b. Screening in two independent passes. Automated: run_screening_pass with
+4. deduplicate, then check_known_studies against studies known to be relevant, and
+   export_records to a .ris or .csv file for another screening tool.
+5. Screening in two independent passes. Automated: run_screening_pass with
    reviewer="first", then "second", then "resolver", giving the protocol's eligibility
    criteria verbatim; each batch is judged by a fresh isolated model session, so the
    passes cannot see each other. By hand or by subagents: loop screening_batch ->
-   record_screening for each reviewer, in separate contexts. Then
-   reviewer="resolver" settles the disagreements, screening_status gives Cohen's kappa,
-   and screening_audit draws a sample for a human (reviewer="human"). Repeat with
-   stage="full_text" on the included records; export_records with
+   record_screening for each reviewer, in separate contexts. screening_status gives
+   Cohen's kappa, and screening_audit draws a sample for a human (reviewer="human").
+   Then retrieve_full_texts and repeat with stage="full_text"; export_records with
    which="included_full_text" gives the included studies.
-5. chase_citations from the included studies; its new records join title/abstract
+6. chase_citations from the included studies; its new records join title/abstract
    screening (or export_records with which="citations").
-6. Data charting of the included studies: set_extraction_form with the protocol's
+7. Data charting of the included studies: set_extraction_form with the protocol's
    charting form, run_extraction with role="extractor" (limit=5 for a pilot), then
    role="verifier"; extraction_status follows them and export_extraction writes the
    charting table (CSV) that the synthesis works from.
-7. prisma_report: PRISMA-S search report and PRISMA flow diagram.
+8. prisma_report: PRISMA-S search report and PRISMA flow diagram.
 Reviews are saved on this computer and survive restarts: list_reviews finds their
 review_id. All file paths must be absolute.
 """
@@ -619,6 +626,38 @@ class ReviewTools:
             },
         }
 
+    def import_included(
+        self,
+        review_id: str,
+        path: str,
+        screened_in: str,
+        stage: Literal["title_abstract", "full_text"] = "title_abstract",
+    ) -> dict[str, Any]:
+        """Take a screening stage done in another tool (Rayyan, Covidence, Zotero...): path
+        is that tool's export of the records it included at the stage (RIS, BibTeX, MEDLINE,
+        Web of Science, Scopus CSV), and screened_in the tool's name. Every record of the
+        file must be in the review (matched by its key from export_records, DOI, PMID or
+        title); the stage's other records count as excluded, with no recorded reason. The
+        next steps then work as usual: retrieve_full_texts, full-text screening, data
+        charting. A stage imported this way takes no decisions made here, and the reverse;
+        importing again replaces the stage's earlier import."""
+        review = self._review(review_id)
+        try:
+            records = parse_export(_read_export(path), "included")
+            import_included(
+                review, Stage(stage), IncludedFile(screened_in, Path(path).name, records), self.now
+            )
+        except (ImportFormatError, ScreeningError) as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        status = screening_status(review, Stage(stage))
+        return {
+            "stage": stage,
+            "screened_in": screened_in,
+            "included": status.included,
+            "excluded": status.excluded,
+        }
+
     def set_extraction_form(
         self, review_id: str, form: list[FieldInput], replace: bool = False
     ) -> dict[str, Any]:
@@ -821,6 +860,7 @@ TOOL_NAMES = (
     "screening_audit",
     "run_screening_pass",
     "retrieve_full_texts",
+    "import_included",
     "set_extraction_form",
     "run_extraction",
     "extraction_status",

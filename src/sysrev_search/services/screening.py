@@ -11,13 +11,15 @@ merged record carries the decisions of any of its source records, so decisions s
 new deduplication that regroups records.
 """
 
+import dataclasses
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol as Port
 
-from sysrev_search.domain.dedup import MergedRecord
+from sysrev_search.domain.dedup import MergedRecord, deduplicate
+from sysrev_search.domain.record import Record
 from sysrev_search.domain.screening import (
     Agreement,
     Verdict,
@@ -41,6 +43,7 @@ from sysrev_search.services.review import (
     Clock,
     Judge,
     JudgeAnswer,
+    OutsideScreening,
     Review,
     ScreeningDecision,
     ScreeningRun,
@@ -90,6 +93,10 @@ def _verdicts(
 
 
 def _final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -> dict[str, Verdict]:
+    outside = review.outside_screening.get(stage)
+    if outside is not None:  # screened in another tool: the imported list is included
+        chosen = set(outside.included)
+        return {_key(m): Verdict.INCLUDE if _key(m) in chosen else Verdict.EXCLUDE for m in pool}
     return final_verdicts(
         _verdicts(review, stage, Reviewer.FIRST, pool),
         _verdicts(review, stage, Reviewer.SECOND, pool),
@@ -120,6 +127,12 @@ def _allowed(
     review: Review, stage: Stage, reviewer: Reviewer, pool: Sequence[MergedRecord]
 ) -> tuple[set[str], str | None]:
     """Keys the reviewer may decide on, with the message for any other key."""
+    outside = review.outside_screening.get(stage)
+    if outside is not None and reviewer != Reviewer.HUMAN:
+        raise ScreeningError(
+            f"{stage} screening was done outside sysrev-search ({outside.tool}): its "
+            "decisions cannot be added to here"
+        )
     if reviewer == Reviewer.RESOLVER:
         return _disagreements(review, stage, pool), "is not a disagreement between the passes"
     if reviewer == Reviewer.HUMAN:
@@ -231,6 +244,10 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
     resolver's when it settled a disagreement."""
     pool = _pool(review, stage)
     final = _final(review, stage, pool)
+    outside = review.outside_screening.get(stage)
+    if outside is not None:
+        excluded = sum(1 for v in final.values() if v == Verdict.EXCLUDE)
+        return [(f"Reason not recorded (screened in {outside.tool})", excluded)] if excluded else []
     counts: dict[str, int] = {}
     for merged in pool:
         if final.get(_key(merged)) != Verdict.EXCLUDE:
@@ -245,6 +262,70 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
         category = _category(reason)
         counts[category] = counts.get(category, 0) + 1
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
+# ------------------------------------------------------- screening done elsewhere
+
+MAX_NAMED = 5  # unknown records named in a refused import
+
+
+def _matches(found: Sequence[Record], pool: Sequence[MergedRecord]) -> list[set[str]]:
+    """For each record of the file, the keys of the review records it is (empty: none):
+    its own key when the file is one of our exports, else the deduplication rules."""
+    by_member = {member: _key(m) for m in pool for member in m.members}
+    tagged_pool = [
+        dataclasses.replace(m.record, source="pool", source_id=str(i)) for i, m in enumerate(pool)
+    ]
+    tagged = [dataclasses.replace(r, source="file", source_id=str(i)) for i, r in enumerate(found)]
+    groups = deduplicate([*tagged_pool, *tagged]).records
+    matches: list[set[str]] = []
+    for i, record in enumerate(found):
+        if record.source_id in by_member:
+            matches.append({by_member[record.source_id]})
+            continue
+        group = next(g.members for g in groups if f"file:{i}" in g.members)
+        matches.append({_key(pool[int(k.split(":")[1])]) for k in group if k.startswith("pool:")})
+    return matches
+
+
+@dataclass(frozen=True)
+class IncludedFile:
+    """Another tool's export of the records it included at a stage."""
+
+    tool: str  # e.g. "Rayyan"
+    filename: str
+    records: Sequence[Record]
+
+
+def import_included(
+    review: Review, stage: Stage, file: IncludedFile, now: Clock
+) -> OutsideScreening:
+    """Take a stage's screening from another tool: the records of the file (its export
+    of the included records) are included, every other record of the stage excluded. A
+    new import replaces the stage's earlier one."""
+    found = file.records
+    if not found:
+        raise ScreeningError("The file holds no record")
+    if any(review.screening.get(stage, {}).get(r) for r in (Reviewer.FIRST, Reviewer.SECOND)):
+        raise ScreeningError(
+            f"{stage} already has screening decisions made here: an imported list cannot be "
+            "mixed with them"
+        )
+    pool = _pool(review, stage)
+    matches = _matches(found, pool)
+    unknown = [r.title for r, keys in zip(found, matches, strict=True) if not keys]
+    if unknown:
+        named = ", ".join(repr(t) for t in unknown[:MAX_NAMED])
+        more = ", ..." if len(unknown) > MAX_NAMED else ""
+        raise ScreeningError(
+            f"{len(unknown)} records of the file are not in the review: {named}{more}. "
+            "Import them with import_export and deduplicate first, or remove them from the file"
+        )
+    chosen = set().union(*matches)
+    keys = tuple(_key(m) for m in pool if _key(m) in chosen)
+    outside = OutsideScreening(file.tool, file.filename, keys, now())
+    review.outside_screening[stage] = outside
+    return outside
 
 
 # ----------------------------------------------------------------- automated passes

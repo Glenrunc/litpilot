@@ -25,6 +25,7 @@ from sysrev_search.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,
+    OutsideScreening,
     Review,
     ReviewSummary,
     ScreeningDecision,
@@ -166,6 +167,10 @@ def _to_dict(review: Review) -> dict[str, Any]:
             key: {**asdict(info), "retrieved_at": _time(info.retrieved_at)}
             for key, info in review.full_texts.items()
         },
+        "outside_screening": {
+            stage: {**asdict(o), "imported_at": _time(o.imported_at)}
+            for stage, o in review.outside_screening.items()
+        },
         "extraction_form": [asdict(f) for f in review.extraction_form],
         "extractions": {
             key: {name: asdict(value) for name, value in fields.items()}
@@ -268,6 +273,15 @@ def _from_dict(data: dict[str, Any]) -> Review:
                 **{**info, "retrieved_at": datetime.fromisoformat(info["retrieved_at"])}
             )
             for key, info in data.get("full_texts", {}).items()
+        },
+        outside_screening={  # absent before screening could be imported
+            stage: OutsideScreening(
+                o["tool"],
+                o["filename"],
+                tuple(o["included"]),
+                datetime.fromisoformat(o["imported_at"]),
+            )
+            for stage, o in data.get("outside_screening", {}).items()
         },
         # absent before data charting existed
         extraction_form=tuple(

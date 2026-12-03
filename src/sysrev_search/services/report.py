@@ -127,7 +127,8 @@ def _citations(review: Review) -> CitationEntry | None:
 
 def _screening(review: Review) -> ScreeningCounts | None:
     title_abstract = screening_status(review, Stage.TITLE_ABSTRACT)
-    if not any(title_abstract.decided[r] for r in (Reviewer.FIRST, Reviewer.SECOND)):
+    started = any(title_abstract.decided[r] for r in (Reviewer.FIRST, Reviewer.SECOND))
+    if not started and not review.outside_screening:
         return None
     full_text = screening_status(review, Stage.FULL_TEXT)
     counts = full_text_counts(review)
@@ -156,6 +157,14 @@ def _screening(review: Review) -> ScreeningCounts | None:
             )
             for stage, runs in review.screening_runs.items()
             for reviewer, run in runs.items()
+        ),
+        outside=tuple(
+            (
+                _STAGE_TEXT[stage],
+                f"{o.tool}, file {o.filename} imported {o.imported_at.date().isoformat()}",
+            )
+            for stage in Stage
+            if (o := review.outside_screening.get(stage)) is not None
         ),
     )
 

@@ -120,7 +120,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_twenty_one_tools_with_instructions() -> None:
+async def test_lists_the_twenty_two_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -141,6 +141,7 @@ async def test_lists_the_twenty_one_tools_with_instructions() -> None:
         "screening_audit",
         "run_screening_pass",
         "retrieve_full_texts",
+        "import_included",
         "set_extraction_form",
         "run_extraction",
         "extraction_status",
@@ -149,7 +150,9 @@ async def test_lists_the_twenty_one_tools_with_instructions() -> None:
         "check_known_studies",
     ]
     assert instructions is not None
-    assert instructions.startswith("Tools for the search phase of a systematic review.")
+    assert instructions.startswith("Tools for literature reviews (systematic, scoping, rapid)")
+    for tool in TOOL_NAMES:  # every tool is part of the described workflow
+        assert tool in instructions
 
 
 @pytest.mark.anyio
@@ -1745,3 +1748,93 @@ def test_direct_form_is_kept_whole_and_saved_and_defaults_protect_work(tmp_path:
     with pytest.raises(ToolError, match="already exists"):  # overwrite defaults to false
         restarted.export_extraction("r1", str(path))
     assert restarted.export_extraction("r1", str(path), overwrite=True)["studies"] == 1
+
+
+# ------------------------------------------------------- screening done elsewhere
+
+
+@pytest.mark.anyio
+async def test_screening_done_in_another_tool_is_imported_and_the_work_goes_on(
+    tmp_path: Path,
+) -> None:
+    exported = tmp_path / "all.ris"
+    kept = tmp_path / "included.ris"
+    async with Client(_full_text_server(_Finder())) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        await _call(client, "export_records", review_id="r1", path=str(exported))
+        first_entry = exported.read_text(encoding="utf-8").split("ER  -")[0] + "ER  -\n"
+        kept.write_text(first_entry, encoding="utf-8")  # Rayyan kept only the first record
+        imported = await _call(
+            client, "import_included", review_id="r1", path=str(kept), screened_in="Rayyan"
+        )
+        refused = await _error(
+            client,
+            "record_screening",
+            review_id="r1",
+            reviewer="first",
+            decisions=[{"record_id": "openalex:W2", "decision": "include", "reason": "x"}],
+        )
+        retrieved = await _call(client, "retrieve_full_texts", review_id="r1")
+        status = await _call(client, "screening_status", review_id="r1")
+        report = await _call(client, "prisma_report", review_id="r1")
+    assert imported == {
+        "stage": "title_abstract",
+        "screened_in": "Rayyan",
+        "included": 1,
+        "excluded": 1,
+    }
+    assert refused == (
+        "Error executing tool record_screening: title_abstract screening was done outside "
+        "sysrev-search (Rayyan): its decisions cannot be added to here"
+    )
+    assert retrieved["full_texts"]["sought"] == 1
+    assert (status["included"], status["excluded"], status["undecided"]) == (1, 1, 0)
+    assert (
+        "Title and abstract screening was done outside sysrev-search (Rayyan, file "
+        "included.ris imported 2026-12-01)"
+    ) in report["markdown"]
+
+
+@pytest.mark.anyio
+async def test_importing_unknown_records_or_an_unreadable_file_is_a_tool_error(
+    tmp_path: Path,
+) -> None:
+    unknown = tmp_path / "unknown.ris"
+    unknown.write_text("TY  - JOUR\nTI  - A study the search never found\nER  -\n", "utf-8")
+    junk = tmp_path / "junk.txt"
+    junk.write_text("not an export", encoding="utf-8")
+    async with Client(_full_text_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        not_in_review = await _error(
+            client, "import_included", review_id="r1", path=str(unknown), screened_in="Rayyan"
+        )
+        unreadable = await _error(
+            client, "import_included", review_id="r1", path=str(junk), screened_in="Rayyan"
+        )
+    assert not_in_review == (
+        "Error executing tool import_included: 1 records of the file are not in the review: "
+        "'A study the search never found'. Import them with import_export and deduplicate "
+        "first, or remove them from the file"
+    )
+    assert unreadable.startswith("Error executing tool import_included: Unrecognised export")
+
+
+def test_direct_import_defaults_to_title_abstract_and_is_saved(tmp_path: Path) -> None:
+    def tools_on(folder: Path) -> mcp_server.ReviewTools:
+        return mcp_server.ReviewTools(
+            ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(folder)),
+            Sources({"pubmed": _pubmed, "openalex": _openalex}, _chaser, _suggest),
+            submit=_run_now,
+        )
+
+    tools = tools_on(tmp_path / "reviews")
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    tools.search_sources("r1")
+    kept = tmp_path / "included.ris"
+    kept.write_text(f"TY  - JOUR\nTI  - {TITLE}\nDO  - 10.1/a\nER  -\n", encoding="utf-8")
+    assert tools.import_included("r1", str(kept), "Zotero")["stage"] == "title_abstract"
+    review = tools_on(tmp_path / "reviews").store.get("r1")
+    assert review is not None
+    assert review.outside_screening["title_abstract"].included == ("pubmed:1",)

@@ -18,7 +18,14 @@ from sysrev_search.services.review import (
     SearchStatus,
     SourceSearch,
 )
-from sysrev_search.services.screening import Reviewer, Stage, draw_audit, record_decisions
+from sysrev_search.services.screening import (
+    IncludedFile,
+    Reviewer,
+    Stage,
+    draw_audit,
+    import_included,
+    record_decisions,
+)
 
 PROTOCOL = Protocol(
     title="HIIT in T2D",
@@ -365,3 +372,16 @@ def test_retrieval_counts_appear_once_full_texts_were_sought() -> None:
     after = build_report(review, TODAY, "1").screening
     assert after is not None
     assert (after.sought, after.not_retrieved) == (2, 1)
+
+
+def test_screening_imported_from_another_tool_is_reported_as_such() -> None:
+    review = _screened_review()
+    included_file = IncludedFile("Rayyan", "included.ris", [Record("x", "db:0", "t")])
+    import_included(review, Stage.TITLE_ABSTRACT, included_file, lambda: DAY2)
+    counts = build_report(review, TODAY, "1").screening
+    assert counts is not None
+    assert (counts.screened, counts.excluded, counts.awaiting) == (4, 3, 0)
+    assert counts.outside == (
+        ("title and abstract", "Rayyan, file included.ris imported 2026-11-02"),
+    )
+    assert counts.excluded_full_text == ()

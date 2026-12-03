@@ -148,6 +148,16 @@ class FullTextInfo:
     reason: str | None = None  # why it was not retrieved
 
 
+@dataclass(frozen=True)
+class OutsideScreening:
+    """A stage screened in another tool: only its list of included records is known."""
+
+    tool: str  # e.g. "Rayyan"
+    filename: str  # the export of the included records that was imported
+    included: tuple[str, ...]  # record keys, in screening order
+    imported_at: datetime
+
+
 @dataclass
 class ScreeningRun:
     """How an automated screening pass was run, for the methods section."""
@@ -182,6 +192,7 @@ class Review:
     screening_criteria: dict[str, str] = field(default_factory=dict)  # stage -> criteria
     screening_runs: dict[str, dict[str, ScreeningRun]] = field(default_factory=dict)
     full_texts: dict[str, FullTextInfo] = field(default_factory=dict)  # record key -> outcome
+    outside_screening: dict[str, OutsideScreening] = field(default_factory=dict)  # by stage
     # Data charting of the included studies (see services.extraction)
     extraction_form: tuple[FormField, ...] = ()
     extractions: dict[str, dict[str, FieldValue]] = field(default_factory=dict)  # key -> field

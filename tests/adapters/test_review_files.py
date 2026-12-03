@@ -16,6 +16,7 @@ from sysrev_search.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,
+    OutsideScreening,
     Review,
     ReviewSummary,
     ScreeningDecision,
@@ -102,6 +103,9 @@ def _review(review_id: str = "abc123def456") -> Review:
                     api_equivalent_usd=1.25,
                 )
             }
+        },
+        outside_screening={
+            "full_text": OutsideScreening("Rayyan", "included.ris", ("openalex:W1",), DAY)
         },
         extraction_form=(
             FormField("technique", "Protection technique", ("masking", "redaction"), True),
@@ -231,6 +235,7 @@ def test_review_saved_before_screening_existed_loads_with_none(tmp_path: Path) -
         del data[name]
     for name in ("extraction_form", "extractions", "verifications", "extraction_runs"):
         del data[name]
+    del data["outside_screening"]
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = files.load("r1")
     assert loaded is not None
@@ -238,6 +243,7 @@ def test_review_saved_before_screening_existed_loads_with_none(tmp_path: Path) -
     assert (loaded.screening_criteria, loaded.screening_runs, loaded.full_texts) == ({}, {}, {})
     assert (loaded.extraction_form, loaded.extractions) == ((), {})
     assert (loaded.verifications, loaded.extraction_runs) == ({}, {})
+    assert loaded.outside_screening == {}
 
 
 def test_screening_pass_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Path) -> None:

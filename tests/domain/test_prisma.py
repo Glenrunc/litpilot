@@ -636,3 +636,43 @@ def test_selection_text_with_retrieval_counts() -> None:
     assert text.endswith(
         "[to complete]: who screened (people, or model and prompt for each pass).\n"
     )
+
+
+def test_markdown_selection_for_a_stage_screened_in_another_tool() -> None:
+    counts = dataclasses.replace(
+        SCREENED,
+        agreement_title_abstract=Agreement(0, 0, None, ()),
+        excluded_full_text=(),
+        audit=None,
+        outside=(("title and abstract", "Rayyan, file included.ris imported 2026-12-03"),),
+    )
+    text = to_markdown(_report(screening=counts))
+    assert (
+        "**Screening.** Title and abstract screening was done outside sysrev-search "
+        "(Rayyan, file included.ris imported 2026-12-03): only the included records were "
+        "imported, so its exclusion reasons and agreement are not known. Full text was "
+        "screened in two independent passes, and a third pass settled their disagreements. "
+        "Title and abstract: 200 records screened, 150 excluded, 21 awaiting screening; "
+        "agreement between the passes not known (screened outside sysrev-search). Full text: "
+        "50 reports assessed, 30 excluded; agreement 47/50 (94%), Cohen's kappa 0.80."
+    ) in text
+
+
+def test_markdown_selection_when_both_stages_were_screened_elsewhere() -> None:
+    counts = dataclasses.replace(
+        SCREENED,
+        audit=None,
+        outside=(
+            ("title and abstract", "Rayyan, file a.ris"),
+            ("full text", "Covidence, file b.ris"),
+        ),
+    )
+    text = to_markdown(_report(screening=counts))
+    assert "two independent passes" not in text
+    assert (
+        "imported, so its exclusion reasons and agreement are not known. Full text screening "
+        "was done outside sysrev-search (Covidence, file b.ris): only the included records "
+        "were imported, so its exclusion reasons and agreement are not known. Title and "
+        "abstract:"
+    ) in text
+    assert "; agreement not known (screened outside sysrev-search). Studies included" in text

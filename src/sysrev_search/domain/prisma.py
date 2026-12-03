@@ -71,6 +71,8 @@ class ScreeningCounts:
     passes: tuple[PassMethod, ...] = ()  # automated passes, if any
     sought: int | None = None  # full texts sought by sysrev-search (None: not through it)
     not_retrieved: int | None = None
+    # Stages screened in another tool, whose included list was imported: (stage, how)
+    outside: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -271,6 +273,37 @@ def _agreement_text(agreement: Agreement) -> str:
     return f"{agreement.agreed}/{agreement.compared}{share}, Cohen's kappa {kappa}"
 
 
+_STAGES = ("title and abstract", "full text")
+_OUTSIDE_AGREEMENT = "not known (screened outside sysrev-search)"
+
+
+def _how_screened(s: ScreeningCounts) -> str:
+    if not s.outside:
+        return (
+            "Records were screened in two independent passes, on title and abstract then on "
+            "full text, and a third pass settled their disagreements. "
+        )
+    outside = dict(s.outside)
+    text = "".join(
+        f"{stage.capitalize()} screening was done outside sysrev-search ({outside[stage]}): "
+        "only the included records were imported, so its exclusion reasons and agreement "
+        "are not known. "
+        for stage in _STAGES
+        if stage in outside
+    )
+    here = [stage for stage in _STAGES if stage not in outside]
+    if here:
+        text += (
+            f"{here[0].capitalize()} was screened in two independent passes, and a third "
+            "pass settled their disagreements. "
+        )
+    return text
+
+
+def _stage_agreement(s: ScreeningCounts, stage: str, agreement: Agreement) -> str:
+    return _OUTSIDE_AGREEMENT if stage in dict(s.outside) else _agreement_text(agreement)
+
+
 def _selection_text(s: ScreeningCounts) -> str:
     reasons = "; ".join(f"{reason}: {n}" for reason, n in s.excluded_full_text)
     excluded_full_text = s.assessed - s.included
@@ -282,11 +315,11 @@ def _selection_text(s: ScreeningCounts) -> str:
         if s.audit is not None
         else ""
     )
+    agreement_ta = _stage_agreement(s, _STAGES[0], s.agreement_title_abstract)
     return (
-        "Records were screened in two independent passes, on title and abstract then on "
-        "full text, and a third pass settled their disagreements. Title and abstract: "
+        f"{_how_screened(s)}Title and abstract: "
         f"{s.screened} records screened, {s.excluded} excluded, {s.awaiting} awaiting "
-        f"screening; agreement between the passes {_agreement_text(s.agreement_title_abstract)}. "
+        f"screening; agreement between the passes {agreement_ta}. "
         "Full text: "
         + (
             f"{s.sought} reports sought, {s.not_retrieved} not retrieved, "
@@ -295,7 +328,7 @@ def _selection_text(s: ScreeningCounts) -> str:
         )
         + f"{s.assessed} reports assessed, {excluded_full_text} excluded"
         + (f" ({reasons})" if reasons else "")
-        + f"; agreement {_agreement_text(s.agreement_full_text)}. "
+        + f"; agreement {_stage_agreement(s, _STAGES[1], s.agreement_full_text)}. "
         f"Studies included: {s.included}.{audit} "
         f"{_who_screened(s.passes, retrieval_known=s.sought is not None)}"
     )
