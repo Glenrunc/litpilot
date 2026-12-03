@@ -387,3 +387,20 @@ def test_a_single_term_too_long_for_one_request_is_refused() -> None:
     concept = Concept(element="Population", label="p", free_text=("x" * 4000,))
     with pytest.raises(ValueError, match=r"^An arXiv search term is too long for one request$"):
         build_arxiv(_protocol(Limits(), concept))
+
+
+def test_query_of_exactly_the_budget_is_sent_whole_and_one_byte_more_is_split() -> None:
+    # Encoded: 52 bytes of syntax plus each term twice (ti: and abs:): 52 + 2 * 1874 = 3800.
+    at_limit = Concept(element="Population", label="p", free_text=("x" * 937, "y" * 937))
+    over = Concept(element="Population", label="p", free_text=("x" * 937, "y" * 938))
+    assert len(build_arxiv(_protocol(Limits(), at_limit)).parts) == 1
+    assert len(build_arxiv(_protocol(Limits(), over)).parts) == 2
+
+
+def test_query_split_in_two_is_noted() -> None:
+    query = build_arxiv(_long_protocol(34, 1))
+    assert len(query.parts) == 2
+    assert (
+        "Query split into 2 requests to stay under the arXiv URL length limit; their results "
+        "are merged"
+    ) in query.notes

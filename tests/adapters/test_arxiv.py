@@ -189,7 +189,12 @@ def test_split_query_sends_each_part_and_merges_without_duplicates() -> None:
     result = search_arxiv(query, client, _throttle())
     assert [r.url.params["search_query"] for r in seen] == ["part one", "part two"]
     assert [r.source_id for r in result.records] == ["2101.00001", "2101.00002", "2101.00003"]
-    assert (result.total, result.query, result.notes) == (3, "part one\npart two", ("a note",))
+    assert (result.source, result.total, result.query, result.notes) == (
+        "arxiv",
+        3,
+        "part one\npart two",
+        ("a note",),
+    )
 
 
 def test_each_part_is_held_to_the_result_limit() -> None:
