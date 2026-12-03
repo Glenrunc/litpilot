@@ -188,7 +188,8 @@ class Review:
     chase: CitationSearch | None = None
     # stage -> reviewer -> record key -> decision (see services.screening)
     screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(default_factory=dict)
-    audit: dict[str, list[str]] = field(default_factory=dict)  # stage -> sampled record keys
+    # stage -> audit rounds, each the record keys drawn for it (round 1 first)
+    audit: dict[str, list[list[str]]] = field(default_factory=dict)
     screening_criteria: dict[str, str] = field(default_factory=dict)  # stage -> criteria
     screening_runs: dict[str, dict[str, ScreeningRun]] = field(default_factory=dict)
     full_texts: dict[str, FullTextInfo] = field(default_factory=dict)  # record key -> outcome

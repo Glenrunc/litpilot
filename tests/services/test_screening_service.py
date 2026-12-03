@@ -7,7 +7,7 @@ import pytest
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
-from litpilot.domain.screening import Verdict
+from litpilot.domain.screening import Verdict, audit_sample
 from litpilot.domain.screening_prompt import SYSTEM_PROMPT
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
@@ -28,6 +28,7 @@ from litpilot.services.screening import (
     included,
     pass_decisions,
     pending,
+    record_audit,
     record_decisions,
     screening_status,
 )
@@ -173,10 +174,10 @@ def test_audit_samples_decided_records_and_measures_human_agreement() -> None:
     _decide(review, FIRST, verdicts)
     _decide(review, SECOND, verdicts)
     sample = _keys(draw_audit(review, TA, 3))
-    assert review.audit["title_abstract"] == sample
+    assert review.audit["title_abstract"] == [sample]  # round 1
     assert len(sample) == 3
     assert set(sample) <= set(verdicts)  # db:6 has no final verdict yet
-    assert _keys(draw_audit(review, TA, 3)) == sample  # reproducible for one review and stage
+    assert _keys(draw_audit(review, TA, 3, audit_round=1)) == sample  # drawn once, kept
     assert sorted(_keys(pending(review, TA, HUMAN))) == sorted(sample)
     outside = next(k for k in verdicts if k not in sample)
     with pytest.raises(ScreeningError, match=rf"^'{outside}' is not in the audit sample"):
@@ -193,6 +194,172 @@ def test_human_pass_needs_an_audit_sample_and_audit_needs_final_verdicts() -> No
         pending(review, TA, HUMAN)
     with pytest.raises(ScreeningError, match=r"^No record has a final verdict yet"):
         draw_audit(review, TA, 10)
+
+
+def _agreed_on_all(count: int) -> tuple[Review, dict[str, Verdict]]:
+    """A review whose two passes agree on every record: db:1-db:3 included, the rest out."""
+    review = _review(count)
+    verdicts = {f"db:{n}": IN if n <= 3 else OUT for n in range(1, count + 1)}
+    _decide(review, FIRST, verdicts)
+    _decide(review, SECOND, verdicts)
+    return review, verdicts
+
+
+def _flip(verdict: Verdict) -> Verdict:
+    return OUT if verdict == IN else IN
+
+
+def test_round_1_is_the_sample_drawn_before_rounds_existed() -> None:
+    review, verdicts = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 4))
+    assert first == audit_sample(verdicts, 4, seed="r1:title_abstract")
+
+
+def test_a_new_audit_round_shares_no_record_with_earlier_rounds() -> None:
+    review, verdicts = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 4))
+    second = _keys(draw_audit(review, TA, 4))
+    third = _keys(draw_audit(review, TA, 4))
+    assert (len(second), len(third)) == (4, 4)
+    assert not set(first) & set(second)
+    assert not (set(first) | set(second)) & set(third)
+    assert set(first) | set(second) | set(third) == set(verdicts)  # all 12, none twice
+    assert review.audit["title_abstract"] == [first, second, third]
+    # Round 2 is a reproducible draw among the records of no earlier round.
+    rest = [k for k in verdicts if k not in first]
+    assert second == audit_sample(rest, 4, seed="r1:title_abstract:round 2")
+
+
+def test_drawing_a_round_again_gives_the_same_records_and_changes_nothing() -> None:
+    review, _ = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 4))
+    second = _keys(draw_audit(review, TA, 4))
+    assert _keys(draw_audit(review, TA, 4, audit_round=2)) == second
+    assert _keys(draw_audit(review, TA, 4, audit_round=1)) == first
+    assert review.audit["title_abstract"] == [first, second]
+    # Another copy of the review draws the same round 2.
+    again, _ = _agreed_on_all(12)
+    draw_audit(again, TA, 4)
+    assert _keys(draw_audit(again, TA, 4, audit_round=2)) == second
+
+
+def test_round_1_is_unchanged_after_round_2_is_drawn() -> None:
+    review, _ = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 4))
+    draw_audit(review, TA, 4)
+    assert review.audit["title_abstract"][0] == first
+
+
+def test_human_agreement_is_measured_per_round() -> None:
+    review, verdicts = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 4))
+    _decide(review, HUMAN, {k: verdicts[k] for k in first})  # agrees on all 4
+    second = _keys(draw_audit(review, TA, 4))
+    _decide(review, HUMAN, {k: _flip(verdicts[k]) for k in second[:3]})  # 3 of 4, all wrong
+    rounds = screening_status(review, TA).audit_rounds
+    assert [r.sample for r in rounds] == [4, 4]
+    assert [(r.agreement.compared, r.agreement.agreed) for r in rounds] == [(4, 4), (3, 0)]
+    # Listed in screening order, not in the order drawn.
+    assert rounds[1].agreement.disagreements == tuple(k for k in verdicts if k in second[:3])
+    assert screening_status(review, TA).human == rounds[0].agreement
+
+
+def test_human_decisions_of_round_2_do_not_change_round_1() -> None:
+    review, verdicts = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 6))
+    _decide(review, HUMAN, {k: verdicts[k] for k in first[:5]})
+    _decide(review, HUMAN, {first[5]: _flip(verdicts[first[5]])})
+    before = screening_status(review, TA).human
+    second = _keys(draw_audit(review, TA, 6))
+    _decide(review, HUMAN, {k: _flip(verdicts[k]) for k in second})
+    status = screening_status(review, TA)
+    assert before is not None
+    assert (before.compared, before.agreed) == (6, 5)
+    assert status.human == before
+    assert status.audit_rounds[0].agreement == before
+    assert (status.audit_rounds[1].agreement.compared, status.audit_rounds[1].agreement.agreed) == (
+        6,
+        0,
+    )
+
+
+def test_no_human_decision_yet_leaves_human_empty_and_rounds_at_zero() -> None:
+    review, _ = _agreed_on_all(12)
+    draw_audit(review, TA, 4)
+    status = screening_status(review, TA)
+    assert status.human is None
+    assert [(r.sample, r.agreement.compared) for r in status.audit_rounds] == [(4, 0)]
+    assert screening_status(_review(2), TA).audit_rounds == ()
+
+
+def test_the_human_gets_and_decides_the_latest_round_unless_told_another() -> None:
+    review, verdicts = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 4))
+    second = _keys(draw_audit(review, TA, 4))
+    assert _keys(pending(review, TA, HUMAN)) == [k for k in verdicts if k in second]
+    assert _keys(pending(review, TA, HUMAN, audit_round=1)) == [k for k in verdicts if k in first]
+    with pytest.raises(
+        ScreeningError, match=rf"^'{first[0]}' is not in the audit sample \(round 2\)$"
+    ):
+        _decide(review, HUMAN, {first[0]: IN})
+    record_audit(review, TA, 1, [(first[0], IN, "  human on round 1  ")], now=lambda: NOON)
+    assert review.screening["title_abstract"]["human"][first[0]].reason == "human on round 1"
+    assert _keys(pending(review, TA, HUMAN, audit_round=1)) == [
+        k for k in verdicts if k in first[1:]
+    ]
+    assert len(pending(review, TA, HUMAN)) == 4  # round 2 untouched
+    with pytest.raises(
+        ScreeningError, match=rf"^'{second[0]}' is not in the audit sample \(round 1\)$"
+    ):
+        record_audit(review, TA, 1, [(second[0], IN, "r")], now=lambda: NOON)
+
+
+def test_record_audit_refuses_an_unknown_record_and_an_empty_reason() -> None:
+    review, _ = _agreed_on_all(12)
+    first = _keys(draw_audit(review, TA, 4))
+    with pytest.raises(ScreeningError, match=r"^Unknown record 'x:1' for title_abstract$"):
+        record_audit(review, TA, 1, [("x:1", IN, "r")], now=lambda: NOON)
+    with pytest.raises(ScreeningError, match=r"^Give a reason for every decision$"):
+        record_audit(review, TA, 1, [(first[0], IN, " ")], now=lambda: NOON)
+    assert "human" not in review.screening["title_abstract"]
+
+
+@pytest.mark.parametrize("audit_round", [0, 3])
+def test_an_audit_round_that_was_not_drawn_is_refused(audit_round: int) -> None:
+    review, _ = _agreed_on_all(12)
+    draw_audit(review, TA, 4)
+    draw_audit(review, TA, 4)
+    message = rf"^No audit round {audit_round}: rounds 1 to 2 were drawn$"
+    with pytest.raises(ScreeningError, match=message):
+        pending(review, TA, HUMAN, audit_round=audit_round)
+    with pytest.raises(ScreeningError, match=message):
+        record_audit(review, TA, audit_round, [("db:1", IN, "r")], now=lambda: NOON)
+
+
+@pytest.mark.parametrize("audit_round", [0, 3])
+def test_only_the_next_round_can_be_drawn(audit_round: int) -> None:
+    review, _ = _agreed_on_all(12)
+    draw_audit(review, TA, 4)
+    with pytest.raises(
+        ScreeningError, match=rf"^Audit round {audit_round} cannot be drawn: the next round is 2$"
+    ):
+        draw_audit(review, TA, 4, audit_round=audit_round)
+    assert len(review.audit["title_abstract"]) == 1
+
+
+def test_a_new_round_is_refused_when_too_few_unaudited_records_remain() -> None:
+    review, _ = _agreed_on_all(6)
+    first = _keys(draw_audit(review, TA, 4))
+    with pytest.raises(
+        ScreeningError,
+        match=r"^Audit round 2 needs 3 records, but only 2 with a final verdict are in no "
+        r"earlier round$",
+    ):
+        draw_audit(review, TA, 3)
+    assert review.audit["title_abstract"] == [first]
+    assert len(draw_audit(review, TA, 2)) == 2  # exactly what remains
+    with pytest.raises(ScreeningError, match=r"^Audit round 3 needs 1 records, but only 0 "):
+        draw_audit(review, TA, 1)
 
 
 def test_pass_decisions_on_a_record_for_the_resolver() -> None:

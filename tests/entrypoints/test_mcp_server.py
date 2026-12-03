@@ -1009,6 +1009,92 @@ async def test_double_pass_screening_with_resolver_audit_and_export(tmp_path: Pa
     assert "TI  - " + TITLE in (tmp_path / "included.ris").read_text()
 
 
+async def _human(client: Client, key: str, verdict: str, **extra: object) -> dict[str, Any]:
+    entry = {"record_id": key, "decision": verdict, "reason": f"human on {key}"}
+    return await _call(
+        client, "record_screening", review_id="r1", reviewer="human", decisions=[entry], **extra
+    )
+
+
+@pytest.mark.anyio
+async def test_audit_rounds_are_drawn_decided_and_measured_apart() -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        round_1 = await _call(client, "screening_audit", review_id="r1", size=1)
+        [first] = [r["record_id"] for r in round_1["records"]]
+        await _human(client, first, "include")
+        round_2 = await _call(client, "screening_audit", review_id="r1", size=1)
+        [second] = [r["record_id"] for r in round_2["records"]]
+        batch_2 = await _call(client, "screening_batch", review_id="r1", reviewer="human")
+        await _human(client, second, "exclude")
+        again = await _call(client, "screening_audit", review_id="r1", size=1, round=1)
+        batch_1 = await _call(client, "screening_batch", review_id="r1", reviewer="human", round=1)
+        await _human(client, first, "include", round=1)
+        status = await _call(client, "screening_status", review_id="r1")
+        too_few = await _error(client, "screening_audit", review_id="r1", size=1)
+        not_human = await _error(
+            client,
+            "record_screening",
+            review_id="r1",
+            reviewer="first",
+            decisions=[{"record_id": first, "decision": "include", "reason": "r"}],
+            round=1,
+        )
+        batch_not_human = await _error(
+            client, "screening_batch", review_id="r1", reviewer="first", round=1
+        )
+        wrong_round = await _error(
+            client, "screening_batch", review_id="r1", reviewer="human", round=3
+        )
+    assert (round_1["round"], round_1["sample_size"]) == (1, 1)
+    assert (round_2["round"], round_2["sample_size"]) == (2, 1)
+    assert {first, second} == {"pubmed:1", "openalex:W2"}
+    assert [r["record_id"] for r in batch_2["records"]] == [second]
+    assert all("decisions" not in r for r in batch_2["records"])
+    assert again == round_1
+    assert (batch_1["remaining"], batch_1["records"]) == (0, [])
+    assert status["human"] == {
+        "compared": 1,
+        "agreed": 1,
+        "percent": 100.0,
+        "kappa": None,
+        "disagreements": [],
+    }
+    assert status["human_rounds"] == [
+        {
+            "round": 1,
+            "sample_size": 1,
+            "compared": 1,
+            "agreed": 1,
+            "percent": 100.0,
+            "kappa": None,
+            "disagreements": [],
+        },
+        {
+            "round": 2,
+            "sample_size": 1,
+            "compared": 1,
+            "agreed": 0,
+            "percent": 0.0,
+            "kappa": 0.0,
+            "disagreements": [second],
+        },
+    ]
+    assert too_few == (
+        "Error executing tool screening_audit: Audit round 3 needs 1 records, but only 0 with "
+        "a final verdict are in no earlier round"
+    )
+    only_human = 'round is only for reviewer="human"'
+    assert not_human == f"Error executing tool record_screening: {only_human}"
+    assert batch_not_human == f"Error executing tool screening_batch: {only_human}"
+    assert wrong_round == (
+        "Error executing tool screening_batch: No audit round 3: rounds 1 to 2 were drawn"
+    )
+
+
 @pytest.mark.anyio
 async def test_screening_errors_are_tool_errors() -> None:
     async with Client(_server()) as client:
@@ -1103,6 +1189,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         "excluded": 0,
         "undecided": 2,
         "human": None,
+        "human_rounds": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
         "runs": {},
     }

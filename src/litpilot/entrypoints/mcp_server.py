@@ -78,6 +78,7 @@ from litpilot.services.screening import (
     included,
     pass_decisions,
     pending,
+    record_audit,
     record_decisions,
     screening_status,
 )
@@ -108,7 +109,8 @@ Steps:
    criteria verbatim; each batch is judged by a fresh isolated model session, so the
    passes cannot see each other. By hand or by subagents: loop screening_batch ->
    record_screening for each reviewer, in separate contexts. screening_status gives
-   Cohen's kappa, and screening_audit draws a sample for a human (reviewer="human").
+   Cohen's kappa, and screening_audit draws a sample for a human (reviewer="human");
+   calling it again draws a new round of other records.
    Then retrieve_full_texts and repeat with stage="full_text"; export_records with
    which="included_full_text" gives the included studies.
 6. chase_citations from the included studies; its new records join title/abstract
@@ -201,6 +203,11 @@ def _screening_record(merged: MergedRecord) -> dict[str, Any]:
         "doi": r.doi,
         "sources": list(merged.sources),
     }
+
+
+def _check_round(reviewer: str, audit_round: int | None) -> None:
+    if audit_round is not None and reviewer != "human":
+        raise ToolError('round is only for reviewer="human"')
 
 
 def _agreement(agreement: Agreement) -> dict[str, Any]:
@@ -482,19 +489,22 @@ class ReviewTools:
         reviewer: Literal["first", "second", "resolver", "human"],
         stage: Literal["title_abstract", "full_text"] = "title_abstract",
         size: int = 20,
+        round: int | None = None,
     ) -> dict[str, Any]:
         """Next records (at most size, up to 100) the reviewer has not decided yet.
 
         first and second are independent passes: each sees the records only, never the
         other pass's decisions. resolver gets only the records they disagree on, with both
-        decisions and reasons. human gets the audit sample, without any decision. Judge
+        decisions and reasons. human gets the latest audit round's sample (or that of
+        round), without any decision. Judge
         each record against the protocol's eligibility criteria, then call
         record_screening. full_text covers the records included on title and abstract:
         read their full text (DOI or arXiv) before deciding.
         """
         review = self._review(review_id)
+        _check_round(reviewer, round)
         try:
-            todo = pending(review, Stage(stage), Reviewer(reviewer))
+            todo = pending(review, Stage(stage), Reviewer(reviewer), round)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
         shown = todo[: max(1, min(size, 100))]
@@ -515,15 +525,22 @@ class ReviewTools:
         reviewer: Literal["first", "second", "resolver", "human"],
         decisions: list[ScreeningInput],
         stage: Literal["title_abstract", "full_text"] = "title_abstract",
+        round: int | None = None,
     ) -> dict[str, Any]:
         """Record the reviewer's include/exclude decisions, each with its reason written as
         "Category: detail" (e.g. "Wrong population: students, not developers"); the PRISMA
         flow diagram counts exclusions per category, so reuse the same categories. A record
-        decided again keeps the latest decision. Returns the stage's screening status."""
+        decided again keeps the latest decision. The human's decisions go to the latest
+        audit round, or to round to correct an earlier one. Returns the stage's screening
+        status."""
         review = self._review(review_id)
+        _check_round(reviewer, round)
         entries = [(d["record_id"], Verdict(d["decision"]), d["reason"]) for d in decisions]
         try:
-            record_decisions(review, Stage(stage), Reviewer(reviewer), entries, self.now)
+            if round is None:
+                record_decisions(review, Stage(stage), Reviewer(reviewer), entries, self.now)
+            else:
+                record_audit(review, Stage(stage), round, entries, self.now)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
         self.store.save(review)
@@ -534,7 +551,8 @@ class ReviewTools:
     ) -> dict[str, Any]:
         """Progress of each pass, agreement and Cohen's kappa between the first and second
         passes, unresolved disagreements, final include/exclude counts, and the human
-        audit's agreement with the final verdicts."""
+        audit's agreement with the final verdicts for each round (human_rounds; human is
+        round 1)."""
         review = self._review(review_id)
         status = screening_status(review, Stage(stage))
         return {
@@ -547,6 +565,10 @@ class ReviewTools:
             "excluded": status.excluded,
             "undecided": status.undecided,
             "human": _agreement(status.human) if status.human else None,
+            "human_rounds": [
+                {"round": n, "sample_size": r.sample, **_agreement(r.agreement)}
+                for n, r in enumerate(status.audit_rounds, start=1)
+            ],
             "full_texts": full_text_counts(review)._asdict(),
             "runs": {
                 reviewer: _run_summary(run)
@@ -755,18 +777,21 @@ class ReviewTools:
         review_id: str,
         stage: Literal["title_abstract", "full_text"] = "title_abstract",
         size: int = 50,
+        round: int | None = None,
     ) -> dict[str, Any]:
-        """Draw a reproducible random sample of records with a final verdict for a human
-        audit (replacing any earlier sample of the stage). Show them to the user without
-        the decisions, then record theirs with reviewer="human"."""
+        """Draw the next round of a human audit: a reproducible random sample of size
+        records with a final verdict, none of them in an earlier round (earlier rounds are
+        kept). round gives back a round already drawn, unchanged. Show the records to the
+        user without the decisions, then record theirs with reviewer="human"."""
         review = self._review(review_id)
         try:
-            sample = draw_audit(review, Stage(stage), size)
+            sample = draw_audit(review, Stage(stage), size, round)
         except (ScreeningError, ValueError) as exc:
             raise ToolError(str(exc)) from exc
         self.store.save(review)
+        number = round or len(review.audit[stage])
         records = [_screening_record(m) for m in sample]
-        return {"stage": stage, "sample_size": len(sample), "records": records}
+        return {"stage": stage, "round": number, "sample_size": len(sample), "records": records}
 
     def chase_citations(
         self,

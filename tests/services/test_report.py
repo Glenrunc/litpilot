@@ -293,7 +293,7 @@ def test_screening_counts_appear_once_a_pass_has_started() -> None:
         included=1,
         agreement_title_abstract=Agreement(3, 3, 1.0, ()),
         agreement_full_text=Agreement(2, 2, 1.0, ()),
-        audit=None,
+        audits=(),
     )
 
 
@@ -307,8 +307,22 @@ def test_screening_counts_include_the_human_audit() -> None:
     _decide(review, Stage.TITLE_ABSTRACT, Reviewer.HUMAN, flipped)
     counts = build_report(review, TODAY, "1").screening
     assert counts is not None
-    assert counts.audit is not None
-    assert (counts.audit.compared, counts.audit.agreed) == (2, 0)
+    assert [(a.compared, a.agreed) for a in counts.audits] == [(2, 0)]
+
+
+def test_screening_counts_list_each_audit_round_with_decisions() -> None:
+    review = _screened_review()
+    verdicts = {"db:0": "include", "db:1": "exclude", "db:2": "exclude", "db:3": "exclude"}
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.FIRST, verdicts)
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.SECOND, verdicts)
+    first = [m.members[0] for m in draw_audit(review, Stage.TITLE_ABSTRACT, 2)]
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.HUMAN, {k: verdicts[k] for k in first})
+    second = [m.members[0] for m in draw_audit(review, Stage.TITLE_ABSTRACT, 1)]
+    _decide(review, Stage.TITLE_ABSTRACT, Reviewer.HUMAN, {k: verdicts[k] for k in second})
+    draw_audit(review, Stage.TITLE_ABSTRACT, 1)  # round 3: drawn, not yet decided
+    counts = build_report(review, TODAY, "1").screening
+    assert counts is not None
+    assert [(a.compared, a.agreed) for a in counts.audits] == [(2, 2), (1, 1)]
 
 
 def test_automated_passes_are_named_in_the_report() -> None:

@@ -244,6 +244,13 @@ def _chase(data: dict[str, Any] | None) -> CitationSearch | None:
     )
 
 
+def _rounds(saved: list[Any]) -> list[list[str]]:
+    """Audit rounds of a stage; a file saved before rounds existed holds one flat sample."""
+    if saved and isinstance(saved[0], str):
+        return [saved]
+    return saved
+
+
 def _from_dict(data: dict[str, Any]) -> Review:
     return Review(
         id=data["id"],
@@ -262,7 +269,7 @@ def _from_dict(data: dict[str, Any]) -> Review:
         imported_records=list(_records(data["imported_records"])),
         chase=_chase(data["chase"]),
         screening=_screening(data.get("screening", {})),  # absent before screening existed
-        audit=data.get("audit", {}),
+        audit={stage: _rounds(keys) for stage, keys in data.get("audit", {}).items()},
         screening_criteria=data.get("screening_criteria", {}),
         screening_runs={
             stage: {reviewer: _run(run) for reviewer, run in runs.items()}

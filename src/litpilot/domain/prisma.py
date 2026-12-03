@@ -67,7 +67,7 @@ class ScreeningCounts:
     included: int  # studies included after full text
     agreement_title_abstract: Agreement
     agreement_full_text: Agreement
-    audit: Agreement | None  # human audit of title/abstract verdicts, once begun
+    audits: tuple[Agreement, ...]  # human audit rounds of title/abstract verdicts, begun
     passes: tuple[PassMethod, ...] = ()  # automated passes, if any
     sought: int | None = None  # full texts sought by litpilot (None: not through it)
     not_retrieved: int | None = None
@@ -304,17 +304,25 @@ def _stage_agreement(s: ScreeningCounts, stage: str, agreement: Agreement) -> st
     return _OUTSIDE_AGREEMENT if stage in dict(s.outside) else _agreement_text(agreement)
 
 
+def _audit_text(a: Agreement) -> str:
+    return (
+        f"{a.agreed}/{a.compared} decisions agreed with the final verdicts"
+        + (f" ({a.percent:.0f}%)" if a.percent is not None else "")
+        + (f", Cohen's kappa {a.kappa:.2f}" if a.kappa is not None else "")
+    )
+
+
 def _selection_text(s: ScreeningCounts) -> str:
     reasons = "; ".join(f"{reason}: {n}" for reason, n in s.excluded_full_text)
     excluded_full_text = s.assessed - s.included
-    audit = (
-        f" Human audit of a random sample: {s.audit.agreed}/{s.audit.compared} decisions "
-        f"agreed with the final verdicts"
-        + (f" ({s.audit.percent:.0f}%)" if s.audit.percent is not None else "")
-        + (f", Cohen's kappa {s.audit.kappa:.2f}." if s.audit.kappa is not None else ".")
-        if s.audit is not None
-        else ""
-    )
+    rounds = [_audit_text(a) for a in s.audits]
+    if len(rounds) == 1:
+        audit = f" Human audit of a random sample: {rounds[0]}."
+    elif rounds:
+        listed = "; ".join(f"round {n}, {text}" for n, text in enumerate(rounds, start=1))
+        audit = f" Human audit of random samples in {len(rounds)} rounds: {listed}."
+    else:
+        audit = ""
     agreement_ta = _stage_agreement(s, _STAGES[0], s.agreement_title_abstract)
     return (
         f"{_how_screened(s)}Title and abstract: "

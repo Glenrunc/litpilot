@@ -140,7 +140,7 @@ def _screening(review: Review) -> ScreeningCounts | None:
         included=full_text.included,
         agreement_title_abstract=title_abstract.agreement,
         agreement_full_text=full_text.agreement,
-        audit=title_abstract.human,
+        audits=tuple(r.agreement for r in title_abstract.audit_rounds if r.agreement.compared),
         sought=counts.sought if review.full_texts else None,
         not_retrieved=counts.not_retrieved if review.full_texts else None,
         passes=tuple(

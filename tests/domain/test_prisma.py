@@ -344,7 +344,7 @@ SCREENED = ScreeningCounts(
     included=20,
     agreement_title_abstract=Agreement(200, 180, 0.7234, ()),
     agreement_full_text=Agreement(50, 47, 0.8, ()),
-    audit=Agreement(50, 48, 0.9, ()),
+    audits=(Agreement(50, 48, 0.9, ()),),
 )
 
 
@@ -422,7 +422,7 @@ def test_markdown_selection_with_undefined_kappa_and_no_audit() -> None:
         SCREENED,
         agreement_title_abstract=Agreement(3, 3, None, ()),
         agreement_full_text=Agreement(0, 0, None, ()),
-        audit=None,
+        audits=(),
         excluded_full_text=(),
     )
     text = to_markdown(_report(screening=counts))
@@ -443,7 +443,7 @@ def test_flow_svg_screening_layout_computed_by_hand() -> None:
         included=1,
         agreement_title_abstract=Agreement(3, 3, 1.0, ()),
         agreement_full_text=Agreement(2, 2, 1.0, ()),
-        audit=None,
+        audits=(),
     )
     report = _report(
         citations=None,
@@ -497,9 +497,9 @@ def test_selection_section_is_appended_after_the_search_report() -> None:
 
 
 def test_selection_text_without_audit_and_with_an_empty_audit() -> None:
-    no_audit = to_markdown(_report(screening=dataclasses.replace(SCREENED, audit=None)))
+    no_audit = to_markdown(_report(screening=dataclasses.replace(SCREENED, audits=())))
     assert "Studies included: 20. [to complete]: who screened" in no_audit
-    empty = dataclasses.replace(SCREENED, audit=Agreement(0, 0, None, ()))
+    empty = dataclasses.replace(SCREENED, audits=(Agreement(0, 0, None, ()),))
     text = to_markdown(_report(screening=empty))
     assert "Studies included: 20. Human audit of a random sample: 0/0 decisions agreed" in text
     assert "agreed with the final verdicts. [to complete]" in text
@@ -589,7 +589,7 @@ def test_flow_svg_retrieval_row_computed_by_hand() -> None:
         included=1,
         agreement_title_abstract=Agreement(3, 3, 1.0, ()),
         agreement_full_text=Agreement(2, 2, 1.0, ()),
-        audit=None,
+        audits=(),
         sought=2,
         not_retrieved=0,
     )
@@ -643,7 +643,7 @@ def test_markdown_selection_for_a_stage_screened_in_another_tool() -> None:
         SCREENED,
         agreement_title_abstract=Agreement(0, 0, None, ()),
         excluded_full_text=(),
-        audit=None,
+        audits=(),
         outside=(("title and abstract", "Rayyan, file included.ris imported 2026-12-03"),),
     )
     text = to_markdown(_report(screening=counts))
@@ -661,7 +661,7 @@ def test_markdown_selection_for_a_stage_screened_in_another_tool() -> None:
 def test_markdown_selection_when_both_stages_were_screened_elsewhere() -> None:
     counts = dataclasses.replace(
         SCREENED,
-        audit=None,
+        audits=(),
         outside=(
             ("title and abstract", "Rayyan, file a.ris"),
             ("full text", "Covidence, file b.ris"),
@@ -676,3 +676,13 @@ def test_markdown_selection_when_both_stages_were_screened_elsewhere() -> None:
         "abstract:"
     ) in text
     assert "; agreement not known (screened outside litpilot). Studies included" in text
+
+
+def test_selection_text_lists_every_audit_round() -> None:
+    rounds = (Agreement(50, 48, 0.9, ()), Agreement(50, 40, None, ()))
+    text = to_markdown(_report(screening=dataclasses.replace(SCREENED, audits=rounds)))
+    assert (
+        "Studies included: 20. Human audit of random samples in 2 rounds: round 1, 48/50 "
+        "decisions agreed with the final verdicts (96%), Cohen's kappa 0.90; round 2, 40/50 "
+        "decisions agreed with the final verdicts (80%). [to complete]"
+    ) in text

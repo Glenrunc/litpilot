@@ -80,7 +80,7 @@ def _review(review_id: str = "abc123def456") -> Review:
                 "second": {"openalex:W1": ScreeningDecision(Verdict.EXCLUDE, "no LLM", DAY)},
             }
         },
-        audit={"title_abstract": ["openalex:W1"]},
+        audit={"title_abstract": [["openalex:W1"], ["openalex:W2"]]},  # two rounds
         screening_criteria={"title_abstract": "Include: LLM coding assistants."},
         full_texts={
             "openalex:W1": FullTextInfo(True, DAY, "https://x.test/1.pdf", "ab12", 9, 4000),
@@ -323,3 +323,15 @@ def test_extraction_run_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Pa
         SearchStatus.FAILED,
         "interrupted: the server stopped before this search finished; search again",
     )
+
+
+def test_audit_saved_before_rounds_existed_loads_as_round_1(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(Review(id="r1", protocol=PROTOCOL))
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["audit"] = {"title_abstract": ["openalex:W1", "pubmed:2"], "full_text": []}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.audit == {"title_abstract": [["openalex:W1", "pubmed:2"]], "full_text": []}

@@ -121,7 +121,8 @@ never the other pass's decisions, and `record_screening` stores each include/exc
 decision with its reason. `screening_status` reports agreement and Cohen's kappa; a
 `resolver` pass settles the disagreements, seeing both decisions; `screening_audit` draws
 a reproducible random sample for a human check (`reviewer="human"`), whose agreement with
-the final verdicts is reported too. The same steps run on full text (`stage="full_text"`)
+the final verdicts is reported too. Calling it again draws a new round of records audited
+in no earlier round; earlier rounds are kept, and agreement is reported per round. The same steps run on full text (`stage="full_text"`)
 for the records included on title and abstract, and `export_records` with
 `which="included_full_text"` gives the included studies. Decisions are saved with the
 review and follow their records through a new deduplication.

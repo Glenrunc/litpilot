@@ -123,10 +123,26 @@ def _disagreements(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -
     return set(agreement(first, second).disagreements)
 
 
+def _audit_round(review: Review, stage: Stage, audit_round: int | None) -> list[str]:
+    """Keys of an audit round (1 for the first), the latest when audit_round is None."""
+    rounds = review.audit.get(stage)
+    if not rounds:
+        raise ScreeningError("No audit sample yet: draw one first")
+    number = len(rounds) if audit_round is None else audit_round
+    if not 1 <= number <= len(rounds):
+        raise ScreeningError(f"No audit round {number}: rounds 1 to {len(rounds)} were drawn")
+    return rounds[number - 1]
+
+
 def _allowed(
-    review: Review, stage: Stage, reviewer: Reviewer, pool: Sequence[MergedRecord]
+    review: Review,
+    stage: Stage,
+    reviewer: Reviewer,
+    pool: Sequence[MergedRecord],
+    audit_round: int | None = None,
 ) -> tuple[set[str], str | None]:
-    """Keys the reviewer may decide on, with the message for any other key."""
+    """Keys the reviewer may decide on, with the message for any other key. The human
+    decides on one audit round: the latest unless audit_round names another."""
     outside = review.outside_screening.get(stage)
     if outside is not None and reviewer != Reviewer.HUMAN:
         raise ScreeningError(
@@ -136,16 +152,19 @@ def _allowed(
     if reviewer == Reviewer.RESOLVER:
         return _disagreements(review, stage, pool), "is not a disagreement between the passes"
     if reviewer == Reviewer.HUMAN:
-        if stage not in review.audit:
-            raise ScreeningError("No audit sample yet: draw one first")
-        return set(review.audit[stage]), "is not in the audit sample"
+        keys = _audit_round(review, stage, audit_round)
+        number = review.audit[stage].index(keys) + 1
+        return set(keys), f"is not in the audit sample (round {number})"
     return {_key(m) for m in pool}, None
 
 
-def pending(review: Review, stage: Stage, reviewer: Reviewer) -> list[MergedRecord]:
-    """Records the reviewer still has to decide on, in screening order."""
+def pending(
+    review: Review, stage: Stage, reviewer: Reviewer, audit_round: int | None = None
+) -> list[MergedRecord]:
+    """Records the reviewer still has to decide on, in screening order; for the human,
+    those of the latest audit round, or of audit_round."""
     pool = _pool(review, stage)
-    allowed, _ = _allowed(review, stage, reviewer, pool)
+    allowed, _ = _allowed(review, stage, reviewer, pool, audit_round)
     done = _verdicts(review, stage, reviewer, pool)
     return [m for m in pool if _key(m) in allowed and _key(m) not in done]
 
@@ -153,22 +172,55 @@ def pending(review: Review, stage: Stage, reviewer: Reviewer) -> list[MergedReco
 def record_decisions(
     review: Review, stage: Stage, reviewer: Reviewer, entries: Sequence[Entry], now: Clock
 ) -> None:
-    """Store the reviewer's decisions; all are checked before any is stored."""
+    """Store the reviewer's decisions; all are checked before any is stored. The human's
+    go to the latest audit round (record_audit for an earlier one)."""
     pool = _pool(review, stage)
+    allowed = _allowed(review, stage, reviewer, pool)
+    _store(review, stage, reviewer, _checked(stage, pool, entries, allowed), now)
+
+
+def record_audit(
+    review: Review, stage: Stage, audit_round: int, entries: Sequence[Entry], now: Clock
+) -> None:
+    """Store the human's decisions on the records of one audit round."""
+    pool = _pool(review, stage)
+    allowed = _allowed(review, stage, Reviewer.HUMAN, pool, audit_round)
+    _store(review, stage, Reviewer.HUMAN, _checked(stage, pool, entries, allowed), now)
+
+
+def _checked(
+    stage: Stage,
+    pool: Sequence[MergedRecord],
+    entries: Sequence[Entry],
+    allowed: tuple[set[str], str | None],
+) -> list[Entry]:
+    """The entries with their reasons trimmed, once each is known to be allowed."""
     by_member = {member: _key(m) for m in pool for member in m.members}
-    allowed, refusal = _allowed(review, stage, reviewer, pool)
-    resolved: list[tuple[str, Verdict, str]] = []
+    keys, refusal = allowed
+    resolved: list[Entry] = []
     for key, verdict, reason in entries:
         if key not in by_member:
             raise ScreeningError(f"Unknown record {key!r} for {stage}")
-        if by_member[key] not in allowed:
+        if by_member[key] not in keys:
             raise ScreeningError(f"{key!r} {refusal}")
         if not reason.strip():
             raise ScreeningError("Give a reason for every decision")
         resolved.append((key, verdict, reason.strip()))
+    return resolved
+
+
+def _store(
+    review: Review, stage: Stage, reviewer: Reviewer, entries: Sequence[Entry], now: Clock
+) -> None:
     decisions = review.screening.setdefault(stage, {}).setdefault(reviewer, {})
-    for key, verdict, reason in resolved:
+    for key, verdict, reason in entries:
         decisions[key] = ScreeningDecision(verdict, reason, now())
+
+
+@dataclass(frozen=True)
+class AuditRound:
+    sample: int  # records drawn for the round
+    agreement: Agreement  # the human's decisions on them versus the final verdicts
 
 
 @dataclass(frozen=True)
@@ -180,7 +232,8 @@ class ScreeningStatus:
     included: int
     excluded: int
     undecided: int  # no final verdict yet
-    human: Agreement | None  # human audit versus final verdicts, once begun
+    human: Agreement | None  # audit round 1 versus final verdicts, once begun
+    audit_rounds: tuple[AuditRound, ...] = ()  # every audit round drawn, in order
 
 
 def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
@@ -189,6 +242,10 @@ def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
     final = _final(review, stage, pool)
     pair = agreement(passes[Reviewer.FIRST], passes[Reviewer.SECOND])
     human = passes[Reviewer.HUMAN]
+    rounds = tuple(
+        AuditRound(len(keys), agreement(final, {k: v for k, v in human.items() if k in keys}))
+        for keys in review.audit.get(stage, [])
+    )
     included_count = sum(1 for v in final.values() if v == Verdict.INCLUDE)
     return ScreeningStatus(
         records=len(pool),
@@ -198,21 +255,43 @@ def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
         included=included_count,
         excluded=len(final) - included_count,
         undecided=len(pool) - len(final),
-        human=agreement(final, human) if human else None,
+        human=rounds[0].agreement if rounds and rounds[0].agreement.compared else None,
+        audit_rounds=rounds,
     )
 
 
-def draw_audit(review: Review, stage: Stage, size: int) -> list[MergedRecord]:
-    """A reproducible random sample of records with a final verdict, for a human audit;
-    it replaces any earlier sample of the stage."""
+def draw_audit(
+    review: Review, stage: Stage, size: int, audit_round: int | None = None
+) -> list[MergedRecord]:
+    """The records of an audit round, drawn at random among those with a final verdict
+    and in no earlier round; audit_round None draws the next round. Each round is
+    reproducible and kept: drawing a round again returns the same records."""
     pool = _pool(review, stage)
+    by_member = {member: m for m in pool for member in m.members}
+    rounds = review.audit.get(stage, [])
+    number = len(rounds) + 1 if audit_round is None else audit_round
+    if 1 <= number <= len(rounds):
+        return [by_member[key] for key in rounds[number - 1]]
+    if number != len(rounds) + 1:
+        raise ScreeningError(
+            f"Audit round {number} cannot be drawn: the next round is {len(rounds) + 1}"
+        )
     final = _final(review, stage, pool)
     if not final:
         raise ScreeningError("No record has a final verdict yet: finish both passes first")
-    sample = audit_sample(final, size, seed=f"{review.id}:{stage}")
-    review.audit[stage] = sample
-    by_key = {_key(m): m for m in pool}
-    return [by_key[key] for key in sample]
+    if number == 1:  # the seed audits had before rounds existed, so round 1 stays the same
+        sample = audit_sample(final, size, seed=f"{review.id}:{stage}")
+    else:
+        audited = {key for keys in rounds for key in keys}
+        rest = [key for key in final if key not in audited]
+        if len(rest) < size:
+            raise ScreeningError(
+                f"Audit round {number} needs {size} records, but only {len(rest)} with a "
+                "final verdict are in no earlier round"
+            )
+        sample = audit_sample(rest, size, seed=f"{review.id}:{stage}:round {number}")
+    review.audit[stage] = [*rounds, sample]
+    return [by_member[key] for key in sample]
 
 
 def included(review: Review, stage: Stage) -> list[MergedRecord]:
