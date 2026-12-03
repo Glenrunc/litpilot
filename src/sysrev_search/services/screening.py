@@ -34,7 +34,7 @@ from sysrev_search.domain.screening_prompt import (
     build_prompt,
     full_text_schema,
     parse_full_text_reply,
-    parse_reply,
+    parse_partial_reply,
     reply_schema,
 )
 from sysrev_search.services.review import (
@@ -249,6 +249,7 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
 
 # ----------------------------------------------------------------- automated passes
 
+MAX_LEFT_OUT = 3  # a record left out of this many replies stops the pass
 METHOD = "claude -p (isolated print session: no tools, no settings, empty folder)"
 # Default models (Claude Code aliases): the second pass uses another model than the first,
 # so the two passes are not the same judge run twice.
@@ -329,7 +330,7 @@ class PassRunner:
 
     def _judge_batch(
         self, review: Review, stage: Stage, reviewer: Reviewer, batch: list[MergedRecord]
-    ) -> tuple[list[tuple[str, Verdict, str]], JudgeAnswer]:
+    ) -> tuple[list[tuple[str, Verdict, str]], list[str], JudgeAnswer]:
         criteria = review.screening_criteria[stage]
         if stage == Stage.FULL_TEXT:
             [merged] = batch
@@ -340,7 +341,8 @@ class PassRunner:
             priors = self._priors(review, stage, reviewer, merged)
             prompt = build_full_text_prompt(criteria, _record_text(merged), text, priors)
             answer = self.judge.judge(SYSTEM_PROMPT, prompt, full_text_schema(key))
-            return parse_full_text_reply(answer.structured, key, text), answer
+            entries, missing = parse_full_text_reply(answer.structured, key, text)
+            return entries, missing, answer
         records = [_record_text(m) for m in batch]
         ids = [r.record_id for r in records]
         if duplicate := next((i for i in ids if ids.count(i) > 1), None):
@@ -356,17 +358,26 @@ class PassRunner:
             priors_by_key if reviewer == Reviewer.RESOLVER else None,
         )
         answer = self.judge.judge(SYSTEM_PROMPT, prompt, reply_schema(ids))
-        return parse_reply(answer.structured, ids), answer
+        entries, missing = parse_partial_reply(answer.structured, ids)
+        return entries, missing, answer
 
     def run(self, review: Review, stage: Stage, reviewer: Reviewer) -> None:
         """Judge the pending records until none is left or a batch fails; a failure is
         recorded on the run, and running the pass again resumes it."""
         run = review.screening_runs[stage][reviewer]
         size = 1 if stage == Stage.FULL_TEXT else max(1, self.batch_size)
+        left_out: dict[str, int] = {}  # times the model left each record out
         try:
             while todo := self._todo(review, stage, reviewer):
-                entries, answer = self._judge_batch(review, stage, reviewer, todo[:size])
+                entries, missing, answer = self._judge_batch(review, stage, reviewer, todo[:size])
                 record_decisions(review, stage, reviewer, entries, self.now)
+                run.omitted += len(missing)
+                for key in missing:  # still pending: asked again in the next batch
+                    left_out[key] = left_out.get(key, 0) + 1
+                    if left_out[key] == MAX_LEFT_OUT:
+                        raise ScreeningError(
+                            f"The model left out {key} three times; run the pass again to retry"
+                        )
                 run.model = answer.model or run.model
                 run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
                 run.batches += 1

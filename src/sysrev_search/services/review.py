@@ -161,6 +161,7 @@ class ScreeningRun:
     error: str | None = None
     batches: int = 0
     decided: int = 0
+    omitted: int = 0  # records the model left out of a reply and was asked again
     # What the calls would cost at API prices, as the CLI reports it; with a Claude
     # subscription nothing is billed, the calls count against the plan's usage limits.
     api_equivalent_usd: float = 0.0

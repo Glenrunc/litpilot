@@ -514,6 +514,7 @@ class ReviewTools:
                     "prompt_version": run.prompt_version,
                     "batches": run.batches,
                     "decided": run.decided,
+                    "omitted": run.omitted,
                     "api_equivalent_usd": run.api_equivalent_usd,
                     "error": run.error,
                 }

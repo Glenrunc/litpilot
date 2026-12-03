@@ -97,6 +97,7 @@ def _review(review_id: str = "abc123def456") -> Review:
                     error="claude: no answer",
                     batches=3,
                     decided=60,
+                    omitted=2,
                     api_equivalent_usd=1.25,
                 )
             }

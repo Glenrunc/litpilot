@@ -14,6 +14,7 @@ from sysrev_search.domain.screening_prompt import (
     build_prompt,
     full_text_schema,
     parse_full_text_reply,
+    parse_partial_reply,
     parse_reply,
     reply_schema,
 )
@@ -210,9 +211,10 @@ def _ft_reply(quote: object) -> dict:
     ],
 )
 def test_quote_found_despite_pdf_line_breaks_case_and_punctuation(quote: str) -> None:
-    assert parse_full_text_reply(_ft_reply(quote), "a:1", TEXT) == [
-        ("a:1", Verdict.INCLUDE, f'Fits: proxy | quote: "{quote}"')
-    ]
+    assert parse_full_text_reply(_ft_reply(quote), "a:1", TEXT) == (
+        [("a:1", Verdict.INCLUDE, f'Fits: proxy | quote: "{quote}"')],
+        [],
+    )
 
 
 @pytest.mark.parametrize(
@@ -231,15 +233,16 @@ def test_quote_that_is_not_in_the_text_is_refused(quote: object, message: str) -
         parse_full_text_reply(_ft_reply(quote), "a:1", TEXT)
 
 
-def test_full_text_reply_is_checked_like_any_reply() -> None:
-    with pytest.raises(ReplyError, match=r"^No decision for a:1$"):
-        parse_full_text_reply({"decisions": []}, "a:1", TEXT)
+def test_full_text_reply_without_the_decision_reports_it_left_out() -> None:
+    assert parse_full_text_reply({"decisions": []}, "a:1", TEXT) == ([], ["a:1"])
+    with pytest.raises(ReplyError, match=r"^Unexpected record z:9$"):
+        parse_full_text_reply(_reply(("z:9", "include", "x")), "a:1", TEXT)
 
 
 def test_quote_is_checked_against_the_whole_text_not_the_cut_prompt() -> None:
     long = "y" * (MAX_TEXT_CHARS + 50) + " the decisive sentence about customer data."
     reply = _ft_reply("the decisive sentence about customer data")
-    assert parse_full_text_reply(reply, "a:1", long)[0][1] == Verdict.INCLUDE
+    assert parse_full_text_reply(reply, "a:1", long)[0][0][1] == Verdict.INCLUDE
 
 
 def test_text_of_exactly_the_maximum_is_not_cut() -> None:
@@ -264,4 +267,17 @@ def test_full_text_resolver_prompt_shows_both_passes() -> None:
 def test_quote_of_exactly_twenty_characters_is_accepted() -> None:
     quote = "using a local proxy."
     assert len(quote) == 20
-    assert parse_full_text_reply(_ft_reply(quote), "a:1", TEXT)[0][0] == "a:1"
+    assert parse_full_text_reply(_ft_reply(quote), "a:1", TEXT)[0][0][0] == "a:1"
+
+
+def test_partial_reply_returns_the_valid_decisions_and_the_left_out_ids() -> None:
+    reply = _reply(("b:2", "exclude", "Wrong topic: x"))
+    assert parse_partial_reply(reply, ["a:1", "b:2", "c:3"]) == (
+        [("b:2", Verdict.EXCLUDE, "Wrong topic: x")],
+        ["a:1", "c:3"],
+    )
+
+
+def test_partial_reply_still_refuses_invalid_decisions() -> None:
+    with pytest.raises(ReplyError, match=r"^Unexpected record z:9$"):
+        parse_partial_reply(_reply(("z:9", "include", "x")), ["a:1"])

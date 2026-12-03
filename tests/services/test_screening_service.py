@@ -399,9 +399,10 @@ def test_failed_batch_stops_the_pass_and_a_rerun_resumes_it() -> None:
 
 def test_invalid_reply_fails_the_pass_without_recording_the_batch() -> None:
     review = _review(2)
-    _run(review, FIRST, FakeJudge(replies=[{"decisions": []}]), size=2)
+    invalid = {"decisions": [{"record_id": "db:1", "decision": "maybe", "reason": "x"}]}
+    _run(review, FIRST, FakeJudge(replies=[invalid]), size=2)
     run = review.screening_runs["title_abstract"]["first"]
-    assert (run.status, run.error) == (SearchStatus.FAILED, "No decision for db:1, db:2")
+    assert (run.status, run.error) == (SearchStatus.FAILED, "Decision 'maybe' for db:1")
     assert review.screening.get("title_abstract", {}).get("first", {}) == {}
 
 
@@ -631,3 +632,49 @@ def test_duplicate_keys_in_a_batch_stop_the_pass_before_the_model_is_called() ->
         "(re-import the file) before screening",
     )
     assert judge.prompts == []
+
+
+class ForgetfulJudge(FakeJudge):
+    """Leaves db:2 out of its first `forget` answers, like a model skipping a record."""
+
+    def __init__(self, forget: int) -> None:
+        super().__init__()
+        self.forget = forget
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+        answer = super().judge(system_prompt, prompt, schema)
+        structured = answer.structured
+        assert isinstance(structured, dict)
+        rows = structured["decisions"]
+        if self.forget and any(r["record_id"] == "db:2" for r in rows):
+            self.forget -= 1
+            rows = [r for r in rows if r["record_id"] != "db:2"]
+        return JudgeAnswer({"decisions": rows}, answer.model, answer.api_equivalent_usd)
+
+
+def test_a_left_out_record_is_asked_again_without_redoing_the_batch() -> None:
+    review = _review(3)
+    judge = ForgetfulJudge(forget=1)
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 20)
+    runner.begin(review, TA, FIRST, CRITERIA_TEXT)
+    runner.run(review, TA, FIRST)
+    run = review.screening_runs["title_abstract"]["first"]
+    assert (run.status, run.decided, run.omitted) == (SearchStatus.DONE, 3, 1)
+    assert sorted(review.screening["title_abstract"]["first"]) == ["db:1", "db:2", "db:3"]
+    assert len(judge.prompts) == 2
+    assert "record_id: db:1" not in judge.prompts[1]  # only db:2 is asked again
+    assert "record_id: db:2" in judge.prompts[1]
+
+
+def test_a_record_left_out_three_times_stops_the_pass() -> None:
+    review = _review(3)
+    runner = PassRunner(ForgetfulJudge(forget=10), lambda: NOON, lambda _: None, 20)
+    runner.begin(review, TA, FIRST, CRITERIA_TEXT)
+    runner.run(review, TA, FIRST)
+    run = review.screening_runs["title_abstract"]["first"]
+    assert (run.status, run.error, run.omitted) == (
+        SearchStatus.FAILED,
+        "The model left out db:2 three times; run the pass again to retry",
+        3,
+    )
+    assert sorted(review.screening["title_abstract"]["first"]) == ["db:1", "db:3"]

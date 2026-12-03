@@ -116,6 +116,17 @@ def _decisions(reply: object) -> list[dict[str, Any]]:
 
 def parse_reply(reply: object, record_ids: Sequence[str]) -> list[tuple[str, Verdict, str]]:
     """Exactly one valid decision per expected record, in the reply's order."""
+    entries, missing = parse_partial_reply(reply, record_ids)
+    if missing:
+        raise ReplyError(f"No decision for {', '.join(missing)}")
+    return entries
+
+
+def parse_partial_reply(
+    reply: object, record_ids: Sequence[str]
+) -> tuple[list[tuple[str, Verdict, str]], list[str]]:
+    """The valid decisions, and the expected records the reply left out (to ask again).
+    Anything invalid (unknown or repeated record, bad decision, no reason) is refused."""
     expected = set(record_ids)
     entries: list[tuple[str, Verdict, str]] = []
     seen: set[str] = set()
@@ -133,9 +144,7 @@ def parse_reply(reply: object, record_ids: Sequence[str]) -> list[tuple[str, Ver
             raise ReplyError(f"No reason for {record_id}")
         seen.add(record_id)
         entries.append((record_id, Verdict(decision), reason))
-    if missing := [i for i in record_ids if i not in seen]:
-        raise ReplyError(f"No decision for {', '.join(missing)}")
-    return entries
+    return entries, [i for i in record_ids if i not in seen]
 
 
 # ------------------------------------------------------------------------ full text
@@ -183,14 +192,17 @@ def _letters(text: str) -> str:
 
 def parse_full_text_reply(
     reply: object, record_id: str, text: str
-) -> list[tuple[str, Verdict, str]]:
-    """The decision, accepted only if its quote really is in the record's full text; the
-    quote is kept with the reason."""
-    [(key, verdict, reason)] = parse_reply(reply, [record_id])
+) -> tuple[list[tuple[str, Verdict, str]], list[str]]:
+    """The decision, accepted only if its quote really is in the record's full text (the
+    quote is kept with the reason), or the record id if the reply left it out."""
+    entries, missing = parse_partial_reply(reply, [record_id])
+    if missing:
+        return [], missing
+    [(key, verdict, reason)] = entries
     [item] = _decisions(reply)
     quote = str(item.get("quote") or "").strip()
     if len(quote) < MIN_QUOTE_CHARS:
         raise ReplyError(f"Quote for {record_id} is shorter than {MIN_QUOTE_CHARS} characters")
     if _letters(quote) not in _letters(text):
         raise ReplyError(f"Quote for {record_id} not found in its full text")
-    return [(key, verdict, f'{reason} | quote: "{quote}"')]
+    return [(key, verdict, f'{reason} | quote: "{quote}"')], []
