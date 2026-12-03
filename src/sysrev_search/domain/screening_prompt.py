@@ -155,6 +155,11 @@ _CUT_MARK = "\n[... full text cut here ...]"
 _NOT_ALNUM = re.compile(r"[^0-9a-z]+")
 
 
+def shown_text(text: str) -> str:
+    """The full text as shown to a model: cut, with a mark, beyond MAX_TEXT_CHARS."""
+    return text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS] + _CUT_MARK
+
+
 def build_full_text_prompt(
     criteria: str,
     record: RecordText,
@@ -162,12 +167,11 @@ def build_full_text_prompt(
     priors: Sequence[PriorDecision] = (),
 ) -> str:
     """The user message for one record's full-text decision (one record per call)."""
-    shown = text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS] + _CUT_MARK
     prompt = (
         "Stage: full text screening.\n\n"
         f"Eligibility criteria:\n{criteria.strip()}\n\n"
         f"Record:\n\n{_record_block(record, priors)}\n"
-        f"Full text (extracted from the PDF):\n{shown}\n\n"
+        f"Full text (extracted from the PDF):\n{shown_text(text)}\n\n"
         "Quote, word for word, the passage of the full text your decision rests on.\n"
     )
     if priors:
@@ -190,6 +194,12 @@ def _letters(text: str) -> str:
     return _NOT_ALNUM.sub("", text.lower())
 
 
+def quote_found(quote: str, text: str) -> bool:
+    """Whether the quote is in the text, word for word up to case, punctuation, spacing
+    and PDF line breaks."""
+    return _letters(quote) in _letters(text)
+
+
 def parse_full_text_reply(
     reply: object, record_id: str, text: str
 ) -> tuple[list[tuple[str, Verdict, str]], list[str]]:
@@ -203,6 +213,6 @@ def parse_full_text_reply(
     quote = str(item.get("quote") or "").strip()
     if len(quote) < MIN_QUOTE_CHARS:
         raise ReplyError(f"Quote for {record_id} is shorter than {MIN_QUOTE_CHARS} characters")
-    if _letters(quote) not in _letters(text):
+    if not quote_found(quote, text):
         raise ReplyError(f"Quote for {record_id} not found in its full text")
     return [(key, verdict, f'{reason} | quote: "{quote}"')], []
