@@ -19,6 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from litpilot import __version__
+from litpilot.adapters.full_text import MAX_PDF_BYTES, FullTextError, local_pdf
 from litpilot.adapters.review_files import ReviewFileError, ReviewFiles
 from litpilot.domain.api_queries import (
     build_arxiv,
@@ -50,7 +51,7 @@ from litpilot.services.extraction import (
     extraction_status,
     set_form,
 )
-from litpilot.services.full_text import full_text_counts, retrieve_full_texts
+from litpilot.services.full_text import add_full_text, full_text_counts, retrieve_full_texts
 from litpilot.services.report import build_report
 from litpilot.services.review import (
     Clock,
@@ -111,7 +112,8 @@ Steps:
    record_screening for each reviewer, in separate contexts. screening_status gives
    Cohen's kappa, and screening_audit draws a sample for a human (reviewer="human");
    calling it again draws a new round of other records.
-   Then retrieve_full_texts and repeat with stage="full_text"; export_records with
+   Then retrieve_full_texts (add_full_text for PDFs the user obtains another way) and
+   repeat with stage="full_text"; export_records with
    which="included_full_text" gives the included studies.
 6. chase_citations from the included studies; its new records join title/abstract
    screening (or export_records with which="citations").
@@ -648,6 +650,30 @@ class ReviewTools:
             },
         }
 
+    def add_full_text(self, review_id: str, record_id: str, path: str) -> dict[str, Any]:
+        """Add a full text (PDF) the user obtained themselves (library access, the
+        authors) for a record included on title and abstract, such as one
+        retrieve_full_texts could not get; record_id is any of the record's keys. It
+        replaces a failed retrieval, but never a text already screened on."""
+        review = self._review(review_id)
+        source = _absolute(path)
+        if not source.is_file():
+            raise ToolError(f"No file at {source}")
+        if source.stat().st_size > MAX_PDF_BYTES:  # checked before reading it into memory
+            raise ToolError(f"{source.name} is larger than 40 MB")
+        try:
+            found = local_pdf(source.read_bytes(), source.name)
+            key = add_full_text(review, record_id, found, self.store, self.now)
+        except (FullTextError, ScreeningError) as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        return {
+            "record_id": key,
+            "pages": found.pages,
+            "chars": len(found.text),
+            "full_texts": full_text_counts(review)._asdict(),
+        }
+
     def import_included(
         self,
         review_id: str,
@@ -885,6 +911,7 @@ TOOL_NAMES = (
     "screening_audit",
     "run_screening_pass",
     "retrieve_full_texts",
+    "add_full_text",
     "import_included",
     "set_extraction_form",
     "run_extraction",

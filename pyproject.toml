@@ -92,6 +92,8 @@ venv = ".venv"
 # -------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Shared test helpers (pdf_maker) are imported from any test folder.
+pythonpath = ["tests"]
 addopts = "-q --strict-markers"
 
 # ------------------------------------------------------------ coverage

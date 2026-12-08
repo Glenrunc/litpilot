@@ -54,6 +54,15 @@ def extract_text(data: bytes) -> tuple[str, int]:
     return text, len(pages)
 
 
+def local_pdf(data: bytes, name: str) -> FullText:
+    """A PDF the user obtained themselves (library access, the authors), read from its
+    bytes; its link is "file:<name>"."""
+    if not data.startswith(b"%PDF"):
+        raise FullTextError(f"{name} is not a PDF")
+    text, pages = extract_text(data)
+    return FullText(f"file:{name}", hashlib.sha256(data).hexdigest(), pages, text)
+
+
 def _pdf_links(work: dict[str, Any] | None, doi: str) -> list[str]:
     links: list[str] = []
     if work is not None:

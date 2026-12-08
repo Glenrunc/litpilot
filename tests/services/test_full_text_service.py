@@ -1,13 +1,15 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import pytest
+
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
-from litpilot.services.full_text import full_text_counts, retrieve_full_texts
+from litpilot.services.full_text import add_full_text, full_text_counts, retrieve_full_texts
 from litpilot.services.review import FullTextInfo, Review, SearchStatus, SourceSearch
-from litpilot.services.screening import Reviewer, Stage, record_decisions
+from litpilot.services.screening import Reviewer, ScreeningError, Stage, record_decisions
 
 PROTOCOL = Protocol(
     title="t",
@@ -111,3 +113,60 @@ def test_a_record_already_sought_does_not_stop_the_others_and_the_review_is_save
     assert finder.asked == ["2"]
     assert saves == [review]
     assert saves[0] is review
+
+
+SUPPLIED = Found("file:two.pdf", "ef" * 32, 12, "Full text of study two, from the library.")
+
+
+def test_a_pdf_supplied_for_a_record_not_retrieved_replaces_the_failure() -> None:
+    review = _review(("db:1", "db:2"))
+    store = MemoryStore()
+    retrieve_full_texts(review, FakeFinder(), store, lambda: NOON, lambda _: None)
+    later = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
+    assert add_full_text(review, "db:2", SUPPLIED, store, lambda: later) == "db:2"
+    assert review.full_texts["db:2"] == FullTextInfo(
+        retrieved=True,
+        retrieved_at=later,
+        url="file:two.pdf",
+        sha256="ef" * 32,
+        pages=12,
+        chars=len("Full text of study two, from the library."),
+    )
+    assert store.texts[("r1", "db:2")] == "Full text of study two, from the library."
+    assert full_text_counts(review) == (2, 2, 0, 0)
+
+
+def test_a_record_not_sought_yet_can_get_a_supplied_pdf_and_is_then_not_sought() -> None:
+    review = _review(("db:1", "db:2"))
+    add_full_text(review, "db:2", SUPPLIED, MemoryStore(), lambda: NOON)
+    finder = FakeFinder()
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, lambda _: None)
+    assert finder.asked == ["1"]
+
+
+def test_a_pdf_is_refused_for_a_record_not_included_on_title_and_abstract() -> None:
+    review = _review(("db:1",))
+    store = MemoryStore()
+    for key in ("db:3", "x:9"):
+        message = rf"^'{key}' is not included on title and abstract: only those need a full text$"
+        with pytest.raises(ScreeningError, match=message):
+            add_full_text(review, key, SUPPLIED, store, lambda: NOON)
+    assert (review.full_texts, store.texts) == ({}, {})
+
+
+def test_a_full_text_already_screened_on_is_not_replaced() -> None:
+    review = _review(("db:1", "db:2"))
+    store = MemoryStore()
+    retrieve_full_texts(review, FakeFinder(), store, lambda: NOON, lambda _: None)
+    record_decisions(
+        review, Stage.FULL_TEXT, Reviewer.SECOND, [("db:1", Verdict.INCLUDE, "r")], lambda: NOON
+    )
+    before = review.full_texts["db:1"]
+    with pytest.raises(
+        ScreeningError,
+        match=r"^'db:1' already has full-text screening decisions: its full text cannot be "
+        r"replaced$",
+    ):
+        add_full_text(review, "db:1", SUPPLIED, store, lambda: NOON)
+    assert review.full_texts["db:1"] == before
+    assert store.texts[("r1", "db:1")] == "Full text of study one."

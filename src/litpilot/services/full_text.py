@@ -9,8 +9,8 @@ diagram ("reports not retrieved") instead of being screened on their abstract.
 from collections.abc import Callable
 from typing import NamedTuple
 
-from litpilot.services.review import Clock, FullTextFinder, FullTextInfo, Review
-from litpilot.services.screening import Stage, TextStore, included
+from litpilot.services.review import Clock, FoundText, FullTextFinder, FullTextInfo, Review
+from litpilot.services.screening import ScreeningError, Stage, TextStore, included
 
 
 class FullTextCounts(NamedTuple):
@@ -42,6 +42,33 @@ def retrieve_full_texts(
                 True, now(), found.url, found.sha256, found.pages, len(found.text)
             )
         save(review)
+
+
+def add_full_text(
+    review: Review, record_id: str, found: FoundText, store: TextStore, now: Clock
+) -> str:
+    """Attach a full text the user obtained themselves to a record included on title and
+    abstract (any of its source keys); returns the record's key. It replaces a failed or
+    earlier retrieval, but never a text already screened on."""
+    merged = next(
+        (m for m in included(review, Stage.TITLE_ABSTRACT) if record_id in m.members), None
+    )
+    if merged is None:
+        raise ScreeningError(
+            f"{record_id!r} is not included on title and abstract: only those need a full text"
+        )
+    decisions = review.screening.get(Stage.FULL_TEXT, {}).values()
+    if any(key in by_key for by_key in decisions for key in merged.members):
+        raise ScreeningError(
+            f"{record_id!r} already has full-text screening decisions: its full text cannot "
+            "be replaced"
+        )
+    key = merged.members[0]
+    store.save_text(review.id, key, found.text)
+    review.full_texts[key] = FullTextInfo(
+        True, now(), found.url, found.sha256, found.pages, len(found.text)
+    )
+    return key
 
 
 def full_text_counts(review: Review) -> FullTextCounts:

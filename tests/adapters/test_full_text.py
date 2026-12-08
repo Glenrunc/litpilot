@@ -11,6 +11,7 @@ from litpilot.adapters.full_text import (
     FullTextError,
     FullTextFetcher,
     extract_text,
+    local_pdf,
 )
 from litpilot.adapters.http import USER_AGENT, Throttle
 from litpilot.domain.record import Record
@@ -213,3 +214,27 @@ def test_network_error_is_reported() -> None:
     fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=work), web)
     with pytest.raises(FullTextError, match=r"^https://x.test/a: network error: refused$"):
         fetcher.fetch(_record())
+
+
+def test_a_pdf_the_user_supplies_is_read_with_its_file_name_and_hash() -> None:
+    found = local_pdf(PDF, "smith-2024.pdf")
+    assert found == FullText(
+        "file:smith-2024.pdf",
+        hashlib.sha256(PDF).hexdigest(),
+        2,
+        "Redacting customer data\nbefore prompting.\n\nSecond page.",
+    )
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"<html>Sign in</html>", "smith.pdf is not a PDF"),
+        (b"", "smith.pdf is not a PDF"),
+        (make_pdf([[]]), "no extractable text (scanned PDF?)"),
+    ],
+)
+def test_a_supplied_file_that_is_not_a_readable_pdf_is_refused(data: bytes, message: str) -> None:
+    with pytest.raises(FullTextError) as failed:
+        local_pdf(data, "smith.pdf")
+    assert str(failed.value) == message

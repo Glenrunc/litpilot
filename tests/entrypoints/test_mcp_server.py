@@ -13,6 +13,7 @@ import pytest
 from mcp import Client
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from pdf_maker import make_pdf
 
 from litpilot.adapters.review_files import ReviewFiles
 from litpilot.domain.chasing import ChaseResult, Seeds
@@ -120,7 +121,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_twenty_two_tools_with_instructions() -> None:
+async def test_lists_the_twenty_three_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -141,6 +142,7 @@ async def test_lists_the_twenty_two_tools_with_instructions() -> None:
         "screening_audit",
         "run_screening_pass",
         "retrieve_full_texts",
+        "add_full_text",
         "import_included",
         "set_extraction_form",
         "run_extraction",
@@ -1498,6 +1500,98 @@ async def test_full_texts_are_retrieved_then_screened_with_a_checked_quote(
     assert (status["records"], status["included"], status["undecided"]) == (2, 1, 1)
     assert status["runs"]["first"]["decided"] == 1  # openalex:W2 has no full text
     assert exported["records"] == 1
+
+
+@pytest.mark.anyio
+async def test_a_pdf_the_user_obtained_is_added_and_screened(tmp_path: Path) -> None:
+    pdf = tmp_path / "w2.pdf"
+    pdf.write_bytes(make_pdf([["Supervised interval training lowered HbA1c", "in 30 adults."]]))
+    (tmp_path / "page.pdf").write_bytes(b"<html>Sign in</html>")
+    async with Client(_full_text_server(_Finder())) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        await _call(client, "retrieve_full_texts", review_id="r1")
+        added = await _call(
+            client, "add_full_text", review_id="r1", record_id="openalex:W2", path=str(pdf)
+        )
+        merged = await _call(
+            client, "add_full_text", review_id="r1", record_id="openalex:W1", path=str(pdf)
+        )
+        missing = await _error(
+            client,
+            "add_full_text",
+            review_id="r1",
+            record_id="openalex:W2",
+            path=str(tmp_path / "none.pdf"),
+        )
+        not_pdf = await _error(
+            client,
+            "add_full_text",
+            review_id="r1",
+            record_id="openalex:W2",
+            path=str(tmp_path / "page.pdf"),
+        )
+        unknown = await _error(
+            client, "add_full_text", review_id="r1", record_id="x:1", path=str(pdf)
+        )
+        await _call(
+            client,
+            "run_screening_pass",
+            review_id="r1",
+            reviewer="first",
+            criteria=CRITERIA,
+            stage="full_text",
+        )
+        status = await _call(client, "screening_status", review_id="r1", stage="full_text")
+    assert added == {
+        "record_id": "openalex:W2",
+        "pages": 1,
+        "chars": len("Supervised interval training lowered HbA1c\nin 30 adults."),
+        "full_texts": {"sought": 2, "retrieved": 2, "not_retrieved": 0, "pending": 0},
+    }
+    assert merged["record_id"] == "pubmed:1"  # openalex:W1 is merged into pubmed:1
+    assert missing == f"Error executing tool add_full_text: No file at {tmp_path / 'none.pdf'}"
+    assert not_pdf == "Error executing tool add_full_text: page.pdf is not a PDF"
+    assert unknown == (
+        "Error executing tool add_full_text: 'x:1' is not included on title and abstract: "
+        "only those need a full text"
+    )
+    assert status["runs"]["first"]["decided"] == 2  # both records now have a full text
+
+
+@pytest.mark.anyio
+async def test_an_added_full_text_is_saved_and_its_size_is_capped_at_40_mb(
+    tmp_path: Path,
+) -> None:
+    pdf, big, exact = tmp_path / "w2.pdf", tmp_path / "big.pdf", tmp_path / "exact.pdf"
+    pdf.write_bytes(make_pdf([["Supervised interval training lowered HbA1c"]]))
+    with big.open("wb") as handle:
+        handle.truncate(40 * 1024 * 1024 + 1)
+    with exact.open("wb") as handle:
+        handle.truncate(40 * 1024 * 1024)
+    files = ReviewFiles(tmp_path / "reviews")
+    store = ReviewStore(new_id=lambda: "r1", archive=files)
+    sources = Sources({"pubmed": _pubmed, "openalex": _openalex}, _chaser, _suggest)
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        too_big = await _error(
+            client, "add_full_text", review_id="r1", record_id="openalex:W2", path=str(big)
+        )
+        at_limit = await _error(
+            client, "add_full_text", review_id="r1", record_id="openalex:W2", path=str(exact)
+        )
+        await _call(client, "add_full_text", review_id="r1", record_id="openalex:W2", path=str(pdf))
+    assert too_big == "Error executing tool add_full_text: big.pdf is larger than 40 MB"
+    assert at_limit == "Error executing tool add_full_text: exact.pdf is not a PDF"
+    saved = files.load("r1")
+    assert saved is not None
+    assert saved.full_texts["openalex:W2"].url == "file:w2.pdf"
+    assert files.load_text("r1", "openalex:W2") == "Supervised interval training lowered HbA1c"
 
 
 @pytest.mark.anyio
