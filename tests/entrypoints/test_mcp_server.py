@@ -2023,3 +2023,84 @@ def test_direct_import_defaults_to_title_abstract_and_is_saved(tmp_path: Path) -
     review = tools_on(tmp_path / "reviews").store.get("r1")
     assert review is not None
     assert review.outside_screening["title_abstract"].included == ("pubmed:1",)
+
+
+# ------------------------------------------------- citation chasing from the review
+
+
+def _seed_recording_server(seen: list[Seeds]) -> MCPServer:
+    def chaser(seeds: Seeds) -> ChaseResult:
+        seen.append(seeds)
+        return _chaser(seeds)
+
+    searchers = {"pubmed": _pubmed, "openalex": _openalex}
+    store = ReviewStore(new_id=lambda: "r1")
+    return create_server(store, Sources(searchers, chaser, _suggest), submit=_run_now)
+
+
+@pytest.mark.anyio
+async def test_chase_seeds_from_the_records_included_at_a_stage() -> None:
+    seen: list[Seeds] = []
+    async with Client(_seed_recording_server(seen)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        chased = await _call(client, "chase_citations", review_id="r1", from_stage="title_abstract")
+        # a record can be left out by any of its source keys (openalex:W1 is pubmed:1's)
+        await _call(
+            client,
+            "chase_citations",
+            review_id="r1",
+            from_stage="title_abstract",
+            exclude=["openalex:W1"],
+        )
+    assert seen == [Seeds(dois=("10.1/a", "10.1/b")), Seeds(dois=("10.1/b",))]
+    assert chased["seeds_given"] == 2
+
+
+@pytest.mark.anyio
+async def test_chase_from_a_stage_refuses_unknown_exclusions_and_an_empty_stage() -> None:
+    async with Client(_seed_recording_server([])) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        nothing = await _error(client, "chase_citations", review_id="r1", from_stage="full_text")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        not_included = await _error(
+            client,
+            "chase_citations",
+            review_id="r1",
+            from_stage="title_abstract",
+            exclude=["openalex:W2", "zz:9"],
+        )
+        no_stage = await _error(
+            client, "chase_citations", review_id="r1", identifiers=["10.1/a"], exclude=["x:1"]
+        )
+    prefix = "Error executing tool chase_citations: "
+    assert nothing == f"{prefix}Give at least one DOI or PMID of an included study"
+    assert not_included == (
+        f"{prefix}Not included at title_abstract, so cannot be excluded: openalex:W2, zz:9"
+    )
+    assert no_stage == f"{prefix}exclude is only for from_stage"
+
+
+@pytest.mark.anyio
+async def test_chase_reads_back_our_own_csv_and_ris_exports(tmp_path: Path) -> None:
+    seen: list[Seeds] = []
+    async with Client(_seed_recording_server(seen)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        for name in ("inc.csv", "inc.ris"):
+            path = str(tmp_path / name)
+            await _call(
+                client,
+                "export_records",
+                review_id="r1",
+                path=path,
+                which="included_title_abstract",
+            )
+            await _call(client, "chase_citations", review_id="r1", included_path=path)
+    assert seen == [Seeds(dois=("10.1/a",)), Seeds(dois=("10.1/a",))]

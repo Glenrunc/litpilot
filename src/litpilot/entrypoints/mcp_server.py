@@ -74,6 +74,7 @@ from litpilot.services.screening import (
     Reviewer,
     ScreeningError,
     Stage,
+    chase_seeds,
     draw_audit,
     import_included,
     included,
@@ -115,8 +116,9 @@ Steps:
    Then retrieve_full_texts (add_full_text for PDFs the user obtains another way) and
    repeat with stage="full_text"; export_records with
    which="included_full_text" gives the included studies.
-6. chase_citations from the included studies; its new records join title/abstract
-   screening (or export_records with which="citations").
+6. chase_citations(from_stage="full_text") from the included studies (exclude=[...]
+   leaves records out); its new records join title/abstract screening (or
+   export_records with which="citations").
 7. Data charting of the included studies: set_extraction_form with the protocol's
    charting form, run_extraction with role="extractor" (limit=5 for a pilot), then
    role="verifier"; extraction_status follows them and export_extraction writes the
@@ -825,21 +827,29 @@ class ReviewTools:
         review_id: str,
         identifiers: list[str] | None = None,
         included_path: str | None = None,
+        from_stage: Literal["title_abstract", "full_text"] | None = None,
+        exclude: list[str] | None = None,
     ) -> dict[str, Any]:
         """Find works cited by, and citing, the included studies (OpenAlex), keeping only
         records not already in the review.
 
-        Give DOIs/PMIDs in identifiers, and/or included_path: an export of the included
-        studies from the screening tool. Can take several minutes.
+        Seeds: from_stage takes the records included at that stage of this review, less
+        the record ids in exclude; identifiers adds DOIs/PMIDs; included_path adds an
+        export of the included studies (from another screening tool, or litpilot's own
+        RIS or CSV). Can take several minutes.
         """
         review = self._review(review_id)
         seeds = parse_seeds(" ".join(identifiers or []))
         try:
+            if exclude and from_stage is None:
+                raise ScreeningError("exclude is only for from_stage")
+            if from_stage is not None:
+                seeds = seeds + chase_seeds(review, Stage(from_stage), exclude or [])
             if included_path:
                 text = _read_export(included_path)
                 seeds = seeds + seeds_from_records(parse_export(text, "included"))
             start_chase(review, seeds, self.chaser, _run_now, self.now)
-        except (ImportFormatError, NoSeedsError) as exc:
+        except (ImportFormatError, NoSeedsError, ScreeningError) as exc:
             raise ToolError(str(exc)) from exc
         self.store.save(review)
         chase = review.chase

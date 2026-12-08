@@ -42,7 +42,9 @@ Each step is separate, so a review uses only what it needs:
    Science tab-delimited, Scopus CSV.
 5. **Remove duplicates** across all sources, with a log of every merge.
 6. **Chase citations** backwards and forwards from the included studies (OpenAlex), keeping
-   only records not already in the review.
+   only records not already in the review. The seeds can be the review's own included
+   records (`from_stage`), DOIs/PMIDs, or an export of the included studies, litpilot's
+   own RIS or CSV included.
 7. **Report and export**: a PRISMA-S search log, the identification part of the
    PRISMA 2020 flow diagram, and RIS / CSV files for your screening tool.
 

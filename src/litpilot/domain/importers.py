@@ -22,6 +22,7 @@ from bibtexparser.middlewares import (
 from bibtexparser.model import Entry
 from pylatexenc.latex2text import LatexNodes2Text
 
+from litpilot.domain.export import CSV_COLUMNS
 from litpilot.domain.record import (
     Record,
     clean,
@@ -75,7 +76,12 @@ def _exported_id(fields: _Fields, source: str) -> str | None:
     note = next((n for n in _all(fields, "N1") if n.startswith(_SOURCE_RECORDS)), None)
     if note is None:
         return None
-    keys = [k.strip() for k in note.removeprefix(_SOURCE_RECORDS).split(";") if k.strip()]
+    return _member_id(_split(note.removeprefix(_SOURCE_RECORDS)), source)
+
+
+def _member_id(keys: tuple[str, ...], source: str) -> str:
+    """The source record of a litpilot export to key it by: the one from the same
+    database if any, else the whole first key."""
     same = next((k for k in keys if k.startswith(f"{source}:")), None)
     return same.removeprefix(f"{source}:") if same else keys[0]
 
@@ -251,6 +257,35 @@ def parse_scopus_csv(text: str, source: str = "scopus") -> list[Record]:
     return records
 
 
+# ---------------------------------------------------------------- litpilot's own CSV
+
+
+def parse_litpilot_csv(text: str, source: str) -> list[Record]:
+    """A CSV written by export_records, keyed by its source records like our RIS."""
+    records: list[Record] = []
+    for row in csv.DictReader(io.StringIO(_strip_bom(text))):
+        value = functools.partial(_scopus_value, row)
+        members = _split(row["source_records"])
+        records.append(
+            Record(
+                source=source,
+                source_id=_member_id(members, source) if members else f"#{len(records) + 1}",
+                title=value("title") or "",
+                authors=_split(value("authors")),
+                year=parse_year(value("year")),
+                journal=value("journal"),
+                volume=value("volume"),
+                issue=value("issue"),
+                pages=value("pages"),
+                doi=normalise_doi(value("doi")),
+                pmid=normalise_pmid(value("pmid")),
+                abstract=value("abstract"),
+                keywords=_split(value("keywords")),
+            )
+        )
+    return records
+
+
 # ----------------------------------------------------------------------------- dispatch
 
 _LATEX = LatexNodes2Text()
@@ -324,11 +359,13 @@ _PARSERS: dict[str, Callable[[str, str], list[Record]]] = {
     "nbib": parse_nbib,
     "wos": parse_wos,
     "scopus_csv": parse_scopus_csv,
+    "litpilot_csv": parse_litpilot_csv,
 }
 
 
 def detect_format(text: str) -> str:
-    """Return 'ris', 'bibtex', 'nbib', 'wos' or 'scopus_csv' from the start of the export."""
+    """Return 'ris', 'bibtex', 'nbib', 'wos', 'scopus_csv' or 'litpilot_csv' (written by
+    export_records) from the start of the export."""
     first_line = next((line for line in _strip_bom(text).splitlines() if line.strip()), "")
     if _RIS_LINE.match(first_line.rstrip()):
         return "ris"
@@ -339,12 +376,14 @@ def detect_format(text: str) -> str:
     columns = {cell.strip() for cell in next(csv.reader([first_line]), [])}
     if {"Title", "EID"} <= columns:
         return "scopus_csv"
+    if set(CSV_COLUMNS) <= columns:
+        return "litpilot_csv"
     lines = (line.strip() for line in _strip_bom(text).splitlines())
     if next((line for line in lines if line and not line.startswith("%")), "").startswith("@"):
         return "bibtex"
     raise ImportFormatError(
         "Unrecognised export format: expected RIS, BibTeX, PubMed MEDLINE, "
-        "Web of Science tab-delimited or Scopus CSV"
+        "Web of Science tab-delimited, Scopus CSV or a litpilot CSV export"
     )
 
 

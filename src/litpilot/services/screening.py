@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol as Port
 
+from litpilot.domain.chasing import Seeds, seeds_from_records
 from litpilot.domain.dedup import MergedRecord, deduplicate
 from litpilot.domain.record import Record
 from litpilot.domain.screening import (
@@ -300,6 +301,19 @@ def included(review: Review, stage: Stage) -> list[MergedRecord]:
     pool = _pool(review, stage)
     final = _final(review, stage, pool)
     return [m for m in pool if final.get(_key(m)) == Verdict.INCLUDE]
+
+
+def chase_seeds(review: Review, stage: Stage, exclude: Sequence[str] = ()) -> Seeds:
+    """Seeds for citation searching from the records included at a stage, less those
+    named in exclude (by any of their source keys)."""
+    chosen = included(review, stage)
+    known = {k for m in chosen for k in m.members}
+    if unknown := [k for k in exclude if k not in known]:
+        raise ScreeningError(
+            f"Not included at {stage}, so cannot be excluded: {', '.join(unknown)}"
+        )
+    left_out = set(exclude)
+    return seeds_from_records(m.record for m in chosen if not left_out & set(m.members))
 
 
 def pass_decisions(

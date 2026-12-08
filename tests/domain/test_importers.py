@@ -308,7 +308,7 @@ def test_detect_format_rejects_unknown(text: str) -> None:
         detect_format(text)
     assert str(exc_info.value) == (
         "Unrecognised export format: expected RIS, BibTeX, PubMed MEDLINE, "
-        "Web of Science tab-delimited or Scopus CSV"
+        "Web of Science tab-delimited, Scopus CSV or a litpilot CSV export"
     )
 
 
@@ -537,3 +537,44 @@ def test_ris_without_source_note_keeps_its_own_id() -> None:
     assert parse_ris("TY  - JOUR\nID  - ABC1\nTI  - T\nN1  - just a note\nER  - \n", "x")[
         0
     ].key == ("x:ABC1")
+
+
+OUR_CSV = (
+    "id,title,authors,year,journal,volume,issue,pages,doi,pmid,abstract,keywords,sources,"
+    "source_records\n"
+    'SRS00001,A first title long enough,"Ng, A; Li, B",2024,J Priv,3,2,10-19,10.1/a,123,'
+    "We redact.,privacy; LLM,openalex; arxiv,openalex:W1; arxiv:2401.00001\n"
+    "SRS00002,A second title long enough,,,,,,,,,,,openalex,openalex:W2\n"
+)
+
+
+def test_our_csv_export_is_recognised_and_read_back() -> None:
+    assert detect_format(OUR_CSV) == "litpilot_csv"
+    assert parse_export(OUR_CSV, "included") == [
+        Record(
+            source="included",
+            source_id="openalex:W1",
+            title="A first title long enough",
+            authors=("Ng, A", "Li, B"),
+            year=2024,
+            journal="J Priv",
+            volume="3",
+            issue="2",
+            pages="10-19",
+            doi="10.1/a",
+            pmid="123",
+            abstract="We redact.",
+            keywords=("privacy", "LLM"),
+        ),
+        Record(source="included", source_id="openalex:W2", title="A second title long enough"),
+    ]
+
+
+def test_our_csv_export_keeps_the_member_from_the_same_database() -> None:
+    [first, _] = parse_export(OUR_CSV, "arxiv")
+    assert first.key == "arxiv:2401.00001"
+
+
+def test_csv_with_only_some_of_our_columns_is_not_ours() -> None:
+    with pytest.raises(ImportFormatError, match="Unrecognised export format"):
+        detect_format("id,title,doi\nSRS00001,T,10.1/a\n")
