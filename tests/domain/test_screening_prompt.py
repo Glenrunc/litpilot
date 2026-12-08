@@ -223,7 +223,8 @@ def test_quote_found_despite_pdf_line_breaks_case_and_punctuation(quote: str) ->
     [
         (
             "Customer records are encrypted before any prompt",
-            "Quote for a:1 not found in its full text",
+            'Quote for a:1 not found in its full text: "Customer records are encrypted before '
+            'any prompt"',
         ),
         ("before any", "Quote for a:1 is shorter than 20 characters"),
         (None, "Quote for a:1 is shorter than 20 characters"),
@@ -306,5 +307,34 @@ def test_quote_found_despite_ligatures_and_mathematical_letters(quote: str) -> N
 
 def test_a_quote_absent_from_a_text_with_ligatures_is_still_refused() -> None:
     assert not quote_found("We specifically measure how rarely", LIGATURES)
-    with pytest.raises(ReplyError, match=r"^Quote for a:1 not found in its full text"):
+    with pytest.raises(ReplyError, match=r'^Quote for a:1 not found in its full text: "'):
         parse_full_text_reply(_ft_reply("the set T of secrets is never sent"), "a:1", LIGATURES)
+
+
+def test_a_long_rejected_quote_is_cut_at_200_characters_in_the_error() -> None:
+    quote = "z" * 250
+    with pytest.raises(ReplyError) as failed:
+        parse_full_text_reply(_ft_reply(quote), "a:1", TEXT)
+    assert str(failed.value) == f'Quote for a:1 not found in its full text: "{"z" * 200}…"'
+
+
+def test_a_quote_of_exactly_200_characters_is_shown_whole_in_the_error() -> None:
+    quote = "z" * 200
+    with pytest.raises(ReplyError) as failed:
+        parse_full_text_reply(_ft_reply(quote), "a:1", TEXT)
+    assert str(failed.value) == f'Quote for a:1 not found in its full text: "{quote}"'
+
+
+def test_full_text_prompt_asked_again_names_the_quotes_not_found() -> None:
+    prompt = build_full_text_prompt(
+        CRITERIA, ONE, TEXT, rejected=["an invented sentence here", "another wrong one here"]
+    )
+    assert prompt.endswith(
+        "passage of the full text your decision rests on.\n"
+        'Your earlier quote was not found word for word in the full text: "an invented '
+        'sentence here".\n'
+        'Your earlier quote was not found word for word in the full text: "another wrong one '
+        'here".\n'
+        "Copy the passage exactly as it is written in the full text above.\n"
+    )
+    assert "earlier quote" not in build_full_text_prompt(CRITERIA, ONE, TEXT)

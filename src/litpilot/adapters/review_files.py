@@ -200,6 +200,7 @@ def _run(data: dict[str, Any]) -> ScreeningRun:
         batches=data["batches"],
         decided=data["decided"],
         omitted=data.get("omitted", 0),  # absent before omissions were counted
+        requoted=data.get("requoted", 0),  # absent before quotes were asked again
         # Saved before the field was renamed (cost_usd): same value under the old name.
         api_equivalent_usd=data.get("api_equivalent_usd", data.get("cost_usd", 0.0)),
     )

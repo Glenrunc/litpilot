@@ -100,6 +100,7 @@ def _review(review_id: str = "abc123def456") -> Review:
                     batches=3,
                     decided=60,
                     omitted=2,
+                    requoted=3,
                     api_equivalent_usd=1.25,
                 )
             }
@@ -305,11 +306,12 @@ def test_two_texts_of_one_review_and_a_run_without_any_cost(tmp_path: Path) -> N
     data = json.loads(path.read_text(encoding="utf-8"))
     del data["screening_runs"]["title_abstract"]["first"]["api_equivalent_usd"]
     del data["screening_runs"]["title_abstract"]["first"]["omitted"]
+    del data["screening_runs"]["title_abstract"]["first"]["requoted"]
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = files.load("r2")
     assert loaded is not None
     run = loaded.screening_runs["title_abstract"]["first"]
-    assert (run.api_equivalent_usd, run.omitted) == (0.0, 0)
+    assert (run.api_equivalent_usd, run.omitted, run.requoted) == (0.0, 0, 0)
 
 
 def test_extraction_run_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: Path) -> None:

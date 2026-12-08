@@ -31,6 +31,7 @@ from litpilot.domain.screening_prompt import (
     PROMPT_VERSION,
     SYSTEM_PROMPT,
     PriorDecision,
+    QuoteNotFoundError,
     RecordText,
     build_full_text_prompt,
     build_prompt,
@@ -410,6 +411,7 @@ def import_included(
 # ----------------------------------------------------------------- automated passes
 
 MAX_LEFT_OUT = 3  # a record left out of this many replies stops the pass
+MAX_QUOTE_TRIES = 3  # a full-text quote not found this many times stops the pass
 METHOD = "claude -p (isolated print session: no tools, no settings, empty folder)"
 # Default models (Claude Code aliases): both passes, which judge every record, use the
 # cheaper sonnet; the resolver, which only settles disagreements, uses opus.
@@ -496,15 +498,7 @@ class PassRunner:
         criteria = review.screening_criteria[stage]
         if stage == Stage.FULL_TEXT:
             [merged] = batch
-            key = _key(merged)
-            text = self.texts.load_text(review.id, key) if self.texts else None
-            if text is None:
-                raise ScreeningError(f"The stored full text of {key} is missing")
-            priors = self._priors(review, stage, reviewer, merged)
-            prompt = build_full_text_prompt(criteria, _record_text(merged), text, priors)
-            answer = self.judge.judge(SYSTEM_PROMPT, prompt, full_text_schema(key))
-            entries, missing = parse_full_text_reply(answer.structured, key, text)
-            return entries, missing, answer
+            return self._judge_full_text(review, reviewer, merged)
         records = [_record_text(m) for m in batch]
         ids = [r.record_id for r in records]
         if duplicate := next((i for i in ids if ids.count(i) > 1), None):
@@ -522,6 +516,36 @@ class PassRunner:
         answer = self.judge.judge(SYSTEM_PROMPT, prompt, reply_schema(ids))
         entries, missing = parse_partial_reply(answer.structured, ids)
         return entries, missing, answer
+
+    def _judge_full_text(
+        self, review: Review, reviewer: Reviewer, merged: MergedRecord
+    ) -> tuple[list[tuple[str, Verdict, str]], list[str], JudgeAnswer]:
+        """One record judged from its full text. A quote not found in the text is asked
+        for again, naming it, in a new isolated call; the rejected calls are counted on
+        the run, and MAX_QUOTE_TRIES rejected quotes stop the pass."""
+        stage, key = Stage.FULL_TEXT, _key(merged)
+        text = self.texts.load_text(review.id, key) if self.texts else None
+        if text is None:
+            raise ScreeningError(f"The stored full text of {key} is missing")
+        run = review.screening_runs[stage][reviewer]
+        priors = self._priors(review, stage, reviewer, merged)
+        rejected: list[str] = []
+        while True:
+            prompt = build_full_text_prompt(
+                review.screening_criteria[stage], _record_text(merged), text, priors, rejected
+            )
+            answer = self.judge.judge(SYSTEM_PROMPT, prompt, full_text_schema(key))
+            try:
+                entries, missing = parse_full_text_reply(answer.structured, key, text)
+            except QuoteNotFoundError as exc:
+                run.model = answer.model or run.model
+                run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
+                rejected.append(exc.quote)
+                if len(rejected) == MAX_QUOTE_TRIES:
+                    raise ScreeningError(f"{exc} (after {MAX_QUOTE_TRIES} attempts)") from exc
+                run.requoted += 1
+                continue
+            return entries, missing, answer
 
     def run(self, review: Review, stage: Stage, reviewer: Reviewer) -> None:
         """Judge the pending records until none is left or a batch fails; a failure is

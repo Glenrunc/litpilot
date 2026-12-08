@@ -230,6 +230,7 @@ def _run_summary(run: ScreeningRun) -> dict[str, Any]:
         "batches": run.batches,
         "decided": run.decided,
         "omitted": run.omitted,
+        "requoted": run.requoted,
         "api_equivalent_usd": run.api_equivalent_usd,
         "error": run.error,
     }

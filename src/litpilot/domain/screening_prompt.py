@@ -45,8 +45,21 @@ class PriorDecision:
     reason: str
 
 
+MAX_SHOWN_QUOTE = 200  # characters of a rejected quote kept in an error message
+
+
 class ReplyError(ValueError):
     """Raised when a model's reply is not one valid decision per expected record."""
+
+
+class QuoteNotFoundError(ReplyError):
+    """Raised when a full-text decision quotes a passage that is not in the text; the
+    message shows the quote, cut at MAX_SHOWN_QUOTE characters."""
+
+    def __init__(self, record_id: str, quote: str) -> None:
+        self.quote = quote
+        shown = quote if len(quote) <= MAX_SHOWN_QUOTE else quote[:MAX_SHOWN_QUOTE] + "…"
+        super().__init__(f'Quote for {record_id} not found in its full text: "{shown}"')
 
 
 def _record_block(record: RecordText, priors: Sequence[PriorDecision]) -> str:
@@ -166,8 +179,10 @@ def build_full_text_prompt(
     record: RecordText,
     text: str,
     priors: Sequence[PriorDecision] = (),
+    rejected: Sequence[str] = (),
 ) -> str:
-    """The user message for one record's full-text decision (one record per call)."""
+    """The user message for one record's full-text decision (one record per call);
+    rejected are the record's earlier quotes that were not found in the text."""
     prompt = (
         "Stage: full text screening.\n\n"
         f"Eligibility criteria:\n{criteria.strip()}\n\n"
@@ -177,6 +192,10 @@ def build_full_text_prompt(
     )
     if priors:
         prompt += "The two reviewers disagreed on this record: settle it.\n"
+    for quote in rejected:
+        prompt += f'Your earlier quote was not found word for word in the full text: "{quote}".\n'
+    if rejected:
+        prompt += "Copy the passage exactly as it is written in the full text above.\n"
     return prompt
 
 
@@ -216,5 +235,5 @@ def parse_full_text_reply(
     if len(quote) < MIN_QUOTE_CHARS:
         raise ReplyError(f"Quote for {record_id} is shorter than {MIN_QUOTE_CHARS} characters")
     if not quote_found(quote, text):
-        raise ReplyError(f"Quote for {record_id} not found in its full text")
+        raise QuoteNotFoundError(record_id, quote)
     return [(key, verdict, f'{reason} | quote: "{quote}"')], []

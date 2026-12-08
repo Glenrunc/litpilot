@@ -674,23 +674,28 @@ class TextMemory:
 class QuotingJudge:
     """Includes with a quote taken from the text it is shown, or a made-up one."""
 
-    def __init__(self, invent: bool = False) -> None:
+    def __init__(
+        self, invent: bool = False, wrong_first: int = 0, cost: float | None = 0.1
+    ) -> None:
         self.prompts: list[str] = []
         self.systems: list[str] = []
         self.invent = invent
+        self.wrong_first = wrong_first  # made-up quotes before the right one
+        self.cost = cost
 
     def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
         self.prompts.append(prompt)
         self.systems.append(system_prompt)
         [record_id] = schema["properties"]["decisions"]["items"]["properties"]["record_id"]["enum"]
-        quote = "a sentence the article never says" if self.invent else "customer data is masked"
+        wrong = self.invent or len(self.prompts) <= self.wrong_first
+        quote = "a sentence the article never says" if wrong else "customer data is masked"
         row = {
             "record_id": record_id,
             "decision": "include",
             "reason": "Fits: masking",
             "quote": quote,
         }
-        return JudgeAnswer({"decisions": [row]}, "model-x", 0.1)
+        return JudgeAnswer({"decisions": [row]}, "model-x", self.cost)
 
 
 def _full_text_review() -> tuple[Review, TextMemory]:
@@ -727,17 +732,53 @@ def test_full_text_pass_reads_each_retrieved_text_one_record_at_a_time() -> None
     assert review.screening_runs["full_text"]["first"].status == SearchStatus.DONE
 
 
-def test_invented_quote_stops_the_full_text_pass() -> None:
+def test_invented_quote_stops_the_full_text_pass_after_three_attempts() -> None:
     review, texts = _full_text_review()
-    runner = PassRunner(QuotingJudge(invent=True), lambda: NOON, lambda _: None, 20, texts)
+    judge = QuotingJudge(invent=True)
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 20, texts)
     runner.begin(review, FT, FIRST, CRITERIA_TEXT)
     runner.run(review, FT, FIRST)
     run = review.screening_runs["full_text"]["first"]
     assert (run.status, run.error) == (
         SearchStatus.FAILED,
-        "Quote for db:1 not found in its full text",
+        'Quote for db:1 not found in its full text: "a sentence the article never says" '
+        "(after 3 attempts)",
     )
+    assert len(judge.prompts) == 3
+    assert (run.requoted, run.decided, run.batches) == (2, 0, 0)
+    assert run.model == "model-x"  # the model that answered, even if it never quoted right
+    assert run.api_equivalent_usd == pytest.approx(0.3)  # every attempt is counted
     assert review.screening.get("full_text", {}).get("first", {}) == {}
+
+
+def test_rejected_attempts_without_a_reported_cost_add_nothing() -> None:
+    review, texts = _full_text_review()
+    runner = PassRunner(
+        QuotingJudge(invent=True, cost=None), lambda: NOON, lambda _: None, 20, texts
+    )
+    runner.begin(review, FT, FIRST, CRITERIA_TEXT)
+    runner.run(review, FT, FIRST)
+    assert review.screening_runs["full_text"]["first"].api_equivalent_usd == 0.0
+
+
+def test_a_quote_not_found_is_asked_again_and_the_pass_goes_on() -> None:
+    review, texts = _full_text_review()
+    judge = QuotingJudge(wrong_first=2)
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 20, texts)
+    runner.begin(review, FT, FIRST, CRITERIA_TEXT)
+    runner.run(review, FT, FIRST)
+    run = review.screening_runs["full_text"]["first"]
+    assert (run.status, run.error) == (SearchStatus.DONE, None)
+    assert sorted(review.screening["full_text"]["first"]) == ["db:1", "db:3"]
+    assert (run.requoted, run.decided, run.batches) == (2, 2, 2)
+    assert run.api_equivalent_usd == pytest.approx(0.4)  # 3 calls for db:1, 1 for db:3
+    assert len(judge.prompts) == 4
+    note = 'Your earlier quote was not found word for word in the full text: "a sentence the'
+    assert note not in judge.prompts[0]
+    assert judge.prompts[1].count(note) == 1
+    assert judge.prompts[2].count(note) == 2  # both earlier quotes are named
+    assert note not in judge.prompts[3]  # the next record starts afresh
+    assert all(p.startswith("Stage: full text screening.") for p in judge.prompts)
 
 
 def test_full_text_resolver_sees_both_passes() -> None:
