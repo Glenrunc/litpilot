@@ -20,7 +20,13 @@ from litpilot.domain.prisma import (
 from litpilot.domain.query import DATABASE_LABELS, Database, build_search
 from litpilot.services.full_text import full_text_counts
 from litpilot.services.review import ImportedFile, Review, SearchStatus, SourceSearch
-from litpilot.services.screening import Reviewer, Stage, exclusion_reasons, screening_status
+from litpilot.services.screening import (
+    Reviewer,
+    Stage,
+    exclusion_reasons,
+    included,
+    screening_status,
+)
 
 DIRECT_SOURCES = {
     "pubmed": ("PubMed", "NCBI E-utilities API, searched by litpilot"),
@@ -124,6 +130,14 @@ def _citations(review: Review) -> CitationEntry | None:
     )
 
 
+def _included_versions(
+    review: Review, linked: tuple[tuple[str, ...], ...]
+) -> tuple[tuple[str, ...], ...]:
+    """The linked versions of the studies included after full text."""
+    chosen = {m.members[0] for m in included(review, Stage.FULL_TEXT)}
+    return tuple(work for work in linked if work[0] in chosen)
+
+
 def _screening(review: Review) -> ScreeningCounts | None:
     title_abstract = screening_status(review, Stage.TITLE_ABSTRACT)
     started = any(title_abstract.decided[r] for r in (Reviewer.FIRST, Reviewer.SECOND))
@@ -137,7 +151,8 @@ def _screening(review: Review) -> ScreeningCounts | None:
         awaiting=title_abstract.undecided,
         assessed=full_text.included + full_text.excluded,
         excluded_full_text=tuple(exclusion_reasons(review, Stage.FULL_TEXT)),
-        included=full_text.included,
+        included=full_text.works.included,
+        versions=_included_versions(review, full_text.works.linked),
         agreement_title_abstract=title_abstract.agreement,
         agreement_full_text=full_text.agreement,
         audits=tuple(r.agreement for r in title_abstract.audit_rounds if r.agreement.compared),

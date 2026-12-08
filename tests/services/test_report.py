@@ -398,3 +398,23 @@ def test_screening_imported_from_another_tool_is_reported_as_such() -> None:
         ("title and abstract", "Rayyan, file included.ris imported 2026-11-02"),
     )
     assert counts.excluded_full_text == ()
+
+
+def test_screening_counts_studies_by_work_and_lists_their_versions() -> None:
+    title = "RewardDS: privacy-preserving fine-tuning with synthetic data"
+    records = (
+        Record("db", "0", title, authors=("Ma, Wei",), doi="10.48448/talk"),
+        Record("db", "1", title, authors=("Wei Ma",), doi="10.18653/paper"),
+        Record("db", "2", "Distinct reported study about hospital records", doi="10.5/2"),
+    )
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.searches = {
+        "db": SourceSearch(SearchStatus.DONE, SourceResult("db", "Q", 3, records), finished_at=DAY1)
+    }
+    verdicts = {"db:0": "include", "db:1": "include", "db:2": "include"}
+    for stage in Stage:
+        for reviewer in (Reviewer.FIRST, Reviewer.SECOND):
+            _decide(review, stage, reviewer, verdicts)
+    counts = build_report(review, TODAY, "1").screening
+    assert counts is not None
+    assert (counts.assessed, counts.included, counts.versions) == (3, 2, (("db:0", "db:1"),))

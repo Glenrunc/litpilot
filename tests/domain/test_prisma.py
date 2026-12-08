@@ -686,3 +686,30 @@ def test_selection_text_lists_every_audit_round() -> None:
         "decisions agreed with the final verdicts (96%), Cohen's kappa 0.90; round 2, 40/50 "
         "decisions agreed with the final verdicts (80%). [to complete]"
     ) in text
+
+
+# ------------------------------------------------------- versions of one work
+
+VERSIONS = (("openalex:W1", "arxiv:2502.1"), ("openalex:W3", "zenodo:4", "zenodo:5"))
+
+
+def test_versions_of_one_work_count_as_one_study_and_are_listed() -> None:
+    counts = dataclasses.replace(SCREENED, versions=VERSIONS)
+    text = to_markdown(_report(screening=counts))
+    assert (
+        "agreement 47/50 (94%), Cohen's kappa 0.80. Studies included: 20, reported in 23 "
+        "records: versions of one work count once (records left apart by deduplication "
+        "(different DOIs) are versions of one work when their titles are identical once "
+        "normalised (at least 30 characters) and they have an author name in common): "
+        "openalex:W1 = arxiv:2502.1; openalex:W3 = zenodo:4 = zenodo:5. Human audit"
+    ) in text
+
+
+def test_flow_diagram_counts_reports_of_the_included_studies() -> None:
+    counts = dataclasses.replace(SCREENED, versions=VERSIONS)
+    texts = [t for _, t in _texts(flow_svg(_report(screening=counts)))]
+    assert "Reports excluded (n = 27)" in texts  # 50 assessed, 23 reports included
+    assert "Studies included in review (n = 20)" in texts
+    assert "Reports of included studies (n = 23)" in texts
+    plain = [t for _, t in _texts(flow_svg(_report(screening=SCREENED)))]
+    assert not any(t.startswith("Reports of included") for t in plain)

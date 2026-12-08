@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from xml.sax.saxutils import escape
 
+from litpilot.domain.dedup import VERSION_RULE
 from litpilot.domain.protocol import Limits
 from litpilot.domain.screening import Agreement
 
@@ -64,7 +65,7 @@ class ScreeningCounts:
     awaiting: int  # records without a final title/abstract verdict yet
     assessed: int  # full-text reports with a final verdict
     excluded_full_text: tuple[tuple[str, int], ...]  # (reason, count), most frequent first
-    included: int  # studies included after full text
+    included: int  # studies (works) included after full text
     agreement_title_abstract: Agreement
     agreement_full_text: Agreement
     audits: tuple[Agreement, ...]  # human audit rounds of title/abstract verdicts, begun
@@ -73,6 +74,13 @@ class ScreeningCounts:
     not_retrieved: int | None = None
     # Stages screened in another tool, whose included list was imported: (stage, how)
     outside: tuple[tuple[str, str], ...] = ()
+    # Included studies reported in several records (VERSION_RULE), as their record keys
+    versions: tuple[tuple[str, ...], ...] = ()
+
+    @property
+    def included_reports(self) -> int:
+        """Reports (records) of the included studies: every version counts."""
+        return self.included + sum(len(work) - 1 for work in self.versions)
 
 
 @dataclass(frozen=True)
@@ -314,7 +322,7 @@ def _audit_text(a: Agreement) -> str:
 
 def _selection_text(s: ScreeningCounts) -> str:
     reasons = "; ".join(f"{reason}: {n}" for reason, n in s.excluded_full_text)
-    excluded_full_text = s.assessed - s.included
+    excluded_full_text = s.assessed - s.included_reports
     rounds = [_audit_text(a) for a in s.audits]
     if len(rounds) == 1:
         audit = f" Human audit of a random sample: {rounds[0]}."
@@ -337,8 +345,18 @@ def _selection_text(s: ScreeningCounts) -> str:
         + f"{s.assessed} reports assessed, {excluded_full_text} excluded"
         + (f" ({reasons})" if reasons else "")
         + f"; agreement {_stage_agreement(s, _STAGES[1], s.agreement_full_text)}. "
-        f"Studies included: {s.included}.{audit} "
+        f"Studies included: {s.included}{_versions_text(s)}.{audit} "
         f"{_who_screened(s.passes, retrieval_known=s.sought is not None)}"
+    )
+
+
+def _versions_text(s: ScreeningCounts) -> str:
+    if not s.versions:
+        return ""
+    works = "; ".join(" = ".join(work) for work in s.versions)
+    return (
+        f", reported in {s.included_reports} records: versions of one work count once "
+        f"({VERSION_RULE}): {works}"
     )
 
 
@@ -510,9 +528,20 @@ def _selection(
         (
             None,
             [f"Reports assessed for eligibility (n = {s.assessed})"],
-            [f"Reports excluded (n = {s.assessed - s.included})", *_reason_lines(s)],
+            [f"Reports excluded (n = {s.assessed - s.included_reports})", *_reason_lines(s)],
         ),
-        ("Included", [f"Studies included in review (n = {s.included})"], None),
+        (
+            "Included",
+            [
+                f"Studies included in review (n = {s.included})",
+                *(
+                    [f"Reports of included studies (n = {s.included_reports})"]
+                    if s.versions
+                    else []
+                ),
+            ],
+            None,
+        ),
     ]
     centre = 20 + _BOX_WIDTH // 2
     parts: list[str] = []
