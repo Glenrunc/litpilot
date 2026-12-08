@@ -17,6 +17,7 @@ from pdf_maker import make_pdf
 
 from litpilot.adapters.review_files import ReviewFiles
 from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.dedup import VERSION_RULE
 from litpilot.domain.extraction import FormField
 from litpilot.domain.mesh import MeshSuggestion
 from litpilot.domain.protocol import Protocol
@@ -1192,6 +1193,15 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         "undecided": 2,
         "human": None,
         "human_rounds": [],
+        "works": {
+            "rule": VERSION_RULE,
+            "count": 2,
+            "included": 0,
+            "excluded": 0,
+            "undecided": 2,
+            "linked": [],
+        },
+        "inconsistent_works": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
         "runs": {},
     }
@@ -2104,3 +2114,43 @@ async def test_chase_reads_back_our_own_csv_and_ris_exports(tmp_path: Path) -> N
             )
             await _call(client, "chase_citations", review_id="r1", included_path=path)
     assert seen == [Seeds(dois=("10.1/a",)), Seeds(dois=("10.1/a",))]
+
+
+# --------------------------------------------------------- versions of one work
+
+WORK = "RewardDS: privacy-preserving fine-tuning with synthetic data"
+
+
+def _versions(_: Protocol) -> SourceResult:
+    records = (
+        Record("openalex", "W1", WORK, authors=("Ma, Wei",), doi="10.48448/talk"),
+        Record("openalex", "W2", WORK, authors=("Wei Ma",), doi="10.18653/paper"),
+    )
+    return SourceResult("openalex", "OA Q", 2, records)
+
+
+@pytest.mark.anyio
+async def test_status_lists_inconsistent_works_and_the_resolver_settles_them() -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    server = create_server(store, Sources({"openalex": _versions}, _chaser, _suggest))
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"openalex:W1": "exclude", "openalex:W2": "include"})
+        before = await _call(client, "screening_status", review_id="r1")
+        batch = await _call(client, "screening_batch", review_id="r1", reviewer="resolver")
+        after = await _screen(client, "resolver", {"openalex:W1": "include"})
+    assert before["inconsistent_works"] == [["openalex:W1", "openalex:W2"]]
+    assert (before["included"], before["undecided"]) == (0, 2)
+    assert [r["record_id"] for r in batch["records"]] == ["openalex:W1", "openalex:W2"]
+    assert after["inconsistent_works"] == []
+    assert after["works"] == {
+        "rule": VERSION_RULE,
+        "count": 1,
+        "included": 1,
+        "excluded": 0,
+        "undecided": 0,
+        "linked": [["openalex:W1", "openalex:W2"]],
+    }
+    assert after["included"] == 2

@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Protocol as Port
 
 from litpilot.domain.chasing import Seeds, seeds_from_records
-from litpilot.domain.dedup import MergedRecord, deduplicate
+from litpilot.domain.dedup import MergedRecord, deduplicate, link_versions
 from litpilot.domain.record import Record
 from litpilot.domain.screening import (
     Agreement,
@@ -94,7 +94,8 @@ def _verdicts(
     return found
 
 
-def _final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -> dict[str, Verdict]:
+def _record_final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -> dict[str, Verdict]:
+    """Each record's own final verdict, before versions of one work are compared."""
     outside = review.outside_screening.get(stage)
     if outside is not None:  # screened in another tool: the imported list is included
         chosen = set(outside.included)
@@ -104,6 +105,36 @@ def _final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -> dict[s
         _verdicts(review, stage, Reviewer.SECOND, pool),
         _verdicts(review, stage, Reviewer.RESOLVER, pool),
     )
+
+
+def _settled(
+    review: Review, stage: Stage, pool: Sequence[MergedRecord]
+) -> tuple[dict[str, Verdict], tuple[tuple[str, ...], ...]]:
+    """Final verdicts, and the works whose versions still have contradictory verdicts.
+
+    Versions of one work whose own verdicts differ take the resolver's verdict where it
+    gave one; while they still differ, none of them has a final verdict.
+    """
+    final = _record_final(review, stage, pool)
+    if stage in review.outside_screening:
+        return final, ()
+    resolver = _verdicts(review, stage, Reviewer.RESOLVER, pool)
+    inconsistent: list[tuple[str, ...]] = []
+    for work in link_versions(pool):
+        if len({final[k] for k in work if k in final}) < 2:
+            continue
+        settled = {k: resolver.get(k, final.get(k)) for k in work}
+        if len({v for v in settled.values() if v is not None}) < 2:
+            final.update({k: v for k, v in settled.items() if v is not None})
+            continue
+        inconsistent.append(work)
+        for key in work:
+            final.pop(key, None)
+    return final, tuple(inconsistent)
+
+
+def _final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) -> dict[str, Verdict]:
+    return _settled(review, stage, pool)[0]
 
 
 def _pool(review: Review, stage: Stage) -> list[MergedRecord]:
@@ -152,7 +183,12 @@ def _allowed(
             "decisions cannot be added to here"
         )
     if reviewer == Reviewer.RESOLVER:
-        return _disagreements(review, stage, pool), "is not a disagreement between the passes"
+        _, inconsistent = _settled(review, stage, pool)
+        versions = {key for work in inconsistent for key in work}
+        return _disagreements(review, stage, pool) | versions, (
+            "is neither a disagreement between the passes nor a version of a work with "
+            "contradictory verdicts"
+        )
     if reviewer == Reviewer.HUMAN:
         keys = _audit_round(review, stage, audit_round)
         number = review.audit[stage].index(keys) + 1
@@ -164,10 +200,15 @@ def pending(
     review: Review, stage: Stage, reviewer: Reviewer, audit_round: int | None = None
 ) -> list[MergedRecord]:
     """Records the reviewer still has to decide on, in screening order; for the human,
-    those of the latest audit round, or of audit_round."""
+    those of the latest audit round, or of audit_round. The resolver gets the
+    disagreements it has not settled and every version of each work whose versions have
+    contradictory verdicts, even those it decided on: one decision settles the work."""
     pool = _pool(review, stage)
     allowed, _ = _allowed(review, stage, reviewer, pool, audit_round)
     done = _verdicts(review, stage, reviewer, pool)
+    if reviewer == Reviewer.RESOLVER:
+        _, inconsistent = _settled(review, stage, pool)
+        done = {k: v for k, v in done.items() if not any(k in work for work in inconsistent)}
     return [m for m in pool if _key(m) in allowed and _key(m) not in done]
 
 
@@ -178,7 +219,25 @@ def record_decisions(
     go to the latest audit round (record_audit for an earlier one)."""
     pool = _pool(review, stage)
     allowed = _allowed(review, stage, reviewer, pool)
-    _store(review, stage, reviewer, _checked(stage, pool, entries, allowed), now)
+    checked = _checked(stage, pool, entries, allowed)
+    if reviewer == Reviewer.RESOLVER:
+        checked = _for_every_version(review, stage, pool, checked)
+    _store(review, stage, reviewer, checked, now)
+
+
+def _for_every_version(
+    review: Review, stage: Stage, pool: Sequence[MergedRecord], entries: Sequence[Entry]
+) -> list[Entry]:
+    """The resolver's entries, each one on a version of a work with contradictory
+    verdicts given for every version of that work."""
+    _, inconsistent = _settled(review, stage, pool)
+    by_member = {member: _key(m) for m in pool for member in m.members}
+    work_of = {key: work for work in inconsistent for key in work}
+    spread: list[Entry] = []
+    for key, verdict, reason in entries:
+        work = work_of.get(by_member[key], (key,))
+        spread += [(k if k != by_member[key] else key, verdict, reason) for k in work]
+    return spread
 
 
 def record_audit(
@@ -226,6 +285,17 @@ class AuditRound:
 
 
 @dataclass(frozen=True)
+class Works:
+    """Studies rather than records: versions of one work (VERSION_RULE) count once."""
+
+    linked: tuple[tuple[str, ...], ...]  # records that are versions of one work
+    count: int  # works at this stage
+    included: int
+    excluded: int
+    undecided: int
+
+
+@dataclass(frozen=True)
 class ScreeningStatus:
     records: int  # records to screen at this stage
     decided: Mapping[str, int]  # records decided per reviewer
@@ -235,13 +305,15 @@ class ScreeningStatus:
     excluded: int
     undecided: int  # no final verdict yet
     human: Agreement | None  # audit round 1 versus final verdicts, once begun
+    works: Works  # the counts by work
+    inconsistent_works: tuple[tuple[str, ...], ...]  # versions with contradictory verdicts
     audit_rounds: tuple[AuditRound, ...] = ()  # every audit round drawn, in order
 
 
 def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
     pool = _pool(review, stage)
     passes = {r: _verdicts(review, stage, r, pool) for r in Reviewer}
-    final = _final(review, stage, pool)
+    final, inconsistent = _settled(review, stage, pool)
     pair = agreement(passes[Reviewer.FIRST], passes[Reviewer.SECOND])
     human = passes[Reviewer.HUMAN]
     rounds = tuple(
@@ -259,6 +331,23 @@ def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
         undecided=len(pool) - len(final),
         human=rounds[0].agreement if rounds and rounds[0].agreement.compared else None,
         audit_rounds=rounds,
+        works=_works(pool, final),
+        inconsistent_works=inconsistent,
+    )
+
+
+def _works(pool: Sequence[MergedRecord], final: Mapping[str, Verdict]) -> Works:
+    """Counts by work. The versions of a work share one final verdict, or none."""
+    linked = link_versions(pool)
+    later = {key for work in linked for key in work[1:]}
+    firsts = [_key(m) for m in pool if _key(m) not in later]
+    verdicts = [final.get(key) for key in firsts]
+    return Works(
+        linked=linked,
+        count=len(firsts),
+        included=verdicts.count(Verdict.INCLUDE),
+        excluded=verdicts.count(Verdict.EXCLUDE),
+        undecided=verdicts.count(None),
     )
 
 
@@ -347,12 +436,12 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
         if final.get(_key(merged)) != Verdict.EXCLUDE:
             continue
         first = _decision(review, stage, Reviewer.FIRST, merged)
-        second = _decision(review, stage, Reviewer.SECOND, merged)
-        if first is not None and second is not None and first.verdict == second.verdict:
-            reason = first.reason
-        else:  # a final verdict the passes disagree on always comes from the resolver
-            resolver = review.screening[stage][Reviewer.RESOLVER]
-            reason = next(resolver[k] for k in merged.members if k in resolver).reason
+        resolver = _decision(review, stage, Reviewer.RESOLVER, merged)
+        # The resolver decided on this record only to settle a disagreement, or a work
+        # whose versions got contradictory verdicts: its decision is then the final one.
+        # Otherwise both passes agreed, and the first pass gives the reason.
+        decisive = resolver if resolver is not None else first
+        reason = decisive.reason if decisive is not None else ""
         category = _category(reason)
         counts[category] = counts.get(category, 0) + 1
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
@@ -492,6 +581,18 @@ class PassRunner:
         if stage == Stage.FULL_TEXT:  # records without a retrieved full text are not judged
             retrieved = {k for k, info in review.full_texts.items() if info.retrieved}
             todo = [m for m in todo if _key(m) in retrieved]
+        if reviewer == Reviewer.RESOLVER:  # one record per work: its decision covers all
+            _, inconsistent = _settled(review, stage, _pool(review, stage))
+            work_of = {key: work for work in inconsistent for key in work}
+            seen: set[tuple[str, ...]] = set()
+            kept: list[MergedRecord] = []
+            for merged in todo:
+                work = work_of.get(_key(merged))
+                if work is None or work not in seen:
+                    kept.append(merged)
+                if work is not None:
+                    seen.add(work)
+            todo = kept
         if reviewer == Reviewer.SECOND:  # the other order from the first pass
             todo.reverse()
         return todo
@@ -501,9 +602,19 @@ class PassRunner:
     ) -> list[PriorDecision]:
         if reviewer != Reviewer.RESOLVER:
             return []
+        pool = _pool(review, stage)
+        _, inconsistent = _settled(review, stage, pool)
+        work = next((w for w in inconsistent if _key(merged) in w), None)
+        if work is None:
+            return [
+                PriorDecision(name, d.verdict, d.reason)
+                for name, d in pass_decisions(review, stage, merged).items()
+            ]
         return [
-            PriorDecision(name, d.verdict, d.reason)
-            for name, d in pass_decisions(review, stage, merged).items()
+            PriorDecision(name, d.verdict, d.reason, _key(version))
+            for version in pool
+            if _key(version) in work
+            for name, d in pass_decisions(review, stage, version).items()
         ]
 
     def _judge_batch(

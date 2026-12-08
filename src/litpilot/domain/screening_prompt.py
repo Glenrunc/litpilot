@@ -8,7 +8,7 @@ rather than guessed at.
 
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +43,7 @@ class PriorDecision:
     reviewer: str
     verdict: Verdict
     reason: str
+    record: str | None = None  # the version decided on, for a work with several records
 
 
 MAX_SHOWN_QUOTE = 200  # characters of a rejected quote kept in an error message
@@ -62,6 +63,25 @@ class QuoteNotFoundError(ReplyError):
         super().__init__(f'Quote for {record_id} not found in its full text: "{shown}"')
 
 
+_VERSIONS = (
+    "Some decisions are on other versions of one work (preprint, published paper, "
+    "repository deposit), which got contradictory verdicts: settle the work with one "
+    "decision.\n"
+)
+
+
+def _prior_name(prior: PriorDecision) -> str:
+    on = f" on {prior.record}" if prior.record else ""
+    return f"{prior.reviewer} reviewer{on}"
+
+
+def _settle_note(priors: Iterable[PriorDecision], disagreed: str) -> str:
+    """What the resolver is asked: settle a disagreement, a work's versions, or both."""
+    shown = list(priors)
+    note = disagreed if any(p.record is None for p in shown) else ""
+    return note + (_VERSIONS if any(p.record for p in shown) else "")
+
+
 def _record_block(record: RecordText, priors: Sequence[PriorDecision]) -> str:
     lines = [
         f"record_id: {record.record_id}",
@@ -70,7 +90,7 @@ def _record_block(record: RecordText, priors: Sequence[PriorDecision]) -> str:
         f"journal: {record.journal or 'unknown'}",
         f"keywords: {', '.join(record.keywords) or 'none'}",
         f"abstract: {record.abstract or '(no abstract)'}",
-        *(f"{p.reviewer} reviewer: {p.verdict} ({p.reason})" for p in priors),
+        *(f"{_prior_name(p)}: {p.verdict} ({p.reason})" for p in priors),
     ]
     return "\n".join(lines) + "\n"
 
@@ -89,7 +109,10 @@ def build_prompt(
         f"Records (decide on every one):\n\n{blocks}"
     )
     if priors:
-        prompt += "\nThe two reviewers disagreed on these records: settle each one.\n"
+        prompt += "\n" + _settle_note(
+            (p for shown in priors.values() for p in shown),
+            "The two reviewers disagreed on these records: settle each one.\n",
+        )
     return prompt
 
 
@@ -190,8 +213,7 @@ def build_full_text_prompt(
         f"Full text (extracted from the PDF):\n{shown_text(text)}\n\n"
         "Quote, word for word, the passage of the full text your decision rests on.\n"
     )
-    if priors:
-        prompt += "The two reviewers disagreed on this record: settle it.\n"
+    prompt += _settle_note(priors, "The two reviewers disagreed on this record: settle it.\n")
     for quote in rejected:
         prompt += f'Your earlier quote was not found word for word in the full text: "{quote}".\n'
     if rejected:

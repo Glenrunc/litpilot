@@ -121,7 +121,12 @@ blinded passes, `reviewer="first"` and `reviewer="second"`, ideally run in separ
 subagents: `screening_batch` gives each pass only the records it has not decided and
 never the other pass's decisions, and `record_screening` stores each include/exclude
 decision with its reason. `screening_status` reports agreement and Cohen's kappa; a
-`resolver` pass settles the disagreements, seeing both decisions; `screening_audit` draws
+`resolver` pass settles the disagreements, seeing both decisions. Versions of one work
+that deduplication keeps apart (a preprint and its paper with two DOIs, several repository
+deposits) are linked when their titles are identical once normalised and they share an
+author name; `screening_status` counts studies by work and lists those links, and a work
+whose versions got contradictory verdicts has no final verdict until the resolver settles
+it once for all its versions. `screening_audit` draws
 a reproducible random sample for a human check (`reviewer="human"`), whose agreement with
 the final verdicts is reported too. Calling it again draws a new round of records audited
 in no earlier round; earlier rounds are kept, and agreement is reported per round. The same steps run on full text (`stage="full_text"`)

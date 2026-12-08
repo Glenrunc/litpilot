@@ -23,6 +23,7 @@ from litpilot.services.screening import (
     Reviewer,
     ScreeningError,
     Stage,
+    Works,
     draw_audit,
     exclusion_reasons,
     included,
@@ -127,7 +128,7 @@ def test_resolver_gets_only_the_disagreements_and_settles_them() -> None:
     _decide(review, FIRST, {"db:1": IN, "db:2": IN, "db:3": OUT, "db:4": OUT})
     _decide(review, SECOND, {"db:1": IN, "db:2": OUT, "db:3": IN, "db:4": OUT})
     assert _keys(pending(review, TA, RESOLVER)) == ["db:2", "db:3"]
-    with pytest.raises(ScreeningError, match=r"^'db:1' is not a disagreement"):
+    with pytest.raises(ScreeningError, match=r"^'db:1' is neither a disagreement between"):
         _decide(review, RESOLVER, {"db:1": OUT})
     _decide(review, RESOLVER, {"db:2": IN})
     assert _keys(pending(review, TA, RESOLVER)) == ["db:3"]
@@ -895,3 +896,128 @@ def test_requested_model_is_shown_from_the_start_then_the_reported_one() -> None
     assert review.screening_runs["title_abstract"]["first"].model == "opus"
     runner.run(review, TA, FIRST)
     assert review.screening_runs["title_abstract"]["first"].model == "model-x"
+
+
+# ------------------------------------------------------- versions of one work
+
+WORK_TITLE = "RewardDS: privacy-preserving fine-tuning with synthetic data"
+
+
+def _versions_review() -> Review:
+    """db:1 and db:2 are one work (a talk and the paper: two DOIs that never merge, same
+    title, author in common); db:3 is another study."""
+    records = (
+        Record("db", "1", WORK_TITLE, authors=("Ma, Wei",), doi="10.48448/talk"),
+        Record("db", "2", WORK_TITLE, authors=("Wei Ma", "Li Chen"), doi="10.18653/paper"),
+        _record("db", 3),
+    )
+    result = SourceResult("db", "q", 3, records)
+    return Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={"db": SourceSearch(SearchStatus.DONE, result, finished_at=NOON)},
+    )
+
+
+def _both(review: Review, verdicts: dict[str, Verdict], stage: Stage = TA) -> None:
+    for reviewer in (FIRST, SECOND):
+        _decide(review, reviewer, verdicts, stage)
+
+
+def test_versions_with_one_verdict_count_as_one_included_study() -> None:
+    review = _versions_review()
+    _both(review, {"db:1": IN, "db:2": IN, "db:3": IN})
+    status = screening_status(review, TA)
+    assert (status.records, status.included) == (3, 3)
+    assert status.works == Works(
+        linked=(("db:1", "db:2"),), count=2, included=2, excluded=0, undecided=0
+    )
+    assert status.inconsistent_works == ()
+
+
+def test_versions_with_contradictory_verdicts_have_no_final_verdict() -> None:
+    review = _versions_review()
+    _both(review, {"db:1": OUT, "db:2": IN, "db:3": IN})
+    status = screening_status(review, TA)
+    assert (status.included, status.excluded, status.undecided) == (1, 0, 2)
+    assert (status.works.included, status.works.undecided) == (1, 1)
+    assert status.inconsistent_works == (("db:1", "db:2"),)
+    assert _keys(included(review, TA)) == ["db:3"]  # not sent to full text until settled
+
+
+def test_resolver_settles_an_inconsistent_work_for_all_its_versions() -> None:
+    review = _versions_review()
+    _both(review, {"db:1": OUT, "db:2": IN, "db:3": IN})
+    assert _keys(pending(review, TA, RESOLVER)) == ["db:1", "db:2"]
+    with pytest.raises(
+        ScreeningError,
+        match=r"^'db:3' is neither a disagreement between the passes nor a version of a work "
+        r"with contradictory verdicts$",
+    ):
+        _decide(review, RESOLVER, {"db:3": OUT})
+    _decide(review, RESOLVER, {"db:2": IN})
+    resolver = review.screening["title_abstract"]["resolver"]
+    assert {k: d.verdict for k, d in resolver.items()} == {"db:1": IN, "db:2": IN}
+    status = screening_status(review, TA)
+    assert (status.included, status.inconsistent_works, status.works.included) == (3, (), 2)
+    assert pending(review, TA, RESOLVER) == []
+
+
+def test_an_earlier_disagreement_settlement_does_not_settle_the_work() -> None:
+    review = _versions_review()
+    _decide(review, FIRST, {"db:1": IN, "db:2": OUT})
+    _decide(review, SECOND, {"db:1": OUT, "db:2": OUT})
+    _decide(review, RESOLVER, {"db:1": IN})  # the disagreement, settled on its own
+    status = screening_status(review, TA)
+    assert status.inconsistent_works == (("db:1", "db:2"),)
+    assert _keys(pending(review, TA, RESOLVER)) == ["db:1", "db:2"]  # asked again, for the work
+    _decide(review, RESOLVER, {"db:1": OUT})
+    assert screening_status(review, TA).works.excluded == 1
+
+
+def test_work_settled_as_excluded_gives_the_resolver_reason() -> None:
+    review = _versions_review()
+    _both(review, {"db:1": OUT, "db:2": IN, "db:3": IN})
+    record_decisions(review, TA, RESOLVER, [("db:2", OUT, "Wrong topic: talk")], lambda: NOON)
+    assert exclusion_reasons(review, TA) == [("Wrong topic", 2)]
+
+
+def test_resolver_pass_sees_every_version_and_decides_once_for_the_work() -> None:
+    review = _versions_review()
+    _both(review, {"db:1": OUT, "db:2": IN, "db:3": IN})
+    judge = FakeJudge()
+    _run(review, RESOLVER, judge, size=10)
+    [prompt] = judge.prompts
+    assert "record_id: db:1" in prompt
+    assert "record_id: db:2" not in prompt
+    assert "first reviewer on db:1: exclude (reason for db:1)" in prompt
+    assert "second reviewer on db:2: include (reason for db:2)" in prompt
+    assert "versions of one work" in prompt
+    resolver = review.screening["title_abstract"]["resolver"]
+    assert {k: d.verdict for k, d in resolver.items()} == {"db:1": IN, "db:2": IN}
+
+
+def test_full_text_resolver_settles_a_work_from_the_version_it_has_a_text_for() -> None:
+    review = _versions_review()
+    _both(review, {"db:1": IN, "db:2": IN, "db:3": IN})
+    _both(review, {"db:1": IN, "db:2": OUT, "db:3": IN}, FT)
+    review.full_texts = {
+        "db:1": FullTextInfo(False, NOON, reason="no open-access PDF found"),
+        "db:2": FullTextInfo(True, NOON, "u2", "h2", 3, 40),
+        "db:3": FullTextInfo(True, NOON, "u3", "h3", 3, 40),
+    }
+    judge = QuotingJudge()
+    texts = TextMemory({"db:2": "The paper: customer data is masked."})
+    runner = PassRunner(judge, lambda: NOON, lambda _: None, 20, texts)
+    runner.begin(review, FT, RESOLVER, CRITERIA_TEXT)
+    runner.run(review, FT, RESOLVER)
+    [prompt] = judge.prompts
+    assert "record_id: db:2" in prompt
+    assert "first reviewer on db:1: include (reason for db:1)" in prompt
+    assert "second reviewer on db:2: exclude (reason for db:2)" in prompt
+    assert "disagreed" not in prompt
+    assert "settle the work with one decision" in prompt
+    resolver = review.screening["full_text"]["resolver"]
+    assert {k: d.verdict for k, d in resolver.items()} == {"db:1": IN, "db:2": IN}
+    status = screening_status(review, FT)
+    assert (status.included, status.works.included, status.inconsistent_works) == (3, 2, ())

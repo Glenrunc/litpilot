@@ -29,7 +29,7 @@ from litpilot.domain.api_queries import (
     build_semantic_scholar,
 )
 from litpilot.domain.chasing import parse_seeds, seeds_from_records
-from litpilot.domain.dedup import MergedRecord
+from litpilot.domain.dedup import VERSION_RULE, MergedRecord
 from litpilot.domain.export import screening_id, to_csv, to_ris
 from litpilot.domain.extraction import ExtractionError, FormField, charting_csv
 from litpilot.domain.importers import ImportFormatError, parse_export
@@ -111,7 +111,9 @@ Steps:
    criteria verbatim; each batch is judged by a fresh isolated model session, so the
    passes cannot see each other. By hand or by subagents: loop screening_batch ->
    record_screening for each reviewer, in separate contexts. screening_status gives
-   Cohen's kappa, and screening_audit draws a sample for a human (reviewer="human");
+   Cohen's kappa and counts by work (versions of one study count once; works whose
+   versions got contradictory verdicts are listed for the resolver), and
+   screening_audit draws a sample for a human (reviewer="human");
    calling it again draws a new round of other records.
    Then retrieve_full_texts (add_full_text for PDFs the user obtains another way) and
    repeat with stage="full_text"; export_records with
@@ -500,8 +502,9 @@ class ReviewTools:
 
         first and second are independent passes: each sees the records only, never the
         other pass's decisions. resolver gets only the records they disagree on, with both
-        decisions and reasons. human gets the latest audit round's sample (or that of
-        round), without any decision. Judge
+        decisions and reasons, and the versions of each work whose versions got
+        contradictory verdicts (one decision on any of them settles the work). human gets
+        the latest audit round's sample (or that of round), without any decision. Judge
         each record against the protocol's eligibility criteria, then call
         record_screening. full_text covers the records included on title and abstract:
         read their full text (DOI or arXiv) before deciding.
@@ -557,7 +560,13 @@ class ReviewTools:
         """Progress of each pass, agreement and Cohen's kappa between the first and second
         passes, unresolved disagreements, final include/exclude counts, and the human
         audit's agreement with the final verdicts for each round (human_rounds; human is
-        round 1)."""
+        round 1).
+
+        Counts are by record; works gives them by study, counting the versions of one
+        work (works.rule; works.linked lists them) once. inconsistent_works lists works
+        whose versions got contradictory verdicts: they have no final verdict until the
+        resolver settles them (run_screening_pass or record_screening with
+        reviewer="resolver" on any of their records)."""
         review = self._review(review_id)
         status = screening_status(review, Stage(stage))
         return {
@@ -574,6 +583,15 @@ class ReviewTools:
                 {"round": n, "sample_size": r.sample, **_agreement(r.agreement)}
                 for n, r in enumerate(status.audit_rounds, start=1)
             ],
+            "works": {
+                "rule": VERSION_RULE,
+                "count": status.works.count,
+                "included": status.works.included,
+                "excluded": status.works.excluded,
+                "undecided": status.works.undecided,
+                "linked": [list(work) for work in status.works.linked],
+            },
+            "inconsistent_works": [list(work) for work in status.inconsistent_works],
             "full_texts": full_text_counts(review)._asdict(),
             "runs": {
                 reviewer: _run_summary(run)
@@ -597,7 +615,9 @@ class ReviewTools:
         use the same text. model: a Claude Code model name or alias; by default both passes
         use "sonnet" (they judge every record) and the resolver "opus" (it only settles
         disagreements); give the second pass another model for two different judges. Run
-        reviewer="first" and "second", then "resolver" for the disagreements. Follow
+        reviewer="first" and "second", then "resolver" for the disagreements and the
+        works whose versions got contradictory verdicts (judged once, with every
+        version's decisions). Follow
         progress with screening_status (runs; api_equivalent_usd is what the calls would
         cost at API prices: with a Claude subscription nothing is billed, they count against
         the plan's usage limits); a failed pass resumes where it stopped when started again.

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from litpilot.domain.dedup import deduplicate
+from litpilot.domain.dedup import MergedRecord, deduplicate, link_versions
 from litpilot.domain.importers import parse_export
 from litpilot.domain.record import Record
 
@@ -376,3 +376,49 @@ def test_zenodo_deposit_still_merges_with_a_journal_version() -> None:
     zenodo = {**PREPRINT, "doi": "10.5281/zenodo.123", "journal": "Zenodo"}
     [merged] = deduplicate([_rec("z", **zenodo), _rec("p", **PUBLISHED)]).records
     assert (merged.members, merged.record.doi) == (("db:z", "db:p"), PUBLISHED["doi"])
+
+
+# ------------------------------------------------------- versions of one work
+
+
+def _merged(*records: Record) -> list[MergedRecord]:
+    """Each record on its own, as deduplication leaves versions with different DOIs."""
+    return [MergedRecord(r, (r.key,), ()) for r in records]
+
+
+def test_versions_need_the_same_title_and_an_author_name_in_common() -> None:
+    records = _merged(
+        _rec("1", doi="10.48550/arxiv.1", authors=("Ma, Wei", "Chen, Li")),
+        _rec("2", title="Another title, about something else entirely", authors=("Ma, Wei",)),
+        _rec("3", title=TITLE.upper() + "!", doi="10.1/pub", authors=("Li Chen",)),
+        _rec("4", doi="10.5281/zenodo.4", authors=("Smith, John",)),
+        _rec("5", doi="10.5281/zenodo.5"),
+    )
+    # 3 matches 1 once folded ("li" and "chen" in both), 4 and 5 share no author name
+    assert link_versions(records) == (("db:1", "db:3"),)
+
+
+def test_versions_are_linked_through_a_shared_record() -> None:
+    records = _merged(
+        _rec("1", authors=("Ma, Wei",)),
+        _rec("2", authors=("Okafor, Ada",)),
+        _rec("3", authors=("Okafor, A", "Ma W")),
+    )
+    assert link_versions(records) == (("db:1", "db:2", "db:3"),)
+
+
+def test_short_titles_and_one_letter_names_never_link() -> None:
+    short = "Editorial note on privacy"  # 25 characters once folded: under 30
+    records = _merged(
+        _rec("1", title=short, authors=("Ma, Wei",)),
+        _rec("2", title=short, authors=("Ma, Wei",)),
+        _rec("3", authors=("A",)),
+        _rec("4", authors=("A",)),
+    )
+    assert link_versions(records) == ()
+
+
+def test_a_merged_record_is_linked_by_its_first_member_key() -> None:
+    one = MergedRecord(_rec("1", authors=("Ma, Wei",)), ("db:1", "other:9"), ("doi",))
+    two = MergedRecord(_rec("2", authors=("Ma, Wei",)), ("db:2",), ())
+    assert link_versions([two, one]) == (("db:2", "db:1"),)

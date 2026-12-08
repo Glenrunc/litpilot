@@ -22,7 +22,7 @@ one of them from the review, while a missed duplicate is still caught at screeni
 
 import dataclasses
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from rapidfuzz import fuzz, process
@@ -220,3 +220,45 @@ def deduplicate(records: list[Record]) -> DedupResult:
         for root, indices in sorted(members_by_root.items())
     )
     return DedupResult(records=merged, identified=dict(identified))
+
+
+# ---------------------------------------------------------------- versions of one work
+
+VERSION_RULE = (
+    "records left apart by deduplication (different DOIs) are versions of one work when "
+    f"their titles are identical once normalised (at least {MIN_TITLE_LENGTH} characters) "
+    "and they have an author name in common"
+)
+
+
+def _name_words(record: Record) -> set[str]:
+    """Words of the authors' names, of two letters or more, so 'Ma, Wei' and 'Wei Ma'
+    give the same words whatever the order."""
+    return {w for author in record.authors for w in fold(author).split() if len(w) > 1}
+
+
+def link_versions(records: Sequence[MergedRecord]) -> tuple[tuple[str, ...], ...]:
+    """Groups of records that are versions of one work (VERSION_RULE), each as the keys
+    of their first source records in input order; records alone are left out. Linking
+    is transitive: a record sharing an author with each of two others joins all three."""
+    by_title: dict[str, list[int]] = defaultdict(list)
+    for i, merged in enumerate(records):
+        title = fold(merged.record.title)
+        if len(title) >= MIN_TITLE_LENGTH:
+            by_title[title].append(i)
+    root = list(range(len(records)))
+
+    def find(i: int) -> int:
+        while root[i] != i:
+            i = root[i]
+        return i
+
+    for rows in by_title.values():
+        for x, a in enumerate(rows):
+            for b in rows[x + 1 :]:
+                if _name_words(records[a].record) & _name_words(records[b].record):
+                    root[max(find(a), find(b))] = min(find(a), find(b))
+    groups: dict[int, list[str]] = defaultdict(list)
+    for i, merged in enumerate(records):
+        groups[find(i)].append(merged.members[0])
+    return tuple(tuple(keys) for keys in groups.values() if len(keys) > 1)
