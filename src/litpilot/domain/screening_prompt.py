@@ -7,6 +7,7 @@ rather than guessed at.
 """
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -190,8 +191,9 @@ def full_text_schema(record_id: str) -> dict[str, Any]:
 
 def _letters(text: str) -> str:
     """Lower-case letters and digits only: ignores case, punctuation, spacing and the
-    hyphenation and line breaks PDF extraction leaves in a text."""
-    return _NOT_ALNUM.sub("", text.lower())
+    hyphenation and line breaks PDF extraction leaves in a text. NFKC first turns the
+    ligatures ("\ufb01" -> "fi") and mathematical letters of PDFs into plain letters."""
+    return _NOT_ALNUM.sub("", unicodedata.normalize("NFKC", text).lower())
 
 
 def quote_found(quote: str, text: str) -> bool:

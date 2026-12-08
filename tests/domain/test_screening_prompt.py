@@ -16,6 +16,7 @@ from litpilot.domain.screening_prompt import (
     parse_full_text_reply,
     parse_partial_reply,
     parse_reply,
+    quote_found,
     reply_schema,
 )
 
@@ -281,3 +282,29 @@ def test_partial_reply_returns_the_valid_decisions_and_the_left_out_ids() -> Non
 def test_partial_reply_still_refuses_invalid_decisions() -> None:
     with pytest.raises(ReplyError, match=r"^Unexpected record z:9$"):
         parse_partial_reply(_reply(("z:9", "include", "x")), ["a:1"])
+
+
+# PDF extraction keeps typographic ligatures and mathematical letters as such.
+LIGATURES = (
+    "We speci\ufb01cally measure how often an e\ufb00ective \ufb02ow of customer data is "
+    "o\ufb03cially masked; the set \U0001d446 of secrets is never sent."
+)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "We specifically measure how often an effective flow",  # ﬁ ﬀ ﬂ in the text
+        "of customer data is officially masked",  # ﬃ in the text
+        "the set S of secrets is never sent",  # mathematical italic S in the text
+        "We speci\ufb01cally measure how often",  # the ligature in the quote too
+    ],
+)
+def test_quote_found_despite_ligatures_and_mathematical_letters(quote: str) -> None:
+    assert quote_found(quote, LIGATURES)
+
+
+def test_a_quote_absent_from_a_text_with_ligatures_is_still_refused() -> None:
+    assert not quote_found("We specifically measure how rarely", LIGATURES)
+    with pytest.raises(ReplyError, match=r"^Quote for a:1 not found in its full text"):
+        parse_full_text_reply(_ft_reply("the set T of secrets is never sent"), "a:1", LIGATURES)
