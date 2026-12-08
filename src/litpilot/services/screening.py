@@ -235,8 +235,7 @@ def _for_every_version(
     work_of = {key: work for work in inconsistent for key in work}
     spread: list[Entry] = []
     for key, verdict, reason in entries:
-        work = work_of.get(by_member[key], (key,))
-        spread += [(k if k != by_member[key] else key, verdict, reason) for k in work]
+        spread += [(k, verdict, reason) for k in work_of.get(by_member[key], (key,))]
     return spread
 
 
@@ -440,8 +439,8 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
         # The resolver decided on this record only to settle a disagreement, or a work
         # whose versions got contradictory verdicts: its decision is then the final one.
         # Otherwise both passes agreed, and the first pass gives the reason.
-        decisive = resolver if resolver is not None else first
-        reason = decisive.reason if decisive is not None else ""
+        decisive = [d for d in (resolver, first) if d is not None]
+        reason = decisive[0].reason
         category = _category(reason)
         counts[category] = counts.get(category, 0) + 1
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
