@@ -337,3 +337,18 @@ def test_audit_saved_before_rounds_existed_loads_as_round_1(tmp_path: Path) -> N
     loaded = files.load("r1")
     assert loaded is not None
     assert loaded.audit == {"title_abstract": [["openalex:W1", "pubmed:2"]], "full_text": []}
+
+
+def test_doi_saved_malformed_loads_normalised(tmp_path: Path) -> None:
+    # Reviews saved before normalise_doi kept one DOI only hold a repeated DOI as given.
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    path = tmp_path / "abc123def456" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["searches"]["openalex"]["result"]["records"][0]["doi"] = "10.1/A 10.1/A 10.1/A10.1/A"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("abc123def456")
+    assert loaded is not None
+    result = loaded.searches["openalex"].result
+    assert result is not None
+    assert [r.doi for r in result.records] == ["10.1/a", None]

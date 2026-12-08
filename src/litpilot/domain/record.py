@@ -46,11 +46,12 @@ def clean(value: str | None) -> str | None:
 
 
 def normalise_doi(value: str | None) -> str | None:
-    """Lower-case DOI without resolver prefix, or None if it is not a DOI."""
+    """Lower-case DOI without resolver prefix, or None if it is not a DOI. A DOI has no
+    whitespace, so only the first word is kept: some sources repeat the DOI."""
     text = clean(value)
     if text is None:
         return None
-    doi = _DOI_PREFIX.sub("", text).rstrip(".").lower()
+    doi = _DOI_PREFIX.sub("", text).split()[0].rstrip(".").lower()
     return doi if doi.startswith("10.") and "/" in doi else None
 
 

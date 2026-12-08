@@ -18,7 +18,7 @@ from typing import Any
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
 from litpilot.domain.protocol import Protocol, ProtocolError
-from litpilot.domain.record import Record
+from litpilot.domain.record import Record, normalise_doi
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
@@ -55,8 +55,15 @@ def _parse_time(value: str | None) -> datetime | None:
 
 
 def _record(data: dict[str, Any]) -> Record:
+    # The DOI is normalised again: reviews saved before normalise_doi kept only the
+    # first DOI can hold a DOI repeated by the source.
     return Record(
-        **{**data, "authors": tuple(data["authors"]), "keywords": tuple(data["keywords"])}
+        **{
+            **data,
+            "authors": tuple(data["authors"]),
+            "keywords": tuple(data["keywords"]),
+            "doi": normalise_doi(data["doi"]),
+        }
     )
 
 

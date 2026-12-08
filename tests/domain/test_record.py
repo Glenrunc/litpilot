@@ -34,6 +34,14 @@ def test_clean(value: str | None, expected: str | None) -> None:
         ("HTTPS://DOI.ORG/10.1/x", "10.1/x"),
         ("doi: 10.1/x.", "10.1/x"),
         ("DOI:10.1/x", "10.1/x"),
+        # Semantic Scholar sometimes gives one DOI repeated, partly run together
+        (
+            "10.1145/3744916.3787843 10.1145/3744916.3787843 "
+            "10.1145/3744916.378784310.1145/3744916.3787843 10.11",
+            "10.1145/3744916.3787843",
+        ),
+        ("https://doi.org/10.1/X https://doi.org/10.1/X", "10.1/x"),
+        ("10.1/x\t10.2/y", "10.1/x"),
         ("10.1056", None),
         ("not a doi", None),
         ("11.1/x", None),
