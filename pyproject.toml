@@ -109,8 +109,8 @@ exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "if __name__ =
 
 # ------------------------------------------------------------- mutmut
 [tool.mutmut]
-paths_to_mutate = ["src/"]
-tests_dir = ["tests/"]
+source_paths = ["src/"]
+pytest_add_cli_args_test_selection = ["tests/"]
 # tests/hooks/ loads the hooks by path; mutmut only copies src/ and tests/ otherwise.
 also_copy = [".claude/hooks/"]
 
