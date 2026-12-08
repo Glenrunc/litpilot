@@ -1021,3 +1021,49 @@ def test_full_text_resolver_settles_a_work_from_the_version_it_has_a_text_for() 
     assert {k: d.verdict for k, d in resolver.items()} == {"db:1": IN, "db:2": IN}
     status = screening_status(review, FT)
     assert (status.included, status.works.included, status.inconsistent_works) == (3, 2, ())
+
+
+def _two_works_review() -> Review:
+    """Works A (db:a1, db:a2) and B (db:b1, db:b2, db:b3), each version with its own DOI."""
+    title_a = "RewardDS: privacy-preserving fine-tuning with synthetic data"
+    title_b = "Masking customer identifiers in hospital source code"
+    records = (
+        Record("db", "a1", title_a, authors=("Ma, Wei",), doi="10.48448/a1"),
+        Record("db", "a2", title_a, authors=("Wei Ma",), doi="10.18653/a2"),
+        Record("db", "b1", title_b, authors=("Okafor, Ada",), doi="10.5281/b1"),
+        Record("db", "b2", title_b, authors=("Ada Okafor",), doi="10.1109/b2"),
+        Record("db", "b3", title_b, authors=("Okafor, A",), doi="10.2139/b3"),
+    )
+    result = SourceResult("db", "q", 5, records)
+    return Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={"db": SourceSearch(SearchStatus.DONE, result, finished_at=NOON)},
+    )
+
+
+def test_every_work_is_checked_and_an_undecided_version_does_not_stop_it() -> None:
+    review = _two_works_review()
+    _both(review, {"db:a1": IN, "db:a2": IN, "db:b1": IN, "db:b2": OUT})  # b3 undecided
+    status = screening_status(review, TA)
+    assert status.inconsistent_works == (("db:b1", "db:b2", "db:b3"),)
+    assert (status.included, status.undecided) == (2, 3)
+    _both(review, {"db:a1": IN, "db:a2": OUT})  # now both works contradict themselves
+    _decide(review, RESOLVER, {"db:a2": IN})  # A settled by the resolver, B not yet
+    status = screening_status(review, TA)
+    assert status.inconsistent_works == (("db:b1", "db:b2", "db:b3"),)
+    assert status.works.included == 1
+
+
+def test_one_resolver_call_settles_several_works() -> None:
+    review = _two_works_review()
+    _both(review, {"db:a1": IN, "db:a2": OUT, "db:b1": IN, "db:b2": OUT, "db:b3": OUT})
+    _decide(review, RESOLVER, {"db:a1": OUT, "db:b3": IN})
+    resolver = review.screening["title_abstract"]["resolver"]
+    assert {k: d.verdict for k, d in resolver.items()} == {
+        "db:a1": OUT,
+        "db:a2": OUT,
+        "db:b1": IN,
+        "db:b2": IN,
+        "db:b3": IN,
+    }

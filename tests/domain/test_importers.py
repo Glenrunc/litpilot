@@ -578,3 +578,10 @@ def test_our_csv_export_keeps_the_member_from_the_same_database() -> None:
 def test_csv_with_only_some_of_our_columns_is_not_ours() -> None:
     with pytest.raises(ImportFormatError, match="Unrecognised export format"):
         detect_format("id,title,doi\nSRS00001,T,10.1/a\n")
+
+
+def test_our_csv_row_without_source_records_or_title_is_numbered() -> None:
+    header = OUR_CSV.splitlines()[0]
+    text = f"{header}\nSRS00001,T,,,,,,,,,,,,\nSRS00002,,,,,,,,,,,,,\n"
+    records = parse_export(text, "x")
+    assert [(r.key, r.title) for r in records] == [("x:#1", "T"), ("x:#2", "")]

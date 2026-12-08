@@ -422,3 +422,11 @@ def test_a_merged_record_is_linked_by_its_first_member_key() -> None:
     one = MergedRecord(_rec("1", authors=("Ma, Wei",)), ("db:1", "other:9"), ("doi",))
     two = MergedRecord(_rec("2", authors=("Ma, Wei",)), ("db:2",), ())
     assert link_versions([two, one]) == (("db:2", "db:1"),)
+
+
+def test_titles_of_exactly_thirty_characters_can_link() -> None:
+    title = "Masking secrets in source code!"  # 30 characters once folded
+    records = _merged(
+        _rec("1", title=title, authors=("Ma, Wei",)), _rec("2", title=title, authors=("Wei Ma",))
+    )
+    assert link_versions(records) == (("db:1", "db:2"),)
