@@ -16,8 +16,11 @@ by Europe PMC; on a software-engineering review it cut OpenAlex hits from 2,519 
 Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase,
 so "physical activit*" becomes (physical AND activit*): both words anywhere in
 title/abstract, broader than the phrase, which keeps recall and costs precision at
-screening. Its MESH field returns a small fraction of PubMed's MeSH hits
-  (3,552 versus 205,318 for "Diabetes Mellitus, Type 2"), so headings are not used.
+screening. Like OpenAlex, it splits an unquoted term on its punctuation:
+TITLE_ABS:(off-task) found 9,206 hits against 578 for "off-task" (a tester's figures,
+December 2026), so such terms are quoted. Its MESH field returns a small fraction of
+PubMed's MeSH hits (3,552 versus 205,318 for "Diabetes Mellitus, Type 2"), so headings
+are not used.
 
 ClinicalTrials.gov (API v2, checked December 2026) has no truncation: "diabet*" finds 82
 studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. Truncated
@@ -101,11 +104,16 @@ class EuropePmcQuery:
     notes: tuple[str, ...]
 
 
+_PLAIN_TERM = re.compile(r"\w+\*?")
+
+
 def _term(term: str, notes: list[str]) -> str:
+    if _PLAIN_TERM.fullmatch(term):
+        return term
+    if "*" not in term:  # a phrase, or a word Europe PMC would split on its punctuation
+        return f'"{term}"'
     if " " not in term:
         return term
-    if "*" not in term:
-        return f'"{term}"'
     notes.append(_PHRASE_NOTE.format(term=term))
     return "(" + " AND ".join(term.split()) + ")"
 
@@ -141,9 +149,6 @@ def _openalex_years(limits: Limits) -> str | None:
     if end is not None:
         return f"publication_year:<{end + 1}"
     return None
-
-
-_PLAIN_TERM = re.compile(r"\w+\*?")
 
 
 def _openalex_value(term: str) -> str:

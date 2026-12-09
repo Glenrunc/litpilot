@@ -127,6 +127,14 @@ def test_europepmc_without_limits() -> None:
     )
 
 
+def test_europepmc_quotes_terms_with_punctuation() -> None:
+    # Unquoted, Europe PMC splits "off-task" on the hyphen (TITLE_ABS:(off-task) 9,206
+    # hits against 578 quoted, measured by a tester in December 2026).
+    wandering = Concept(element="Population", label="mw", free_text=("off-task", "TUT", "EEG/ERP"))
+    query = build_europepmc(_protocol(Limits(), wandering))
+    assert query.query == 'TITLE_ABS:("off-task" OR TUT OR "EEG/ERP")'
+
+
 # ------------------------------------------------------------- ClinicalTrials.gov
 
 
