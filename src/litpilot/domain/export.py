@@ -77,11 +77,14 @@ def to_ris(records: Sequence[MergedRecord]) -> str:
     return "\n".join(lines)
 
 
-def to_csv(records: Sequence[MergedRecord]) -> str:
-    """One row per record; csv writes None as an empty cell."""
+def to_csv(records: Sequence[MergedRecord], rounds: Sequence[int] | None = None) -> str:
+    """One row per record; csv writes None as an empty cell. rounds, one per record,
+    adds a last column: the citation-searching round that found it."""
+    if rounds is not None and len(rounds) != len(records):
+        raise ValueError("Give one round per record")
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(CSV_COLUMNS)
+    writer.writerow((*CSV_COLUMNS, "round") if rounds is not None else CSV_COLUMNS)
     for i, merged in enumerate(records, 1):
         r = merged.record
         writer.writerow(
@@ -101,6 +104,7 @@ def to_csv(records: Sequence[MergedRecord]) -> str:
                 "; ".join(r.keywords),
                 "; ".join(merged.sources),
                 "; ".join(merged.members),
+                *([rounds[i - 1]] if rounds is not None else []),
             ]
         )
     return buffer.getvalue()

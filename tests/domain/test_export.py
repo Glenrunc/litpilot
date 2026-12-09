@@ -1,6 +1,8 @@
 import csv
 import io
 
+import pytest
+
 from litpilot.domain.dedup import MergedRecord, deduplicate
 from litpilot.domain.export import CSV_COLUMNS, screening_id, to_csv, to_ris
 from litpilot.domain.importers import parse_ris
@@ -158,3 +160,15 @@ def test_export_after_dedup_keeps_order() -> None:
     result = deduplicate(records)
     ids = [line for line in to_ris(result.records).splitlines() if line.startswith("N1")]
     assert ids == ["N1  - Source records: a:1; c:3", "N1  - Source records: b:2"]
+
+
+def test_csv_with_rounds_ends_with_a_round_column() -> None:
+    rows = list(csv.reader(io.StringIO(to_csv([FULL, BARE], rounds=[1, 2]))))
+    assert rows[0][-1] == "round"
+    assert [row[-1] for row in rows[1:]] == ["1", "2"]
+    assert len(rows[0]) == len(CSV_COLUMNS) + 1
+
+
+def test_csv_rounds_must_match_the_records() -> None:
+    with pytest.raises(ValueError, match=r"^Give one round per record$"):
+        to_csv([FULL, BARE], rounds=[1])
