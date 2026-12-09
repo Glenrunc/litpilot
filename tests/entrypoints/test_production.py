@@ -242,13 +242,19 @@ def test_production_judge_is_the_isolated_claude_cli() -> None:
 def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[tuple[httpx.Client, httpx.Client, Throttle, str | None]] = []
+    seen: list[tuple[httpx.Client, httpx.Client, Throttle, str | None, httpx.Client]] = []
 
     class SpyFetcher:
         def __init__(
-            self, openalex: httpx.Client, web: httpx.Client, throttle: Throttle, key: str | None
+            self,
+            openalex: httpx.Client,
+            web: httpx.Client,
+            throttle: Throttle,
+            key: str | None,
+            *,
+            europepmc: httpx.Client,
         ) -> None:
-            seen.append((openalex, web, throttle, key))
+            seen.append((openalex, web, throttle, key, europepmc))
 
         def fetch(self, record: Record) -> str:
             return f"fetched {record.source_id}"
@@ -256,8 +262,9 @@ def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     monkeypatch.setattr(main, "FullTextFetcher", SpyFetcher)
     finder = main.OpenAccessFinder("the-key")
     assert finder.fetch(Record("db", "1", "t")) == "fetched 1"
-    [(openalex, web, throttle, key)] = seen
+    [(openalex, web, throttle, key, europepmc)] = seen
     assert openalex is not web
+    assert europepmc is web  # Europe PMC needs no key: it never gets the OpenAlex one
     assert openalex.timeout == httpx.Timeout(60.0)
     assert web.timeout == httpx.Timeout(60.0)
     assert (throttle.min_interval, key) == (3.0, "the-key")

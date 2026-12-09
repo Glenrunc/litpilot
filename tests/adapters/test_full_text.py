@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 from collections.abc import Callable
 
@@ -11,6 +12,7 @@ from litpilot.adapters.full_text import (
     FullTextError,
     FullTextFetcher,
     extract_text,
+    jats_text,
     local_pdf,
 )
 from litpilot.adapters.http import USER_AGENT, Throttle
@@ -268,3 +270,115 @@ def test_a_supplied_file_that_is_not_a_readable_pdf_is_refused(data: bytes, mess
     with pytest.raises(FullTextError) as failed:
         local_pdf(data, "smith.pdf")
     assert str(failed.value) == message
+
+
+# ------------------------------------------------------------ Europe PMC (JATS)
+
+JATS = b"""<?xml version="1.0"?>
+<article><front><article-meta>
+<title-group><article-title>Mind wandering and EEG</article-title></title-group>
+<abstract><p>We recorded EEG while <italic>participants</italic> read.</p></abstract>
+</article-meta></front>
+<body><sec><title>Methods</title><p>Thirty adults reported off-task
+thoughts.</p></sec></body>
+<back><ref-list><ref><mixed-citation>Smith 2001</mixed-citation></ref></ref-list></back>
+</article>"""
+JATS_TEXT = (
+    "Mind wandering and EEG\n\nWe recorded EEG while participants read.\n\n"
+    "Methods\n\nThirty adults reported off-task thoughts."
+)
+EPMC_HIT = {"resultList": {"result": [{"pmcid": "PMC7848609", "inEPMC": "Y"}]}}
+
+
+def _with_epmc(
+    epmc: Handler, openalex: Handler = lambda _: httpx.Response(404)
+) -> tuple[FullTextFetcher, list[httpx.Request]]:
+    fetcher, _ = _fetcher(openalex, _pdf)
+    epmc_seen: list[httpx.Request] = []
+
+    def inner(request: httpx.Request) -> httpx.Response:
+        epmc_seen.append(request)
+        return epmc(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(inner))
+    return dataclasses.replace(fetcher, europepmc=client), epmc_seen
+
+
+def _epmc(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/search"):
+        return httpx.Response(200, json=EPMC_HIT)
+    return httpx.Response(200, content=JATS, headers={"content-type": "application/xml"})
+
+
+def test_jats_text_keeps_title_abstract_and_body_but_not_references() -> None:
+    assert jats_text(JATS) == JATS_TEXT
+
+
+def test_jats_without_text_or_broken_is_refused() -> None:
+    with pytest.raises(FullTextError, match=r"^no text in the Europe PMC full text$"):
+        jats_text(b"<article><back><ref-list/></back></article>")
+    with pytest.raises(FullTextError, match=r"^unreadable Europe PMC full text"):
+        jats_text(b"<article>")
+
+
+def test_europe_pmc_full_text_is_used_when_openalex_has_no_pdf() -> None:
+    fetcher, seen = _with_epmc(_epmc)
+    result = fetcher.fetch(_record("10.1073/pnas.2011796118"))
+    url = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC7848609/fullTextXML"
+    assert result == FullText(url, hashlib.sha256(JATS).hexdigest(), 0, JATS_TEXT)
+    search, download = seen
+    assert search.url.params["query"] == 'DOI:"10.1073/pnas.2011796118"'
+    assert (search.url.params["format"], search.url.params["resultType"]) == ("json", "lite")
+    assert str(download.url) == url
+
+
+def test_europe_pmc_is_searched_by_pmid_without_a_doi() -> None:
+    fetcher, seen = _with_epmc(_epmc)
+    fetcher.fetch(Record("pubmed", "33479180", "A title", pmid="33479180"))
+    assert seen[0].url.params["query"] == "EXT_ID:33479180 AND SRC:MED"
+
+
+def test_europe_pmc_is_not_asked_when_an_openalex_pdf_works() -> None:
+    fetcher, seen = _with_epmc(_epmc, openalex=lambda _: httpx.Response(200, json=WORK))
+    assert fetcher.fetch(_record()).url == "https://journal.test/a.pdf"
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("hit", "reason"),
+    [
+        ({"resultList": {"result": []}}, "not in Europe PMC"),
+        ({"resultList": {"result": [{"pmcid": "PMC1", "inEPMC": "N"}]}}, "not in Europe PMC"),
+        ({"resultList": {"result": [{"inEPMC": "Y"}]}}, "not in Europe PMC"),
+    ],
+)
+def test_both_routes_failing_are_both_reported(hit: dict, reason: str) -> None:
+    fetcher, _ = _with_epmc(lambda _: httpx.Response(200, json=hit))
+    with pytest.raises(FullTextError, match=f"^no open-access PDF found; Europe PMC: {reason}$"):
+        fetcher.fetch(_record())
+
+
+def test_europe_pmc_full_text_missing_is_reported() -> None:
+    def epmc(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/search"):
+            return httpx.Response(200, json=EPMC_HIT)
+        return httpx.Response(404, text="not open access")
+
+    fetcher, _ = _with_epmc(epmc)
+    with pytest.raises(FullTextError, match=r"^no open-access PDF found; Europe PMC: HTTP 404"):
+        fetcher.fetch(_record())
+
+
+def test_record_with_neither_doi_nor_pmid_skips_europe_pmc() -> None:
+    fetcher, seen = _with_epmc(_epmc)
+    with pytest.raises(FullTextError, match=r"^no open-access PDF found$"):
+        fetcher.fetch(Record("openalex", "W1", "A title"))
+    assert seen == []
+
+
+def test_jats_paragraph_nested_in_a_paragraph_is_not_repeated() -> None:
+    nested = (
+        b"<article><body><p>Items: <list><list-item><p>one</p></list-item></list></p>"
+        b"</body></article>"
+    )
+    assert jats_text(nested) == "Items: one"

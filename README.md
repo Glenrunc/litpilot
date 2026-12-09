@@ -151,10 +151,13 @@ would cost at API prices; with a Claude subscription nothing is billed, the call
 against your plan's usage limits.
 
 **Full texts.** `retrieve_full_texts` seeks the open-access PDF of every record included on
-title and abstract: OpenAlex gives the open-access links by DOI, and an arXiv DOI gives the
-arXiv PDF (Unpaywall is not used: it needs an email address with every request). A link
-counts only if it really returns a PDF, which is then read with pypdf; the PDF's link and
-SHA-256 are kept with the review and the text is stored next to it. Records without an
+title and abstract: OpenAlex gives the open-access links by DOI (or, for a record found
+through OpenAlex without a DOI, by its OpenAlex id), and an arXiv DOI gives the arXiv PDF
+(Unpaywall is not used: it needs an email address with every request). A link counts only
+if it really returns a PDF, which is then read with pypdf. When no PDF can be read, Europe
+PMC's open-access subset gives the article as JATS XML (title, abstract and body). The
+link and SHA-256 of what was downloaded are kept with the review and the text is stored
+next to it; `retry=True` seeks failed records again. Records without an
 open-access PDF are reported as "not retrieved" in the PRISMA flow diagram rather than
 judged on their abstract. A PDF obtained another way (library access, the authors) is
 added with `add_full_text`; its link is kept as `file:<name>`, and a text already screened

@@ -144,12 +144,15 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
 
 @dataclass(frozen=True)
 class OpenAccessFinder:
-    """Open-access full texts through OpenAlex and arXiv, with fresh clients per record:
-    one for OpenAlex (with the key), one for publishers (never with the key)."""
+    """Open-access full texts through OpenAlex and arXiv, then Europe PMC, with fresh
+    clients per record: one for OpenAlex (with the key), one for publishers and Europe
+    PMC (never with the key)."""
 
     api_key: str | None
 
     def fetch(self, record: Record) -> FullText:
         with httpx.Client(timeout=TIMEOUT) as openalex, httpx.Client(timeout=TIMEOUT) as web:
-            fetcher = FullTextFetcher(openalex, web, Throttle(FULL_TEXT_INTERVAL), self.api_key)
+            fetcher = FullTextFetcher(
+                openalex, web, Throttle(FULL_TEXT_INTERVAL), self.api_key, europepmc=web
+            )
             return fetcher.fetch(record)

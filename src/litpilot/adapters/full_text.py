@@ -4,7 +4,11 @@ OpenAlex is asked, by DOI (or, without one, by the OpenAlex work id of a record 
 through OpenAlex), for the work's open-access PDF links; an arXiv DOI also gives
 the arXiv PDF. Each link is downloaded until one is really a PDF (publishers often answer
 with an HTML page or a bot check, which is never read as the article). Text is extracted
-with pypdf; nothing is guessed when it fails. Unpaywall is not used: it requires an email
+with pypdf; nothing is guessed when it fails. When no PDF can be read, a record with a DOI
+or a PMID is looked up in Europe PMC, whose open-access subset gives the article as JATS
+XML (title, abstract and body are kept). It comes second, after the PDF links, so a record
+that has a PDF costs no extra request; most records of a non-biomedical review are not in
+Europe PMC at all. Unpaywall is not used: it requires an email
 address with every request.
 
 Two HTTP clients are used on purpose: the OpenAlex key goes in a header of the OpenAlex
@@ -14,10 +18,13 @@ client only, so it never reaches a publisher's server.
 import hashlib
 import io
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
+from xml.etree.ElementTree import Element
 
 import httpx
+from defusedxml.ElementTree import ParseError, fromstring
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
@@ -30,6 +37,10 @@ WORKS = "https://api.openalex.org/works/{work}"  # "doi:<DOI>" or an OpenAlex id
 OPENALEX_SOURCES = frozenset({"openalex", "backward", "forward", "seed"})
 _WORK_ID = re.compile(r"W\d+")
 ARXIV_PDF = "https://arxiv.org/pdf/{arxiv_id}"
+EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
+EUROPE_PMC_SEARCH = EUROPE_PMC + "search"
+EUROPE_PMC_XML = EUROPE_PMC + "{pmcid}/fullTextXML"
+_JATS_BLOCKS = frozenset({"article-title", "title", "p"})
 ARXIV_PREFIX = "10.48550/arxiv."
 MAX_PDF_BYTES = 40 * 1024 * 1024
 
@@ -41,8 +52,8 @@ class FullTextError(RuntimeError):
 @dataclass(frozen=True)
 class FullText:
     url: str
-    sha256: str  # of the PDF file
-    pages: int
+    sha256: str  # of the file downloaded: the PDF, or Europe PMC's XML
+    pages: int  # 0 for Europe PMC's XML, which has no pages
     text: str
 
 
@@ -57,6 +68,35 @@ def extract_text(data: bytes) -> tuple[str, int]:
     if not text:
         raise FullTextError("no extractable text (scanned PDF?)")
     return text, len(pages)
+
+
+def jats_text(data: bytes) -> str:
+    """Title, abstract and body of a JATS article (Europe PMC's full-text XML), one block
+    per title or paragraph, separated by a blank line; references are left out."""
+    try:
+        root = fromstring(data)
+    except (ParseError, ValueError) as exc:
+        raise FullTextError(f"unreadable Europe PMC full text: {exc}") from exc
+    blocks = [
+        block
+        for part in (root.find("front"), root.find("body"))
+        if part is not None
+        for block in _blocks(part)
+    ]
+    text = "\n\n".join(b for b in blocks if b)
+    if not text:
+        raise FullTextError("no text in the Europe PMC full text")
+    return text
+
+
+def _blocks(element: Element) -> Iterator[str]:
+    """The text of each title or paragraph under element; one nested in another is part
+    of the outer one's text."""
+    if element.tag in _JATS_BLOCKS:
+        yield " ".join("".join(element.itertext()).split())
+        return
+    for child in element:
+        yield from _blocks(child)
 
 
 def local_pdf(data: bytes, name: str) -> FullText:
@@ -91,6 +131,7 @@ class FullTextFetcher:
     web: httpx.Client  # for publishers and repositories: never carries a key
     throttle: Throttle
     api_key: str | None = None
+    europepmc: httpx.Client | None = None  # None: the Europe PMC route is not tried
 
     def _work(self, work: str) -> dict[str, Any] | None:
         if self.api_key:
@@ -126,6 +167,36 @@ class FullTextFetcher:
         return bytes(data)
 
     def fetch(self, record: Record) -> FullText:
+        """An open-access PDF through OpenAlex (or arXiv) first; if none can be read,
+        Europe PMC's full text (JATS XML) of a record with a DOI or a PMID."""
+        try:
+            return self._open_access_pdf(record)
+        except FullTextError as exc:
+            if self.europepmc is None or not (record.doi or record.pmid):
+                raise
+            try:
+                return self._europe_pmc(record, self.europepmc)
+            except FullTextError as epmc:
+                raise FullTextError(f"{exc}; Europe PMC: {epmc}") from epmc
+
+    def _europe_pmc(self, record: Record, client: httpx.Client) -> FullText:
+        query = f'DOI:"{record.doi}"' if record.doi else f"EXT_ID:{record.pmid} AND SRC:MED"
+        params = {"query": query, "format": "json", "resultType": "lite"}
+        try:
+            found = get(client, EUROPE_PMC_SEARCH, params, self.throttle, "Europe PMC").json()
+            results = (found.get("resultList") or {}).get("result") or []
+            pmcid = next(
+                (r["pmcid"] for r in results if r.get("pmcid") and r.get("inEPMC") == "Y"), None
+            )
+            if pmcid is None:
+                raise FullTextError("not in Europe PMC")
+            url = EUROPE_PMC_XML.format(pmcid=pmcid)
+            data = get(client, url, {}, self.throttle, "Europe PMC").content
+        except SourceError as exc:
+            raise FullTextError(str(exc).removeprefix("Europe PMC: ")) from exc
+        return FullText(url, hashlib.sha256(data).hexdigest(), 0, jats_text(data))
+
+    def _open_access_pdf(self, record: Record) -> FullText:
         if record.doi:
             work = f"doi:{record.doi}"
         elif (work_id := openalex_id(record)) is not None:
