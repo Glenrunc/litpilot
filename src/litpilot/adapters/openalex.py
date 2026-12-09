@@ -5,7 +5,7 @@ searches with more than one page of results are refused rather than truncated.
 """
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import httpx
@@ -17,6 +17,7 @@ from litpilot.domain.record import Record, join_pages, normalise_doi, normalise_
 from litpilot.domain.sources import SourceError, SourceResult, TooManyResultsError
 
 URL = "https://api.openalex.org/works"
+AUTHORS = "authors"  # source name of records found by an author search
 PER_PAGE = 100
 SELECT = (
     "id,doi,display_name,publication_year,authorships,primary_location,biblio,ids,"
@@ -103,6 +104,61 @@ def search_openalex(
     total, works = _fetch(params, client, throttle, api_key, max_records)
     records = tuple(_record(work) for work in works)
     return SourceResult("openalex", described, total, records, query.notes)
+
+
+# ---------------------------------------------------------------------- author search
+
+AUTHORS_URL = "https://api.openalex.org/authors/{author}"
+MAX_AUTHOR_WORKS = 50_000
+_ORCID = re.compile(r"(?:https?://orcid\.org/)?(\d{4}-\d{4}-\d{4}-\d{3}[\dX])", re.IGNORECASE)
+_AUTHOR = re.compile(r"(?:https?://openalex\.org/)?(A\d+)", re.IGNORECASE)
+
+
+def _author_path(given: str) -> tuple[str, str]:
+    """(label, path) of an ORCID or an OpenAlex author id, as given by the user."""
+    text = given.strip()
+    if orcid := _ORCID.fullmatch(text):
+        return orcid.group(1).upper(), f"orcid:{orcid.group(1).upper()}"
+    if author := _AUTHOR.fullmatch(text):
+        return author.group(1).upper(), author.group(1).upper()
+    raise SourceError(f"{given!r} is not an ORCID or an OpenAlex author id (A123...)")
+
+
+def _resolve(given: str, client: httpx.Client, throttle: Throttle) -> tuple[str, str]:
+    """(OpenAlex author id, note naming the author) for an ORCID or author id."""
+    label, path = _author_path(given)
+    try:
+        author = get(client, AUTHORS_URL.format(author=path), {}, throttle, "openalex").json()
+    except SourceError as exc:
+        if "HTTP 404" not in str(exc):
+            raise
+        what = f"with ORCID {label}" if path.startswith("orcid:") else label
+        raise SourceError(f"openalex: no author {what}") from exc
+    author_id = author["id"].rsplit("/", 1)[-1]
+    count = author.get("works_count")
+    return author_id, f"{label} = {author_id} ({author.get('display_name')}, {count} works)"
+
+
+def search_openalex_authors(
+    authors: Sequence[str],
+    build: Callable[[list[str]], OpenAlexQuery],
+    client: httpx.Client,
+    throttle: Throttle,
+    api_key: str | None = None,
+) -> SourceResult:
+    """Every work of the given authors (ORCIDs or OpenAlex author ids): each is resolved
+    to its OpenAlex author first, and an unknown one stops the search. build turns the
+    author ids into the query (the protocol's limits). Records come as source "authors".
+    """
+    if api_key:  # a header, never the URL; the client is dedicated to OpenAlex
+        client.headers["Authorization"] = f"Bearer {api_key}"
+    resolved = [_resolve(given, client, throttle) for given in authors]
+    query = build([author_id for author_id, _ in resolved])
+    params = {"filter": query.filter, "select": SELECT}
+    total, works = _fetch(params, client, throttle, api_key, MAX_AUTHOR_WORKS)
+    records = tuple(_record(work, AUTHORS) for work in works)
+    notes = (*(note for _, note in resolved), *query.notes)
+    return SourceResult(AUTHORS, f"filter={query.filter}", total, records, notes)
 
 
 # ------------------------------------------------------------------ citation searching

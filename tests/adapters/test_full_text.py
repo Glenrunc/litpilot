@@ -134,7 +134,7 @@ def test_nothing_to_download(work: dict, doi: str | None, message: str) -> None:
         fetcher.fetch(_record(doi))
 
 
-@pytest.mark.parametrize("source", ["openalex", "backward", "forward", "seed"])
+@pytest.mark.parametrize("source", ["openalex", "authors", "backward", "forward", "seed"])
 def test_record_without_doi_is_looked_up_by_its_openalex_work_id(source: str) -> None:
     fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
     result = fetcher.fetch(Record(source, "W7238597254", "A title"))

@@ -49,6 +49,7 @@ they are quoted.
 
 import itertools
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -166,6 +167,26 @@ def _openalex_concept(concept: Concept) -> str:
 def build_openalex(protocol: Protocol) -> OpenAlexQuery:
     notes = _heading_notes(protocol.concepts, "OpenAlex")
     filters = [_openalex_concept(c) for c in protocol.concepts]
+    if (years := _openalex_years(protocol.limits)) is not None:
+        filters.append(years)
+    if codes := _language_codes(protocol.limits, 0, notes):
+        filters.append("language:" + "|".join(codes))
+    return OpenAlexQuery(filter=",".join(filters), notes=tuple(dict.fromkeys(notes)))
+
+
+MAX_AUTHORS = 100  # OpenAlex accepts up to 100 OR'd values in one filter
+_AUTHOR_ID = re.compile(r"A\d+")
+
+
+def build_openalex_authors(protocol: Protocol, author_ids: Sequence[str]) -> OpenAlexQuery:
+    """Every work of the given OpenAlex authors ("A123"), within the protocol's year and
+    language limits; the concepts are not used: the authors are the search."""
+    if not 1 <= len(author_ids) <= MAX_AUTHORS or not all(
+        _AUTHOR_ID.fullmatch(a) for a in author_ids
+    ):
+        raise ValueError(f"Give between 1 and {MAX_AUTHORS} OpenAlex author ids (A123...)")
+    notes: list[str] = []
+    filters = ["author.id:" + "|".join(author_ids)]
     if (years := _openalex_years(protocol.limits)) is not None:
         filters.append(years)
     if codes := _language_codes(protocol.limits, 0, notes):

@@ -69,6 +69,7 @@ from litpilot.services.review import (
     SearchStatus,
     Sources,
     Submit,
+    add_author_search,
     import_export,
     start_chase,
     start_search,
@@ -117,6 +118,8 @@ Steps:
    Scholar and arXiv directly (choose the sources that fit the topic). It runs in the
    background: call search_status until searching is false. If a source failed, rerun
    it alone with search_sources(sources=[...]); the other results are kept.
+   search_authors adds every work of given authors (ORCIDs or OpenAlex ids), e.g. a
+   consortium's output, as one more source.
 3. import_export: imports exports the user downloaded from licensed databases.
 4. deduplicate, then check_known_studies against studies known to be relevant, and
    export_records to a .ris or .csv file for another screening tool.
@@ -281,6 +284,7 @@ class ReviewTools:
         self.store = store
         self.searchers = sources.searchers
         self.chaser = sources.chaser
+        self.author_searcher = sources.author_searcher
         self.openalex_keyed = sources.openalex_keyed
         self.suggester = sources.suggester
         self.judge_for = sources.judge
@@ -443,6 +447,30 @@ class ReviewTools:
             "identified": dict(dedup.identified),
             "duplicates_removed": dedup.duplicates_removed,
             "to_screen": len(dedup.records),
+        }
+
+    def search_authors(self, review_id: str, authors: list[str]) -> dict[str, Any]:
+        """Search every work of the given authors in OpenAlex, e.g. what a consortium
+        published, alongside the topic search: authors are ORCIDs or OpenAlex author ids
+        (A123), at most 100; names are refused (homonyms). The protocol's year and
+        language limits apply, not its concepts. The works become a source of the review
+        ("authors"), deduplicated and screened with the others, and reported in PRISMA-S
+        as an OpenAlex author search with the resolved authors; a new call replaces it.
+        An unknown author stops the search and leaves the review unchanged."""
+        review = self._review(review_id)
+        if self.author_searcher is None:
+            raise ToolError("No author search is configured on this server")
+        try:
+            result = self.author_searcher(review.protocol, authors)
+        except (SourceError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+        add_author_search(review, result, self.now)
+        self.store.save(review)
+        return {
+            "hits": result.total,
+            "retrieved": len(result.records),
+            "authors": list(result.notes),
+            **self._counts(review),
         }
 
     def import_export(self, review_id: str, path: str, database: str) -> dict[str, Any]:
@@ -1008,6 +1036,7 @@ TOOL_NAMES = (
     "create_review",
     "search_sources",
     "search_status",
+    "search_authors",
     "import_export",
     "deduplicate",
     "export_records",

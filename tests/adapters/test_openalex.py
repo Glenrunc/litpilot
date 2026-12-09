@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -6,7 +7,12 @@ import httpx
 import pytest
 
 from litpilot.adapters.http import Throttle
-from litpilot.adapters.openalex import SELECT, abstract_from_index, search_openalex
+from litpilot.adapters.openalex import (
+    SELECT,
+    abstract_from_index,
+    search_openalex,
+    search_openalex_authors,
+)
 from litpilot.domain.api_queries import OpenAlexQuery
 from litpilot.domain.record import Record
 from litpilot.domain.sources import SourceError, TooManyResultsError
@@ -182,3 +188,107 @@ def test_no_authorization_header_without_key() -> None:
     client, seen = _serve(_page(1, [], None))
     search_openalex(QUERY, client, _throttle())
     assert "Authorization" not in seen[0].headers
+
+
+# ------------------------------------------------------------------ author search
+
+AUTHOR = {
+    "id": "https://openalex.org/A5023888391",
+    "display_name": "Jane Smallwood",
+    "works_count": 312,
+}
+
+
+def _authors_api(works: list[dict[str, Any]]) -> tuple[httpx.Client, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        path = request.url.path
+        if path == "/authors/orcid:0000-0002-1825-0097":
+            return httpx.Response(200, json=AUTHOR)
+        if path == "/authors/A5000000001":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "https://openalex.org/A5000000001",
+                    "display_name": "Bo Li",
+                    "works_count": 7,
+                },
+            )
+        if path.startswith("/authors/"):
+            return httpx.Response(404, json={"error": "not found"})
+        return httpx.Response(200, json=_page(len(works), works, None))
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), seen
+
+
+def test_authors_are_resolved_then_their_works_searched() -> None:
+    works = _page1()["results"][:2]
+    client, seen = _authors_api(works)
+    result = search_openalex_authors(
+        ["https://orcid.org/0000-0002-1825-0097", "A5000000001"],
+        lambda ids: OpenAlexQuery("author.id:" + "|".join(ids), ("a limit note",)),
+        client,
+        _throttle(),
+    )
+    assert result.source == "authors"
+    assert result.query == "filter=author.id:A5023888391|A5000000001"
+    assert result.total == 2
+    assert [r.source for r in result.records] == ["authors", "authors"]
+    assert result.notes == (
+        "0000-0002-1825-0097 = A5023888391 (Jane Smallwood, 312 works)",
+        "A5000000001 = A5000000001 (Bo Li, 7 works)",
+        "a limit note",
+    )
+    works_request = seen[-1]
+    assert works_request.url.path == "/works"
+    assert works_request.url.params["filter"] == "author.id:A5023888391|A5000000001"
+    assert works_request.url.params["select"] == SELECT
+
+
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        ("Jane Smallwood", "'Jane Smallwood' is not an ORCID or an OpenAlex author id (A123...)"),
+        ("0000-0000-0000-0000", "openalex: no author with ORCID 0000-0000-0000-0000"),
+        ("A9", "openalex: no author A9"),
+    ],
+)
+def test_unknown_or_malformed_authors_stop_the_search(given: str, message: str) -> None:
+    client, seen = _authors_api([])
+    with pytest.raises(SourceError, match=f"^{re.escape(message)}$"):
+        search_openalex_authors([given], lambda _: OpenAlexQuery("x", ()), client, _throttle())
+    assert not [r for r in seen if r.url.path == "/works"]
+
+
+def test_author_lookup_failing_otherwise_is_reported() -> None:
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(400, text="bad")))
+    with pytest.raises(SourceError, match=r"^openalex: HTTP 400: bad$"):
+        search_openalex_authors(["A1"], lambda _: OpenAlexQuery("x", ()), client, _throttle())
+
+
+def test_author_search_sends_the_key_and_pages_past_100_works() -> None:
+    seen: list[httpx.Request] = []
+    work = _page1()["results"][0]
+    pages = [_page(150, [work], "c2"), _page(150, [work], None)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.startswith("/authors/"):
+            return httpx.Response(200, json=AUTHOR)
+        return httpx.Response(200, json=pages.pop(0))
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    result = search_openalex_authors(
+        ["0000-0002-1825-009x"],
+        lambda ids: OpenAlexQuery("author.id:x", ()),
+        client,
+        _throttle(),
+        api_key="secret",
+    )
+    assert result.total == 150
+    assert len(seen) == 3
+    assert all(r.headers["Authorization"] == "Bearer secret" for r in seen)
+    assert seen[0].url.path == "/authors/orcid:0000-0002-1825-009X"
+    assert result.notes[0].startswith("0000-0002-1825-009X = A5023888391")

@@ -8,7 +8,7 @@ import dataclasses
 import hashlib
 import uuid
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -26,6 +26,7 @@ from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceError, SourceResult
 
 Searcher = Callable[[Protocol], SourceResult]
+AuthorSearcher = Callable[[Protocol, Sequence[str]], SourceResult]  # authors: ORCIDs or ids
 Chaser = Callable[[Seeds], ChaseResult]
 Suggester = Callable[[str], list[MeshSuggestion]]
 Submit = Callable[[Callable[[], None]], object]
@@ -87,6 +88,7 @@ class Sources:
     judge: JudgeFor | None = None
     finder: FullTextFinder | None = None
     openalex_keyed: bool = True  # False: OpenAlex stops at 100 results (no API key set)
+    author_searcher: AuthorSearcher | None = None
 
 
 def utc_now() -> datetime:
@@ -384,6 +386,16 @@ def start_search(
     # at the same time and the search takes as long as the slowest source.
     for name, searcher in searchers.items():
         submit(job(name, searcher, searches[name]))
+
+
+def add_author_search(review: Review, result: SourceResult, now: Clock = utc_now) -> None:
+    """Keep an author search as a source of the review, under its source name: its
+    records are deduplicated and screened with the others, and a new author search
+    replaces the earlier one."""
+    review.searches = {
+        **review.searches,
+        result.source: SourceSearch(SearchStatus.DONE, result, finished_at=now()),
+    }
 
 
 class NoSeedsError(ValueError):

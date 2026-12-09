@@ -36,6 +36,9 @@ Each step is separate, so a review uses only what it needs:
    (preprints in physics, computer science, quantitative biology and related fields) and
    the ClinicalTrials.gov trial registry (unpublished trials, PRISMA-S item 3).
    PubMed searches beyond NCBI's 9,999-record limit are split by publication date.
+   An author search (`search_authors`, ORCIDs or OpenAlex author ids) adds every work of
+   given authors, such as a consortium's output, as one more source, deduplicated and
+   screened with the rest and reported in PRISMA-S.
    arXiv matches word stems and cannot truncate reliably, so its notes ask you to add
    full word forms.
 4. **Import the exports**: RIS, BibTeX (ACM Digital Library, dblp), PubMed MEDLINE, Web of
@@ -102,7 +105,7 @@ Each person uses their own free OpenAlex and Semantic Scholar keys; nobody needs
 ## Use it from Claude Code or Claude Desktop (MCP)
 
 The `litpilot-mcp` command is an MCP server exposing every step of a review as tools:
-`list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
+`list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`, `search_authors`,
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
 `retrieve_full_texts`, `add_full_text`, `add_full_text_folder`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,

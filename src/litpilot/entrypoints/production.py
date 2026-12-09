@@ -6,6 +6,7 @@ NCBI_EMAIL. Keys given by a user (web interface) take precedence over the enviro
 
 import datetime
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import httpx
@@ -17,14 +18,16 @@ from litpilot.adapters.europepmc import search_europepmc
 from litpilot.adapters.full_text import FullText, FullTextFetcher
 from litpilot.adapters.http import Throttle
 from litpilot.adapters.mesh import MeshClient, suggest_mesh
-from litpilot.adapters.openalex import chase_openalex, search_openalex
+from litpilot.adapters.openalex import chase_openalex, search_openalex, search_openalex_authors
 from litpilot.adapters.pubmed import PubMedClient, search_pubmed
 from litpilot.adapters.semanticscholar import search_semantic_scholar
 from litpilot.domain.api_queries import (
+    OpenAlexQuery,
     build_arxiv,
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
+    build_openalex_authors,
     build_semantic_scholar,
 )
 from litpilot.domain.chasing import ChaseResult, Seeds
@@ -33,7 +36,14 @@ from litpilot.domain.protocol import Protocol
 from litpilot.domain.query import Database, build_search
 from litpilot.domain.record import Record
 from litpilot.domain.sources import SourceResult
-from litpilot.services.review import ApiKeys, Chaser, Searcher, Sources, Suggester
+from litpilot.services.review import (
+    ApiKeys,
+    AuthorSearcher,
+    Chaser,
+    Searcher,
+    Sources,
+    Suggester,
+)
 
 TIMEOUT = 60.0
 # OpenAlex allows 2 requests/s for searches with more than 5 boolean operators (most
@@ -104,6 +114,20 @@ def production_searchers(keys: ApiKeys | None = None) -> dict[str, Searcher]:
     }
 
 
+def production_author_searcher(keys: ApiKeys | None = None) -> AuthorSearcher:
+    openalex_key = _openalex_key(keys)
+
+    def search(protocol: Protocol, authors: Sequence[str]) -> SourceResult:
+        def build(author_ids: list[str]) -> OpenAlexQuery:
+            return build_openalex_authors(protocol, author_ids)
+
+        with httpx.Client(timeout=TIMEOUT) as client:
+            throttle = Throttle(OPENALEX_FILTER_INTERVAL)
+            return search_openalex_authors(authors, build, client, throttle, openalex_key)
+
+    return search
+
+
 def production_chaser(keys: ApiKeys | None = None) -> Chaser:
     openalex_key = _openalex_key(keys)
 
@@ -140,6 +164,7 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
         judge=lambda model: ClaudeCli(model=model),
         finder=OpenAccessFinder(_openalex_key(keys)),
         openalex_keyed=_openalex_key(keys) is not None,
+        author_searcher=production_author_searcher(keys),
     )
 
 

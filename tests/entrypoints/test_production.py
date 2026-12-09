@@ -17,7 +17,7 @@ from litpilot.domain.api_queries import (
 )
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.mesh import MeshSuggestion
-from litpilot.domain.protocol import Concept, Framework, Protocol
+from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
 from litpilot.domain.query import Database, build_search
 from litpilot.domain.record import Record
 from litpilot.domain.sources import SourceResult
@@ -283,3 +283,37 @@ def test_production_sources_say_whether_an_openalex_key_is_set(
     assert main.production_sources(ApiKeys(openalex="user-key")).openalex_keyed is True
     monkeypatch.setenv("OPENALEX_API_KEY", "env-key")
     assert main.production_sources().openalex_keyed is True
+
+
+def test_production_author_search_builds_the_protocol_query_with_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[list[str], str, float, str | None]] = []
+    clients: list[httpx.Client] = []
+
+    def spy(
+        authors: list[str],
+        build: Callable[[list[str]], Any],
+        client: httpx.Client,
+        throttle: Throttle,
+        api_key: str | None,
+    ) -> SourceResult:
+        clients.append(client)
+        seen.append((list(authors), build(["A1"]).filter, throttle.min_interval, api_key))
+        return SourceResult("authors", "q", 0, ())
+
+    monkeypatch.setattr(main, "search_openalex_authors", spy)
+    protocol = Protocol(
+        title="t",
+        framework=Framework.PCC,
+        concepts=(Concept(element="Context", label="c", free_text=("x",)),),
+        limits=Limits(year_from=2020),
+    )
+    searcher = main.production_sources(ApiKeys(openalex="user-key")).author_searcher
+    assert searcher is not None
+    assert searcher(protocol, ["0000-0002-1825-0097"]).source == "authors"
+    assert seen == [
+        (["0000-0002-1825-0097"], "author.id:A1,publication_year:>2019", 0.05, "user-key")
+    ]
+    assert isinstance(clients[0], httpx.Client)
+    assert clients[0].timeout == httpx.Timeout(60.0)

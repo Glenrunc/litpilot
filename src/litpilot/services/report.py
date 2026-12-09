@@ -47,6 +47,10 @@ DIRECT_SOURCES = {
         "arXiv",
         "arXiv API (title and abstract, stemmed), searched by litpilot",
     ),
+    "authors": (
+        "OpenAlex (author search)",
+        "OpenAlex API, every work of the named authors (see notes), searched by litpilot",
+    ),
 }
 REGISTER_SOURCES = frozenset({"clinicaltrials"})
 _GENERATED_NOTE = (

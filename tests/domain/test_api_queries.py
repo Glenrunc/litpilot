@@ -10,6 +10,7 @@ from litpilot.domain.api_queries import (
     build_clinicaltrials,
     build_europepmc,
     build_openalex,
+    build_openalex_authors,
     build_semantic_scholar,
 )
 from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
@@ -93,6 +94,31 @@ def test_openalex_quotes_phrases_and_words_with_punctuation() -> None:
         'title_abstract_keywords.search.exact:"de-identification"|"GPT-4o"|"diabetes, type 2"'
         '|"blood glucose"|LLM|anonymi*'
     )
+
+
+def test_openalex_authors_filter_keeps_the_protocol_limits() -> None:
+    limits = Limits(year_from=2015, year_to=2024, languages=("english",))
+    query = build_openalex_authors(_protocol(limits), ["A5023888391", "A5000000001"])
+    assert query.filter == (
+        "author.id:A5023888391|A5000000001,publication_year:2015-2024,language:en"
+    )
+    assert query.notes == ()
+
+
+def test_openalex_authors_filter_without_limits() -> None:
+    assert build_openalex_authors(_protocol(), ["A1"]).filter == "author.id:A1"
+
+
+@pytest.mark.parametrize("ids", [[], ["A1|A2"], ["W1"], ["A1,x"], ["A"]])
+def test_openalex_authors_filter_refuses_anything_but_author_ids(ids: list[str]) -> None:
+    with pytest.raises(ValueError, match=r"^Give between 1 and 100 OpenAlex author ids"):
+        build_openalex_authors(_protocol(), ids)
+
+
+def test_openalex_authors_filter_takes_at_most_100_authors() -> None:
+    assert build_openalex_authors(_protocol(), [f"A{n}" for n in range(100)]).filter
+    with pytest.raises(ValueError, match=r"^Give between 1 and 100"):
+        build_openalex_authors(_protocol(), [f"A{n}" for n in range(101)])
 
 
 # -------------------------------------------------------------------- Europe PMC
@@ -432,3 +458,10 @@ def test_query_split_in_two_is_noted() -> None:
         "Query split into 2 requests to stay under the arXiv URL length limit; their results "
         "are merged"
     ) in query.notes
+
+
+def test_openalex_authors_filter_with_several_and_unknown_languages() -> None:
+    limits = Limits(languages=("english", "german", "klingon"))
+    query = build_openalex_authors(_protocol(limits), ["A1"])
+    assert query.filter == "author.id:A1,language:en|de"
+    assert query.notes == ("Language 'klingon' has no known code: limit not applied",)

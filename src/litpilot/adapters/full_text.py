@@ -38,7 +38,7 @@ from litpilot.domain.sources import SourceError
 
 WORKS = "https://api.openalex.org/works/{work}"  # "doi:<DOI>" or an OpenAlex id "W123"
 # Sources whose source_id is an OpenAlex work id: searches and citation chasing.
-OPENALEX_SOURCES = frozenset({"openalex", "backward", "forward", "seed"})
+OPENALEX_SOURCES = frozenset({"openalex", "authors", "backward", "forward", "seed"})
 _WORK_ID = re.compile(r"W\d+")
 ARXIV_PDF = "https://arxiv.org/pdf/{arxiv_id}"
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"

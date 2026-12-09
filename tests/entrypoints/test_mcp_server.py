@@ -3,7 +3,7 @@
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -129,7 +129,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_twenty_four_tools_with_instructions() -> None:
+async def test_lists_the_twenty_five_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -140,6 +140,7 @@ async def test_lists_the_twenty_four_tools_with_instructions() -> None:
         "create_review",
         "search_sources",
         "search_status",
+        "search_authors",
         "import_export",
         "deduplicate",
         "export_records",
@@ -2343,3 +2344,78 @@ async def test_folder_and_retry_results_are_saved_and_oversized_files_skipped(
     assert reloaded is not None
     assert retried["retried"] == ["openalex:W1"]
     assert sorted(reloaded.full_texts) == ["openalex:W2"]  # the failure was forgotten, saved
+
+
+# ------------------------------------------------------------------ author search
+
+
+def _author_search(protocol: Protocol, authors: Sequence[str]) -> SourceResult:
+    if list(authors) == ["nobody"]:
+        raise SourceError("'nobody' is not an ORCID or an OpenAlex author id (A123...)")
+    records = (
+        Record("authors", "W1", TITLE, doi="10.1/a"),  # also found by the topic search
+        Record("authors", "W7", "A consortium paper outside the topic search", doi="10.7/z"),
+    )
+    notes = tuple(f"{a} = A1 (Jane Smallwood, 2 works)" for a in authors)
+    return SourceResult("authors", "filter=author.id:A1", 2, records, notes)
+
+
+@pytest.mark.anyio
+async def test_author_search_adds_a_source_whose_records_are_deduplicated(
+    tmp_path: Path,
+) -> None:
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, author_searcher=_author_search)
+    store = ReviewStore(new_id=lambda: "r1")
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        found = await _call(
+            client, "search_authors", review_id="r1", authors=["0000-0002-1825-0097"]
+        )
+        refused = await _error(client, "search_authors", review_id="r1", authors=["nobody"])
+        report = await _call(client, "prisma_report", review_id="r1")
+    assert found == {
+        "hits": 2,
+        "retrieved": 2,
+        "authors": ["0000-0002-1825-0097 = A1 (Jane Smallwood, 2 works)"],
+        "identified": {"pubmed": 1, "authors": 2},
+        "duplicates_removed": 1,
+        "to_screen": 2,
+    }
+    assert refused == (
+        "Error executing tool search_authors: 'nobody' is not an ORCID or an OpenAlex "
+        "author id (A123...)"
+    )
+    assert "OpenAlex (author search)" in report["markdown"]
+    assert "filter=author.id:A1" in report["markdown"]
+
+
+@pytest.mark.anyio
+async def test_author_search_needs_a_configured_searcher() -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        message = await _error(client, "search_authors", review_id="r1", authors=["A1"])
+    assert message == (
+        "Error executing tool search_authors: No author search is configured on this server"
+    )
+
+
+@pytest.mark.anyio
+async def test_author_search_is_saved_with_its_date_and_the_reviews_protocol(
+    tmp_path: Path,
+) -> None:
+    asked: list[str] = []
+
+    def searcher(protocol: Protocol, authors: Sequence[str]) -> SourceResult:
+        asked.append(protocol.title)
+        return _author_search(protocol, authors)
+
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, author_searcher=searcher)
+    store = ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(tmp_path))
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_authors", review_id="r1", authors=["A1"])
+    saved = ReviewFiles(tmp_path).load("r1")
+    assert saved is not None
+    assert saved.searches["authors"].finished_at == NOON
+    assert asked == ["HIIT in T2D"]
