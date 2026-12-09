@@ -1106,3 +1106,23 @@ def test_data_left_under_a_merged_away_key_is_listed_not_counted() -> None:
     status = screening_status(review, TA)
     assert (status.decided["second"], status.included) == (1, 1)
     assert review.screening["title_abstract"]["second"]["zz:9"].verdict == OUT  # kept
+
+
+@pytest.mark.parametrize(("own", "used"), [(True, "retrieved"), (False, "not retrieved")])
+def test_merged_away_skips_unknown_keys_and_a_records_own_data(own: bool, used: str) -> None:
+    review = _merged_review()
+    stored = review.screening.setdefault("title_abstract", {})
+    stored["second"] = {
+        "gone:1": ScreeningDecision(IN, "a record no longer in the review", NOON),
+        "db:1": ScreeningDecision(IN, "fits", NOON),
+        "zz:9": ScreeningDecision(OUT, "Wrong topic: x", NOON),
+    }
+    review.full_texts = {
+        "gone:1": FullTextInfo(False, NOON, reason="HTTP 502"),
+        "db:1": FullTextInfo(own, NOON, sha256="ab" * 32 if own else None),
+        "zz:9": FullTextInfo(False, NOON, reason="no open-access PDF found"),
+    }
+    assert merged_away(review) == [
+        MergedAway("zz:9", "db:1", "title_abstract second decision: exclude", NOON, "include"),
+        MergedAway("zz:9", "db:1", "full text (not retrieved)", NOON, used),
+    ]

@@ -15,6 +15,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pdf_maker import make_pdf
 
+from litpilot.adapters.full_text import MAX_PDF_BYTES
 from litpilot.adapters.review_files import ReviewFiles
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.dedup import VERSION_RULE
@@ -2290,3 +2291,55 @@ async def test_create_review_warns_when_no_openalex_key_is_set() -> None:
     assert created["notes"] == [NO_KEY_NOTE]
     assert keyed["notes"] == []
     assert "Without an OpenAlex API key" in (chase.description or "")
+
+
+def _eeg_search(_: Protocol) -> SourceResult:
+    records = (
+        Record("openalex", "W1", TITLE, doi="10.1016/j.cortex.2020.01.001"),
+        Record("openalex", "W2", "Mind wandering and EEG", doi="10.1073/pnas.2011796118"),
+    )
+    return SourceResult("openalex", "Q", 2, records)
+
+
+@pytest.mark.anyio
+async def test_folder_and_retry_results_are_saved_and_oversized_files_skipped(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "pdfs"
+    folder.mkdir()
+    with (folder / "a_huge.pdf").open("wb") as huge:
+        huge.truncate(MAX_PDF_BYTES + 1)
+    with (folder / "c_edge.pdf").open("wb") as edge:  # exactly 40 MB: read, then refused
+        edge.truncate(MAX_PDF_BYTES)
+    (folder / "b.pdf").write_bytes(make_pdf([["doi: 10.1073/pnas.2011796118", "EEG text."]]))
+    saved = tmp_path / "reviews"
+    finder = _FlakyFinder()
+    sources = Sources({"openalex": _eeg_search}, _chaser, _suggest, finder=finder)
+    store = ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(saved))
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"openalex:W1": "include", "openalex:W2": "include"})
+        await _call(client, "retrieve_full_texts", review_id="r1")
+        added = await _call(client, "add_full_text_folder", review_id="r1", folder=str(folder))
+    on_disk = ReviewFiles(saved).load("r1")
+    assert on_disk is not None
+    assert on_disk.full_texts["openalex:W2"].url == "file:b.pdf"
+    assert added["unreadable"] == {
+        "a_huge.pdf": "a_huge.pdf is larger than 40 MB",
+        "c_edge.pdf": "c_edge.pdf is not a PDF",
+    }
+    assert added["matched"] == {"b.pdf": "openalex:W2"}
+    never_run: list[Callable[[], None]] = []  # the retrieval itself is not run here
+    restarted = create_server(
+        ReviewStore(archive=ReviewFiles(saved)), sources, submit=never_run.append
+    )
+    async with Client(restarted) as client:
+        retried = await _call(
+            client, "retrieve_full_texts", review_id="r1", retry=True, wait_seconds=0
+        )
+    reloaded = ReviewFiles(saved).load("r1")
+    assert reloaded is not None
+    assert retried["retried"] == ["openalex:W1"]
+    assert sorted(reloaded.full_texts) == ["openalex:W2"]  # the failure was forgotten, saved

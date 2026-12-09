@@ -14,6 +14,7 @@ from litpilot.adapters.full_text import (
     FullText,
     FullTextError,
     FullTextFetcher,
+    citation_pdf_url,
     extract_text,
     jats_text,
     local_pdf,
@@ -492,3 +493,22 @@ def test_pdf_without_any_doi_gives_none() -> None:
 def test_pypdf_can_read_cff_fonts_with_fonttools() -> None:
     # Without fontTools, pypdf warns on every CFF Type1 font and decodes it less well.
     assert HAS_FONTTOOLS is True
+
+
+def test_pdf_dois_of_a_broken_pdf_is_an_error() -> None:
+    with pytest.raises(FullTextError, match=r"^unreadable PDF"):
+        pdf_dois(b"%PDF-1.4 broken")
+
+
+def test_landing_page_not_in_utf8_is_still_read() -> None:
+    page = LANDING.replace("Kam 2011", "Kam \xe9t\xe9 2011").encode("latin-1")
+    assert citation_pdf_url(page, "https://repo.test/item/1") == (
+        "https://repo.test/bitstream/2429/1/kam.pdf"
+    )
+
+
+def test_europe_pmc_search_failure_is_reported_once_named() -> None:
+    fetcher, _ = _with_epmc(lambda _: httpx.Response(400, text="bad query"))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_record())
+    assert str(exc_info.value) == "no open-access PDF found; Europe PMC: HTTP 400: bad query"

@@ -251,3 +251,21 @@ def test_excluded_records_are_not_matched() -> None:
     review = _review(("db:1",))
     result = add_full_texts(review, [_pdf("two.pdf", "10.1/2")], MemoryStore(), lambda: NOON)
     assert result.unmatched == {"two.pdf": "no included record has its DOI (10.1/2)"}
+
+
+def test_folder_reports_every_unknown_doi_and_matches_after_an_ambiguous_record() -> None:
+    review = _review(("db:1", "db:2"))
+    store = MemoryStore()
+    result = add_full_texts(
+        review,
+        [
+            _pdf("a.pdf", "10.1/1"),
+            _pdf("b.pdf", "10.1/1"),
+            _pdf("c.pdf", "10.1/2"),
+            _pdf("d.pdf", "10.9999/y", "10.9999/x"),
+        ],
+        store,
+        lambda: NOON,
+    )
+    assert result.matched == {"c.pdf": "db:2"}
+    assert result.unmatched == {"d.pdf": "no included record has its DOI (10.9999/x, 10.9999/y)"}
