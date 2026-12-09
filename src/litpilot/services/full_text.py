@@ -7,7 +7,8 @@ review file stays small. Records sought but not retrieved are reported in the PR
 diagram ("reports not retrieved") instead of being screened on their abstract.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from litpilot.services.review import Clock, FoundText, FullTextFinder, FullTextInfo, Review
@@ -80,6 +81,64 @@ def add_full_text(
         True, now(), found.url, found.sha256, found.pages, len(found.text)
     )
     return key
+
+
+@dataclass(frozen=True)
+class LocalPdf:
+    """A PDF from the user's folder, with the DOIs it states about itself."""
+
+    name: str
+    dois: frozenset[str]
+    found: FoundText
+
+
+@dataclass(frozen=True)
+class FolderMatch:
+    matched: dict[str, str]  # file -> the record key its text was attached to
+    unmatched: dict[str, str]  # file -> why no record matched
+    ambiguous: dict[str, str]  # file -> why it matched more than one way
+    refused: dict[str, str]  # file -> why its record's text cannot be replaced
+
+
+def add_full_texts(
+    review: Review, pdfs: Sequence[LocalPdf], store: TextStore, now: Clock
+) -> FolderMatch:
+    """Attach each PDF to the record included on title and abstract whose DOI the PDF
+    states, as add_full_text does; nothing is matched on titles. A PDF whose DOIs match
+    several records, or a record matched by several PDFs, is left alone as ambiguous."""
+    by_doi = {
+        m.record.doi: m.members[0]
+        for m in included(review, Stage.TITLE_ABSTRACT)
+        if m.record.doi is not None
+    }
+    unmatched: dict[str, str] = {}
+    ambiguous: dict[str, str] = {}
+    claims: dict[str, list[str]] = {}
+    for pdf in pdfs:
+        keys = sorted({by_doi[d] for d in pdf.dois if d in by_doi})
+        if not pdf.dois:
+            unmatched[pdf.name] = "no DOI found in the PDF"
+        elif not keys:
+            shown = ", ".join(sorted(pdf.dois))
+            unmatched[pdf.name] = f"no included record has its DOI ({shown})"
+        elif len(keys) > 1:
+            ambiguous[pdf.name] = f"its DOIs match several records: {', '.join(keys)}"
+        else:
+            claims.setdefault(keys[0], []).append(pdf.name)
+    matched: dict[str, str] = {}
+    refused: dict[str, str] = {}
+    by_name = {pdf.name: pdf for pdf in pdfs}
+    for key, names in claims.items():
+        if len(names) > 1:
+            for name in names:
+                ambiguous[name] = f"several files match {key}: {', '.join(names)}"
+            continue
+        [name] = names
+        try:
+            matched[name] = add_full_text(review, key, by_name[name].found, store, now)
+        except ScreeningError as exc:
+            refused[name] = str(exc)
+    return FolderMatch(matched, unmatched, ambiguous, refused)
 
 
 def full_text_counts(review: Review) -> FullTextCounts:

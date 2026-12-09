@@ -1,10 +1,12 @@
 import dataclasses
 import hashlib
+import io
 from collections.abc import Callable
 
 import httpx
 import pytest
 from pdf_maker import make_pdf
+from pypdf import PdfReader, PdfWriter
 
 from litpilot.adapters.full_text import (
     MAX_PDF_BYTES,
@@ -14,6 +16,7 @@ from litpilot.adapters.full_text import (
     extract_text,
     jats_text,
     local_pdf,
+    pdf_dois,
 )
 from litpilot.adapters.http import USER_AGENT, Throttle
 from litpilot.domain.record import Record
@@ -455,3 +458,31 @@ def test_citation_pdf_url_failure_over_http_is_reported() -> None:
     fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=ONE_LINK), _landing(pdf))
     with pytest.raises(FullTextError, match=r"its citation_pdf_url \S+kam.pdf: HTTP 403$"):
         fetcher.fetch(_record())
+
+
+# ---------------------------------------------------------- DOIs found in a PDF
+
+
+def _with_metadata(data: bytes, metadata: dict[str, str]) -> bytes:
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
+    writer.add_metadata(metadata)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_dois_are_read_from_the_metadata_and_the_first_page_only() -> None:
+    pdf = make_pdf(
+        [
+            ["Published as https://doi.org/10.1073/PNAS.2011796118.", "See also 10.1234/x;"],
+            ["Reference: 10.9999/not.read"],
+        ]
+    )
+    tagged = _with_metadata(pdf, {"/doi": "10.1016/j.cortex.2020.01.001", "/Subject": "x"})
+    assert pdf_dois(tagged) == frozenset(
+        {"10.1073/pnas.2011796118", "10.1234/x", "10.1016/j.cortex.2020.01.001"}
+    )
+
+
+def test_pdf_without_any_doi_gives_none() -> None:
+    assert pdf_dois(PDF) == frozenset()

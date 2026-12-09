@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from litpilot import __version__
-from litpilot.adapters.full_text import MAX_PDF_BYTES, FullTextError, local_pdf
+from litpilot.adapters.full_text import MAX_PDF_BYTES, FullTextError, local_pdf, pdf_dois
 from litpilot.adapters.review_files import ReviewFileError, ReviewFiles
 from litpilot.domain.api_queries import (
     build_arxiv,
@@ -52,7 +52,9 @@ from litpilot.services.extraction import (
     set_form,
 )
 from litpilot.services.full_text import (
+    LocalPdf,
     add_full_text,
+    add_full_texts,
     forget_failed_retrievals,
     full_text_counts,
     retrieve_full_texts,
@@ -122,7 +124,8 @@ Steps:
    screening_audit draws a sample for a human (reviewer="human");
    calling it again draws a new round of other records.
    Then retrieve_full_texts (retry=True seeks failed ones again; add_full_text for PDFs
-   the user obtains another way) and
+   the user obtains another way, add_full_text_folder for a folder of them, matched by
+   DOI) and
    repeat with stage="full_text"; export_records with
    which="included_full_text" gives the included studies.
 6. chase_citations(from_stage="full_text") from the included studies (exclude=[...]
@@ -702,6 +705,40 @@ class ReviewTools:
             },
         }
 
+    def add_full_text_folder(self, review_id: str, folder: str) -> dict[str, Any]:
+        """Add every PDF of a folder (absolute path; e.g. a reference manager's export)
+        to the records included on title and abstract, matched only by a DOI the PDF
+        states in its metadata or on its first page; no title matching. Reports the
+        files matched (file -> record_id), unmatched, ambiguous (several records, or
+        several files for one record), refused (a text already screened on is never
+        replaced) and unreadable."""
+        review = self._review(review_id)
+        source = _absolute(folder)
+        if not source.is_dir():
+            raise ToolError(f"No folder at {source}")
+        pdfs: list[LocalPdf] = []
+        unreadable: dict[str, str] = {}
+        for path in sorted(p for p in source.iterdir() if p.suffix.lower() == ".pdf"):
+            if path.stat().st_size > MAX_PDF_BYTES:
+                unreadable[path.name] = f"{path.name} is larger than 40 MB"
+                continue
+            data = path.read_bytes()
+            try:
+                found = local_pdf(data, path.name)  # checks it is a PDF first
+                pdfs.append(LocalPdf(path.name, pdf_dois(data), found))
+            except FullTextError as exc:
+                unreadable[path.name] = str(exc)
+        result = add_full_texts(review, pdfs, self.store, self.now)
+        self.store.save(review)
+        return {
+            "matched": result.matched,
+            "unmatched": result.unmatched,
+            "ambiguous": result.ambiguous,
+            "refused": result.refused,
+            "unreadable": unreadable,
+            "full_texts": full_text_counts(review)._asdict(),
+        }
+
     def add_full_text(self, review_id: str, record_id: str, path: str) -> dict[str, Any]:
         """Add a full text (PDF) the user obtained themselves (library access, the
         authors) for a record included on title and abstract, such as one
@@ -972,6 +1009,7 @@ TOOL_NAMES = (
     "run_screening_pass",
     "retrieve_full_texts",
     "add_full_text",
+    "add_full_text_folder",
     "import_included",
     "set_extraction_form",
     "run_extraction",

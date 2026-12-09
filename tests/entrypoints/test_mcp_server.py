@@ -128,7 +128,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_twenty_three_tools_with_instructions() -> None:
+async def test_lists_the_twenty_four_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -150,6 +150,7 @@ async def test_lists_the_twenty_three_tools_with_instructions() -> None:
         "run_screening_pass",
         "retrieve_full_texts",
         "add_full_text",
+        "add_full_text_folder",
         "import_included",
         "set_extraction_form",
         "run_extraction",
@@ -2230,3 +2231,42 @@ async def test_status_lists_data_left_under_merged_away_keys() -> None:
         },
     ]
     assert retrieval["not_retrieved"] == {}  # the merged-away key's failure is not counted
+
+
+@pytest.mark.anyio
+async def test_folder_of_pdfs_is_attached_by_doi(tmp_path: Path) -> None:
+    folder = tmp_path / "paperpile"
+    folder.mkdir()
+    text = "In 40 adults, high-intensity interval training lowered HbA1c by 0.6%."
+    (folder / "hiit.pdf").write_bytes(make_pdf([["doi: 10.1073/PNAS.2011796118", text]]))
+    (folder / "nodoi.PDF").write_bytes(make_pdf([["No identifier here."]]))
+    (folder / "broken.pdf").write_bytes(b"not a pdf")
+    (folder / "notes.txt").write_text("skipped: not a PDF file name")
+
+    def search(_: Protocol) -> SourceResult:
+        records = (
+            Record("openalex", "W1", TITLE, doi="10.1016/j.cortex.2020.01.001"),
+            Record("openalex", "W2", "Mind wandering and EEG", doi="10.1073/pnas.2011796118"),
+        )
+        return SourceResult("openalex", "Q", 2, records)
+
+    store = ReviewStore(new_id=lambda: "r1")
+    server = create_server(store, Sources({"openalex": search}, _chaser, _suggest), submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"openalex:W1": "include", "openalex:W2": "include"})
+        result = await _call(client, "add_full_text_folder", review_id="r1", folder=str(folder))
+        missing = await _error(
+            client, "add_full_text_folder", review_id="r1", folder=str(tmp_path / "none")
+        )
+    assert result == {
+        "matched": {"hiit.pdf": "openalex:W2"},
+        "unmatched": {"nodoi.PDF": "no DOI found in the PDF"},
+        "ambiguous": {},
+        "refused": {},
+        "unreadable": {"broken.pdf": "broken.pdf is not a PDF"},
+        "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 0, "pending": 1},
+    }
+    assert missing == f"Error executing tool add_full_text_folder: No folder at {tmp_path / 'none'}"

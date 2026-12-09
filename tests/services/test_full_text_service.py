@@ -8,7 +8,10 @@ from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.full_text import (
+    FolderMatch,
+    LocalPdf,
     add_full_text,
+    add_full_texts,
     forget_failed_retrievals,
     full_text_counts,
     retrieve_full_texts,
@@ -22,6 +25,7 @@ PROTOCOL = Protocol(
     concepts=(Concept(element="Context", label="c", free_text=("hospital*",)),),
 )
 NOON = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+IN = Verdict.INCLUDE
 
 
 @dataclass(frozen=True)
@@ -191,3 +195,59 @@ def test_failed_retrievals_are_forgotten_so_they_are_sought_again() -> None:
     assert finder.asked == ["2"]  # only the failed one is sought again
     assert review.full_texts["db:2"].reason == "no open-access PDF found"
     assert review.full_texts["db:3"].url == "file:mine.pdf"
+
+
+# ------------------------------------------------------- a folder of PDFs
+
+
+def _pdf(name: str, *dois: str) -> LocalPdf:
+    return LocalPdf(name, frozenset(dois), Found(f"file:{name}", "ef" * 32, 2, f"Text of {name}."))
+
+
+def test_folder_pdfs_are_matched_to_included_records_by_doi_only() -> None:
+    review = _review(("db:1", "db:2", "db:3"))
+    store = MemoryStore()
+    record_decisions(review, Stage.FULL_TEXT, Reviewer.FIRST, [("db:3", IN, "r")], lambda: NOON)
+    result = add_full_texts(
+        review,
+        [
+            _pdf("one.pdf", "10.1/1", "10.9999/cited"),  # a DOI of no record is ignored
+            _pdf("both.pdf", "10.1/1", "10.1/2"),
+            _pdf("none.pdf"),
+            _pdf("other.pdf", "10.9999/x"),
+            _pdf("screened.pdf", "10.1/3"),
+        ],
+        store,
+        lambda: NOON,
+    )
+    assert result == FolderMatch(
+        matched={"one.pdf": "db:1"},
+        unmatched={
+            "none.pdf": "no DOI found in the PDF",
+            "other.pdf": "no included record has its DOI (10.9999/x)",
+        },
+        ambiguous={"both.pdf": "its DOIs match several records: db:1, db:2"},
+        refused={
+            "screened.pdf": "'db:3' already has full-text screening decisions: its full text "
+            "cannot be replaced"
+        },
+    )
+    assert store.texts == {("r1", "db:1"): "Text of one.pdf."}
+    assert review.full_texts["db:1"].url == "file:one.pdf"
+
+
+def test_two_files_for_one_record_are_both_ambiguous() -> None:
+    review = _review(("db:1", "db:2"))
+    store = MemoryStore()
+    result = add_full_texts(
+        review, [_pdf("a.pdf", "10.1/1"), _pdf("b.pdf", "10.1/1")], store, lambda: NOON
+    )
+    reason = "several files match db:1: a.pdf, b.pdf"
+    assert (result.matched, result.ambiguous) == ({}, {"a.pdf": reason, "b.pdf": reason})
+    assert store.texts == {}
+
+
+def test_excluded_records_are_not_matched() -> None:
+    review = _review(("db:1",))
+    result = add_full_texts(review, [_pdf("two.pdf", "10.1/2")], MemoryStore(), lambda: NOON)
+    assert result.unmatched == {"two.pdf": "no included record has its DOI (10.1/2)"}

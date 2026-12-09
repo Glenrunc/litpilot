@@ -105,7 +105,7 @@ The `litpilot-mcp` command is an MCP server exposing every step of a review as t
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`,
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
-`retrieve_full_texts`, `add_full_text`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
+`retrieve_full_texts`, `add_full_text`, `add_full_text_folder`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
 `export_extraction`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/litpilot/reviews`
 (default `~/.local/share/litpilot/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
@@ -160,8 +160,9 @@ link and SHA-256 of what was downloaded are kept with the review and the text is
 next to it; `retry=True` seeks failed records again. Records without an
 open-access PDF are reported as "not retrieved" in the PRISMA flow diagram rather than
 judged on their abstract. A PDF obtained another way (library access, the authors) is
-added with `add_full_text`; its link is kept as `file:<name>`, and a text already screened
-on is never replaced. `run_screening_pass` with `stage="full_text"` then judges each
+added with `add_full_text`, or a whole folder of them (a reference manager's export) with
+`add_full_text_folder`, matched only by a DOI the PDF states in its metadata or on its first
+page; its link is kept as `file:<name>`, and a text already screened on is never replaced. `run_screening_pass` with `stage="full_text"` then judges each
 retrieved article alone from its full text, and every decision must quote at least 20
 characters of the article: the quote is checked against the extracted text (ignoring case,
 punctuation and PDF line breaks) and a quote that is not there stops the pass, so a

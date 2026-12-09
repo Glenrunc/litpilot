@@ -33,7 +33,7 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from litpilot.adapters.http import USER_AGENT, Throttle, get
-from litpilot.domain.record import Record
+from litpilot.domain.record import Record, normalise_doi
 from litpilot.domain.sources import SourceError
 
 WORKS = "https://api.openalex.org/works/{work}"  # "doi:<DOI>" or an OpenAlex id "W123"
@@ -120,6 +120,28 @@ def citation_pdf_url(page: bytes, base: str) -> str | None:
     parser = _CitationPdfUrl()
     parser.feed(page.decode("utf-8", errors="replace"))
     return urljoin(base, parser.url.strip()) if parser.url and parser.url.strip() else None
+
+
+_DOI_IN_TEXT = re.compile(r"\b10\.\d{4,9}/[^\s\"<>]+")
+_DOI_TRAILING = ".,;:)]}'"
+
+
+def pdf_dois(data: bytes) -> frozenset[str]:
+    """DOIs a PDF states about itself: in its metadata (any field) or on its first page,
+    normalised; references further on are not read."""
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        texts = [str(value) for value in (reader.metadata or {}).values()]
+        if reader.pages:
+            texts.append(reader.pages[0].extract_text() or "")
+    except (PdfReadError, ValueError, KeyError, TypeError) as exc:
+        raise FullTextError(f"unreadable PDF: {exc}") from exc
+    found = (
+        normalise_doi(match.group().rstrip(_DOI_TRAILING))
+        for text in texts
+        for match in _DOI_IN_TEXT.finditer(text)
+    )
+    return frozenset(doi for doi in found if doi is not None)
 
 
 def local_pdf(data: bytes, name: str) -> FullText:
