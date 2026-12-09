@@ -125,8 +125,17 @@ def _check(data: dict[str, Any]) -> FieldCheck:
     return FieldCheck(data["correct"], _value(correction) if correction else None, data["note"])
 
 
+def _chase_to_dict(chase: CitationSearch) -> dict[str, Any]:
+    return {
+        "seeds": asdict(chase.seeds),
+        "status": chase.status.value,
+        "result": asdict(chase.result) if chase.result is not None else None,
+        "error": chase.error,
+        "finished_at": _time(chase.finished_at),
+    }
+
+
 def _to_dict(review: Review) -> dict[str, Any]:
-    chase = review.chase
     return {
         "id": review.id,
         "protocol": review.protocol.to_dict(),
@@ -141,15 +150,7 @@ def _to_dict(review: Review) -> dict[str, Any]:
         },
         "imports": [{**asdict(f), "imported_at": _time(f.imported_at)} for f in review.imports],
         "imported_records": [asdict(r) for r in review.imported_records],
-        "chase": None
-        if chase is None
-        else {
-            "seeds": asdict(chase.seeds),
-            "status": chase.status.value,
-            "result": asdict(chase.result) if chase.result is not None else None,
-            "error": chase.error,
-            "finished_at": _time(chase.finished_at),
-        },
+        "chases": [_chase_to_dict(chase) for chase in review.chases],
         "screening": {
             stage: {
                 reviewer: {
@@ -238,9 +239,14 @@ def _search(data: dict[str, Any]) -> SourceSearch:
     )
 
 
-def _chase(data: dict[str, Any] | None) -> CitationSearch | None:
-    if data is None:
-        return None
+def _chases(data: dict[str, Any]) -> list[CitationSearch]:
+    """Citation rounds; a file saved before rounds existed holds one search, round 1."""
+    if "chases" in data:
+        return [_chase(chase) for chase in data["chases"]]
+    return [_chase(data["chase"])] if data.get("chase") is not None else []
+
+
+def _chase(data: dict[str, Any]) -> CitationSearch:
     status, interrupted = _status(data["status"])
     seeds = data["seeds"]
     return CitationSearch(
@@ -275,7 +281,7 @@ def _from_dict(data: dict[str, Any]) -> Review:
             for f in data["imports"]
         ],
         imported_records=list(_records(data["imported_records"])),
-        chase=_chase(data["chase"]),
+        chases=_chases(data),
         screening=_screening(data.get("screening", {})),  # absent before screening existed
         audit={stage: _rounds(keys) for stage, keys in data.get("audit", {}).items()},
         screening_criteria=data.get("screening_criteria", {}),

@@ -6,8 +6,9 @@ themselves) are new candidates for screening, reported separately as PRISMA's
 "identification of studies via other methods: citation searching".
 """
 
+import dataclasses
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from litpilot.domain.dedup import MergedRecord, deduplicate
@@ -101,3 +102,39 @@ def new_candidates(chase: ChaseResult, existing: Iterable[Record]) -> ChaseCandi
     fresh = tuple(m for m in merged.records if set(m.sources) <= CHASE_SOURCES)
     identified = {BACKWARD: len(chase.backward), FORWARD: len(chase.forward)}
     return ChaseCandidates(identified=identified, records=fresh)
+
+
+EARLIER = "earlier"  # source given to earlier rounds' records when a later round is compared
+
+
+def round_candidates(
+    results: Sequence[ChaseResult | None], existing: Iterable[Record]
+) -> list[ChaseCandidates | None]:
+    """The new records of each citation-searching round (None for a round without a
+    result), against the review's records and every earlier round's records.
+
+    Round 1 is compared with the review's records alone, so its records keep the ids
+    they always had. A later round's records that are an earlier round's works (same
+    OpenAlex id, or duplicates by the usual rules) are not new; identified still counts
+    every record the round found, per direction, as PRISMA does.
+    """
+    base = list(existing)
+    earlier: list[Record] = []
+    rounds: list[ChaseCandidates | None] = []
+    for result in results:
+        if result is None:
+            rounds.append(None)
+            continue
+        found = [*result.seeds, *result.backward, *result.forward]
+        known = {r.source_id for r in earlier}
+        fresh = dataclasses.replace(
+            result,
+            backward=tuple(r for r in result.backward if r.source_id not in known),
+            forward=tuple(r for r in result.forward if r.source_id not in known),
+        )
+        tagged = [dataclasses.replace(r, source=EARLIER) for r in earlier]
+        candidates = new_candidates(fresh, [*base, *tagged])
+        identified = {BACKWARD: len(result.backward), FORWARD: len(result.forward)}
+        rounds.append(ChaseCandidates(identified=identified, records=candidates.records))
+        earlier += found
+    return rounds

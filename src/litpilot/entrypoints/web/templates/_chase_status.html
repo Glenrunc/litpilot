@@ -1,7 +1,7 @@
 <div id="chase-status"
      {% if review.chasing %}hx-get="/reviews/{{ review.id }}/chase/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {% if chase_error %}<p class="error" role="alert">{{ chase_error }}</p>{% endif %}
-  {% set chase = review.chase %}
+  {% set chase = review.chases[-1] if review.chases else None %}
   {% if chase %}
     {% if review.chasing %}
       <p class="muted">Searching the citations of {{ chase.seeds.count }} included studies… this can take a few minutes.</p>

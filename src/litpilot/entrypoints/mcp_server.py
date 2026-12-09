@@ -61,6 +61,7 @@ from litpilot.services.full_text import (
 )
 from litpilot.services.report import build_report
 from litpilot.services.review import (
+    ChaseRoundError,
     Clock,
     NoSeedsError,
     Review,
@@ -70,6 +71,7 @@ from litpilot.services.review import (
     Sources,
     Submit,
     add_author_search,
+    drop_last_round,
     import_export,
     start_chase,
     start_search,
@@ -80,9 +82,11 @@ from litpilot.services.screening import (
     IncludedFile,
     PassRunner,
     Reviewer,
+    RoundFlow,
     ScreeningError,
     Stage,
     chase_seeds,
+    citation_rounds,
     draw_audit,
     import_included,
     included,
@@ -139,7 +143,9 @@ Steps:
    which="included_full_text" gives the included studies.
 6. chase_citations(from_stage="full_text") from the included studies (exclude=[...]
    leaves records out); its new records join title/abstract screening (or
-   export_records with which="citations").
+   export_records with which="citations"). Each call is a new round and earlier rounds
+   are kept: for iterative chasing, screen a round, then call it again with
+   new_only=True to seed only the studies never chased before.
 7. Data charting of the included studies: set_extraction_form with the protocol's
    charting form, run_extraction with role="extractor" (limit=5 for a pilot), then
    role="verifier"; extraction_status follows them and export_extraction writes the
@@ -242,6 +248,24 @@ def _agreement(agreement: Agreement) -> dict[str, Any]:
         "percent": agreement.percent,
         "kappa": agreement.kappa,
         "disagreements": list(agreement.disagreements),
+    }
+
+
+def _round_summary(flow: RoundFlow) -> dict[str, Any]:
+    search, found = flow.search, flow.found
+    result = search.result
+    return {
+        "round": flow.number,
+        "status": search.status.value,
+        "searched_on": search.finished_at.date().isoformat() if search.finished_at else None,
+        "seeds_given": search.seeds.count,
+        "seeds_found": len(result.seeds) if result else 0,
+        "cited_by_included": len(result.backward) if result else 0,
+        "citing_included": len(result.forward) if result else 0,
+        "new_records": len(found.records) if found else 0,
+        "title_abstract": flow.title_abstract._asdict(),
+        "full_text": flow.full_text._asdict(),
+        "error": search.error,
     }
 
 
@@ -517,23 +541,26 @@ class ReviewTools:
         """Write records to an absolute .ris or .csv path for screening tools.
 
         which="search" exports the deduplicated search results; which="citations"
-        exports the new records found by chase_citations; which="included_title_abstract"
+        exports the new records found by chase_citations, every round (the CSV gives
+        each record's round); which="included_title_abstract"
         or "included_full_text" exports the records included at that screening stage.
         """
         review = self._review(review_id)
         suffix = Path(path).suffix.lower()
         if suffix not in {".ris", ".csv"}:
             raise ToolError(f"Path must end in .ris or .csv, not {suffix or 'no extension'!r}")
+        rounds: list[int] | None = None
         if which == "search":
             records = review.deduplicate().records
         elif which.startswith("included_"):
             records = included(review, Stage(which.removeprefix("included_")))
         else:
-            candidates = review.chase_candidates()
-            if candidates is None:
+            found = [(n, f) for n, f in enumerate(review.chase_rounds(), start=1) if f]
+            if not found:
                 raise ToolError("No citation search yet: call chase_citations first")
-            records = candidates.records
-        text = to_ris(records) if suffix == ".ris" else to_csv(records)
+            records = tuple(m for _, f in found for m in f.records)
+            rounds = [n for n, f in found for _ in f.records]
+        text = to_ris(records) if suffix == ".ris" else to_csv(records, rounds)
         return {"path": _write(path, text, overwrite), "records": len(records)}
 
     def screening_batch(
@@ -638,6 +665,7 @@ class ReviewTools:
                 "linked": [list(work) for work in status.works.linked],
             },
             "inconsistent_works": [list(work) for work in status.inconsistent_works],
+            "citation_rounds": [_round_summary(flow) for flow in citation_rounds(review)],
             "merged_away": [
                 {
                     "key": m.key,
@@ -944,51 +972,70 @@ class ReviewTools:
         records = [_screening_record(m) for m in sample]
         return {"stage": stage, "round": number, "sample_size": len(sample), "records": records}
 
-    def chase_citations(
+    def chase_citations(  # noqa: PLR0913 - an MCP tool's parameters are its options
         self,
         review_id: str,
         identifiers: list[str] | None = None,
         included_path: str | None = None,
         from_stage: Literal["title_abstract", "full_text"] | None = None,
         exclude: list[str] | None = None,
+        *,
+        new_only: bool = False,
+        replace_last: bool = False,
     ) -> dict[str, Any]:
-        """Find works cited by, and citing, the included studies (OpenAlex), keeping only
-        records not already in the review.
+        """Find works cited by, and citing, the included studies (OpenAlex), as a new
+        round of citation searching: its new records are those in neither the searches
+        nor an earlier round, and earlier rounds are never changed.
 
         Seeds: from_stage takes the records included at that stage of this review, less
-        the record ids in exclude; identifiers adds DOIs/PMIDs; included_path adds an
-        export of the included studies (from another screening tool, or litpilot's own
-        RIS or CSV). Can take several minutes. Without an OpenAlex API key
-        (OPENALEX_API_KEY), OpenAlex returns at most 100 results, so a large citation
-        search stops with an error.
+        the record ids in exclude; with new_only=True, only those never used as seeds of
+        an earlier round (iterative chasing: seed each round with the studies the round
+        before newly included). identifiers adds DOIs/PMIDs; included_path adds an export
+        of the included studies (another screening tool's, or litpilot's RIS or CSV).
+
+        A round that failed is replaced by the next call. replace_last=True replaces the
+        last round instead of adding one, e.g. to rerun it with other seeds; it is
+        refused once any of its records has a screening decision. Can take several
+        minutes. Without an OpenAlex API key (OPENALEX_API_KEY), OpenAlex returns at
+        most 100 results, so a large citation search stops with an error.
         """
         review = self._review(review_id)
         seeds = parse_seeds(" ".join(identifiers or []))
+        already: tuple[str, ...] = ()
         try:
-            if exclude and from_stage is None:
-                raise ScreeningError("exclude is only for from_stage")
+            if (exclude or new_only) and from_stage is None:
+                raise ScreeningError("exclude and new_only are only for from_stage")
             if from_stage is not None:
-                seeds = seeds + chase_seeds(review, Stage(from_stage), exclude or [])
+                chosen = chase_seeds(review, Stage(from_stage), exclude or [], new_only)
+                seeds, already = seeds + chosen.seeds, chosen.already_chased
             if included_path:
                 text = _read_export(included_path)
                 seeds = seeds + seeds_from_records(parse_export(text, "included"))
+            if seeds.count == 0:
+                raise NoSeedsError("Give at least one DOI or PMID of an included study")
+            if replace_last:
+                drop_last_round(review)
             start_chase(review, seeds, self.chaser, _run_now, self.now)
-        except (ImportFormatError, NoSeedsError, ScreeningError) as exc:
+        except (ImportFormatError, NoSeedsError, ScreeningError, ChaseRoundError) as exc:
             raise ToolError(str(exc)) from exc
         self.store.save(review)
-        chase = review.chase
-        candidates = review.chase_candidates()
-        if chase is None or chase.result is None or candidates is None:
-            error = chase.error if chase is not None else None
-            raise ToolError(error or "Citation search did not finish")
+        flows = citation_rounds(review)
+        last = flows[-1]
+        result = last.search.result
+        if result is None or last.found is None:
+            raise ToolError(last.search.error or "Citation search did not finish")
         return {
-            "seeds_given": chase.seeds.count,
-            "seeds_found": len(chase.result.seeds),
-            "unresolved": list(chase.result.unresolved),
-            "cited_by_included": len(chase.result.backward),
-            "citing_included": len(chase.result.forward),
-            "new_records": len(candidates.records),
-            "notes": list(chase.result.notes),
+            "round": last.number,
+            "seeds_given": last.search.seeds.count,
+            "seeds_found": len(result.seeds),
+            "seeds_already_chased": list(already),
+            "unresolved": list(result.unresolved),
+            "cited_by_included": len(result.backward),
+            "citing_included": len(result.forward),
+            "new_records": len(last.found.records),
+            "notes": list(result.notes),
+            "rounds": [_round_summary(flow) for flow in flows],
+            "total_new_records": sum(len(f.found.records) for f in flows if f.found),
         }
 
     def prisma_report(

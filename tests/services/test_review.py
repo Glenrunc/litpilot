@@ -9,16 +9,20 @@ from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.importers import ImportFormatError
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceError, SourceResult
 from litpilot.services.review import (
+    ChaseRoundError,
     ImportedFile,
     NoSeedsError,
     Review,
     ReviewBusyError,
     ReviewStore,
     ReviewSummary,
+    ScreeningDecision,
     SearchStatus,
     SourceSearch,
+    drop_last_round,
     import_export,
     start_chase,
     start_search,
@@ -38,6 +42,7 @@ OTHER = Protocol(
 )
 TITLE = "Supervised exercise training in adults with type 2 diabetes"
 NOON = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+IN = Verdict.INCLUDE
 
 
 def _review() -> Review:
@@ -339,9 +344,9 @@ def test_chase_without_seeds_is_refused() -> None:
     review = _review()
     with pytest.raises(NoSeedsError) as exc_info:
         start_chase(review, Seeds(unrecognised=("foo",)), lambda _: _chase_result(), _run_now)
-    assert (str(exc_info.value), review.chase) == (
+    assert (str(exc_info.value), review.chases) == (
         "Give at least one DOI or PMID of an included study",
-        None,
+        [],
     )
 
 
@@ -359,8 +364,8 @@ def test_chase_runs_in_background_and_compares_with_review_records() -> None:
     assert (review.chasing, review.chase_candidates()) == (True, None)
     jobs[0]()
     assert (seen, review.chasing) == ([SEEDS], False)
-    assert review.chase is not None
-    assert (review.chase.status, review.chase.error) == (SearchStatus.DONE, None)
+    assert review.chases
+    assert (review.chases[-1].status, review.chases[-1].error) == (SearchStatus.DONE, None)
     candidates = review.chase_candidates()
     assert candidates is not None
     assert [m.members for m in candidates.records] == [("forward:W3",)]
@@ -371,8 +376,8 @@ def test_chase_status_is_running_while_the_chaser_works() -> None:
     observed: list[SearchStatus] = []
 
     def chaser(_: Seeds) -> ChaseResult:
-        assert review.chase is not None
-        observed.append(review.chase.status)
+        assert review.chases
+        observed.append(review.chases[-1].status)
         return _chase_result()
 
     start_chase(review, SEEDS, chaser, _run_now)
@@ -385,8 +390,8 @@ def test_failed_chase_keeps_the_message() -> None:
 
     review = _review()
     start_chase(review, SEEDS, chaser, _run_now)
-    assert review.chase is not None
-    assert (review.chase.status, review.chase.error, review.chase_candidates()) == (
+    assert review.chases
+    assert (review.chases[-1].status, review.chases[-1].error, review.chase_candidates()) == (
         SearchStatus.FAILED,
         "openalex: HTTP 500: boom",
         None,
@@ -399,17 +404,17 @@ def test_buggy_chaser_fails_instead_of_hanging() -> None:
 
     review = _review()
     start_chase(review, SEEDS, chaser, _run_now)
-    assert review.chase is not None
-    assert review.chase.error == "citations: unexpected error: ValueError('bad')"
+    assert review.chases
+    assert review.chases[-1].error == "citations: unexpected error: ValueError('bad')"
 
 
 def test_running_chase_is_not_restarted() -> None:
     jobs: list[Callable[[], None]] = []
     review = _review()
     start_chase(review, SEEDS, lambda _: _chase_result(), jobs.append)
-    first = review.chase
+    first = review.chases[-1]
     start_chase(review, Seeds(pmids=("1",)), lambda _: _chase_result(), jobs.append)
-    assert (len(jobs), review.chase is first) == (1, True)
+    assert (len(jobs), review.chases[-1] is first) == (1, True)
 
 
 # ----------------------------------------------------------------------------- dates
@@ -444,8 +449,8 @@ def test_pending_search_has_no_date() -> None:
 def test_chase_records_its_date() -> None:
     review = _review()
     start_chase(review, SEEDS, lambda _: _chase_result(), _run_now, now=lambda: NOON)
-    assert review.chase is not None
-    assert review.chase.finished_at == NOON
+    assert review.chases
+    assert review.chases[-1].finished_at == NOON
 
 
 def test_default_clock_is_utc_now() -> None:
@@ -512,3 +517,99 @@ def test_importing_the_same_file_twice_is_refused() -> None:
         import_export(review, "a-again.ris", "arxiv", text)
     assert len(review.imported_records) == 2
     assert len(review.imports) == 1
+
+
+# ------------------------------------------------------------- iterative rounds
+
+
+def _round_1() -> ChaseResult:
+    return ChaseResult(
+        seeds=(Record("seed", "W1", "Seed study title long enough to compare", doi="10.1/s"),),
+        unresolved=(),
+        backward=(Record("backward", "W2", TITLE, doi="10.1/dup"),),
+        forward=(
+            Record("forward", "W3", "A brand new citing study title", doi="10.1/new"),
+            Record("forward", "W4", "Another citing study, also new here", doi="10.1/w4"),
+        ),
+    )
+
+
+def _round_2() -> ChaseResult:
+    """Seeded from W3 (a round-1 record); finds W4 again (cited this time) and W5."""
+    return ChaseResult(
+        seeds=(Record("seed", "W3", "A brand new citing study title", doi="10.1/new"),),
+        unresolved=(),
+        backward=(
+            Record("backward", "W4", "Another citing study, also new here", doi="10.1/w4"),
+            Record("backward", "W5", "A study only the second round finds", doi="10.1/w5"),
+        ),
+        forward=(),
+    )
+
+
+def test_a_second_round_keeps_the_first_rounds_records_and_their_ids() -> None:
+    review = _review()
+    review.imported_records.append(Record("embase", "1", TITLE, doi="10.1/dup"))
+    results = iter([_round_1(), _round_2()])
+    start_chase(review, SEEDS, lambda _: next(results), _run_now)
+    start_chase(review, Seeds(dois=("10.1/new",)), lambda _: next(results), _run_now)
+    candidates = review.chase_candidates()
+    assert candidates is not None
+    assert [m.members for m in candidates.records] == [
+        ("forward:W3",),
+        ("forward:W4",),
+        ("backward:W5",),  # only the work round 2 adds; W4 is not added again
+    ]
+
+
+def test_a_failed_round_is_replaced_by_the_next_and_leaves_earlier_rounds_alone() -> None:
+    review = _review()
+    results: list[Callable[[], ChaseResult]] = [_round_1, _boom, _round_2]
+    start_chase(review, SEEDS, lambda _: results.pop(0)(), _run_now)
+    start_chase(review, Seeds(dois=("10.1/new",)), lambda _: results.pop(0)(), _run_now)
+    assert [c.status for c in review.chases] == [SearchStatus.DONE, SearchStatus.FAILED]
+    start_chase(review, Seeds(dois=("10.1/new",)), lambda _: results.pop(0)(), _run_now)
+    assert [c.status for c in review.chases] == [SearchStatus.DONE, SearchStatus.DONE]
+    assert review.chases[0].result == _round_1()
+    rounds = review.chase_rounds()
+    assert [[m.members for m in r.records] for r in rounds if r] == [
+        [("backward:W2",), ("forward:W3",), ("forward:W4",)],  # nothing imported here
+        [("backward:W5",)],
+    ]
+    assert [r.identified for r in rounds if r] == [
+        {"backward": 1, "forward": 2},
+        {"backward": 2, "forward": 0},  # every record found, W4 included, as PRISMA counts
+    ]
+
+
+def _boom() -> ChaseResult:
+    raise SourceError("openalex: HTTP 500: boom")
+
+
+def test_the_last_round_is_dropped_only_while_none_of_its_records_is_decided() -> None:
+    review = _review()
+    results = iter([_round_1(), _round_2()])
+    with pytest.raises(ChaseRoundError, match=r"^No citation round to replace"):
+        drop_last_round(review)
+    start_chase(review, SEEDS, lambda _: next(results), _run_now)
+    start_chase(review, Seeds(dois=("10.1/new",)), lambda _: next(results), _run_now)
+    review.screening = {
+        "title_abstract": {"first": {"backward:W5": ScreeningDecision(IN, "fits", NOON)}}
+    }
+    with pytest.raises(ChaseRoundError) as exc_info:
+        drop_last_round(review)
+    assert str(exc_info.value) == (
+        "Round 2 cannot be replaced: 1 of its 1 records already have screening decisions"
+    )
+    review.screening = {
+        "title_abstract": {"first": {"forward:W3": ScreeningDecision(IN, "fits", NOON)}}
+    }
+    assert drop_last_round(review) == 2  # round 1's decisions do not block round 2
+    assert len(review.chases) == 1
+
+
+def test_a_running_round_cannot_be_dropped() -> None:
+    review = _review()
+    start_chase(review, SEEDS, lambda _: _round_1(), lambda _: None)
+    with pytest.raises(ChaseRoundError, match=r"^Round 1 is still running: wait for it"):
+        drop_last_round(review)

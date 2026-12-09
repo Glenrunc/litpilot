@@ -25,7 +25,10 @@ from litpilot.services.screening import (
     Reviewer,
     ScreeningError,
     Stage,
+    StageCounts,
     Works,
+    chase_seeds,
+    citation_rounds,
     draw_audit,
     exclusion_reasons,
     included,
@@ -110,7 +113,7 @@ def test_citation_candidates_are_screened_too() -> None:
     review = _review(2)
     forward = (Record("forward", "W9", "A citing study title that is long enough to compare"),)
     result = ChaseResult((), (), (), forward)
-    review.chase = CitationSearch(Seeds(dois=("10.1/1",)), SearchStatus.DONE, result)
+    review.chases = [CitationSearch(Seeds(dois=("10.1/1",)), SearchStatus.DONE, result)]
     assert _keys(pending(review, TA, FIRST)) == ["db:1", "db:2", "forward:W9"]
 
 
@@ -1126,3 +1129,89 @@ def test_merged_away_skips_unknown_keys_and_a_records_own_data(own: bool, used: 
         MergedAway("zz:9", "db:1", "title_abstract second decision: exclude", NOON, "include"),
         MergedAway("zz:9", "db:1", "full text (not retrieved)", NOON, used),
     ]
+
+
+# ----------------------------------------------------- iterative citation rounds
+
+
+_CITED_TITLES = {
+    10: "Masking patient identifiers before prompting a code assistant",
+    11: "A survey of developers sharing proprietary code with chatbots",
+    12: "Local language models for confidential software repositories",
+}
+
+
+def _cited(source: str, n: int) -> Record:
+    return Record(source, f"W{n}", _CITED_TITLES[n], doi=f"10.9/{n}")
+
+
+def _round(seed_dois: tuple[str, ...], *records: Record) -> CitationSearch:
+    result = ChaseResult(
+        seeds=(),
+        unresolved=(),
+        backward=tuple(r for r in records if r.source == "backward"),
+        forward=tuple(r for r in records if r.source == "forward"),
+    )
+    return CitationSearch(Seeds(dois=seed_dois), SearchStatus.DONE, result, finished_at=NOON)
+
+
+def test_a_second_round_leaves_the_first_rounds_ids_decisions_and_counts_alone() -> None:
+    review = _review(2)
+    w10 = Record("backward", "W10", "A record both rounds find, cited by one", doi="10.9/10")
+    review.chases = [_round(("10.1/1",), w10, _cited("forward", 11))]
+    _both(review, {"db:1": IN, "db:2": OUT, "backward:W10": IN, "forward:W11": OUT})
+    before = screening_status(review, TA)
+    again = Record("forward", "W99", "A record both rounds find, cited by one", doi="10.9/10")
+    review.chases.append(_round(("10.9/10",), again, _cited("backward", 12)))
+    after = screening_status(review, TA)
+    assert _keys(pending(review, TA, FIRST)) == ["backward:W12"]  # W99 is W10: not added
+    assert (after.records, after.included, after.excluded) == (5, 2, 2)
+    assert (before.records, before.included, before.excluded) == (4, 2, 2)
+    assert after.decided == {"first": 4, "second": 4, "resolver": 0}
+
+
+def test_new_only_seeds_skip_studies_seeded_before_by_any_of_their_versions() -> None:
+    review = _review(3)
+    # db:1 was seeded by DOI; db:2's other version (zz:2, merged by DOI) by its PMID
+    zz = SourceResult("zz", "q", 1, (Record("zz", "2", "Other title", doi="10.1/2", pmid="222"),))
+    review.searches["zz"] = SourceSearch(SearchStatus.DONE, zz, finished_at=NOON)
+    review.chases = [_round(("10.1/1",)), _round(())]
+    review.chases[1].seeds = Seeds(pmids=("222",))
+    _both(review, {"db:1": IN, "db:2": IN, "db:3": IN})
+    chosen = chase_seeds(review, TA, new_only=True)
+    assert chosen.seeds == Seeds(dois=("10.1/3",))
+    assert chosen.already_chased == ("db:1", "db:2")
+    assert chase_seeds(review, TA).seeds == Seeds(dois=("10.1/1", "10.1/2", "10.1/3"))
+
+
+def test_a_round_without_a_result_chased_nothing() -> None:
+    review = _review(1)
+    review.chases = [CitationSearch(Seeds(dois=("10.1/1",)), SearchStatus.FAILED, error="x")]
+    _both(review, {"db:1": IN})
+    assert chase_seeds(review, TA, new_only=True).already_chased == ()
+
+
+def test_citation_rounds_count_each_rounds_records_at_each_stage() -> None:
+    review = _review(1)
+    review.chases = [
+        _round(("10.1/1",), _cited("backward", 10), _cited("forward", 11)),
+        CitationSearch(Seeds(dois=("10.9/x",)), SearchStatus.FAILED, error="boom"),
+    ]
+    _both(review, {"db:1": IN, "backward:W10": IN, "forward:W11": OUT})
+    _both(review, {"backward:W10": OUT}, FT)
+    first, failed = citation_rounds(review)
+    assert (first.number, first.title_abstract, first.full_text) == (
+        1,
+        StageCounts(1, 1, 0),
+        StageCounts(0, 1, 0),
+    )
+    assert (failed.number, failed.found, failed.title_abstract) == (2, None, StageCounts(0, 0, 0))
+
+
+def test_new_only_skips_a_study_whose_other_version_was_seeded() -> None:
+    review = _versions_review()  # db:1 and db:2: one work, two DOIs never merged
+    review.chases = [_round(("10.48448/talk",))]
+    _both(review, {"db:1": IN, "db:2": IN, "db:3": IN})
+    chosen = chase_seeds(review, TA, new_only=True)
+    assert chosen.already_chased == ("db:1", "db:2")
+    assert chosen.seeds == Seeds(dois=("10.1/3",))

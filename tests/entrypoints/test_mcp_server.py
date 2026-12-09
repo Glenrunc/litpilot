@@ -1,5 +1,6 @@
 """End-to-end tests through a real MCP client connected in memory to the server."""
 
+import csv
 import logging
 import os
 import threading
@@ -346,8 +347,10 @@ async def test_chase_citations_and_export_candidates(tmp_path: Path) -> None:
         no_seeds = await _error(client, "chase_citations", review_id="r1", identifiers=["foo"])
     assert "No citation search yet: call chase_citations first" in before
     assert chased == {
+        "round": 1,
         "seeds_given": 2,
         "seeds_found": 1,
+        "seeds_already_chased": [],
         "unresolved": [
             "foo",
             "Supervised exercise training in adults with type 2 diabetes: a randomised trial",
@@ -356,6 +359,22 @@ async def test_chase_citations_and_export_candidates(tmp_path: Path) -> None:
         "citing_included": 1,
         "new_records": 1,
         "notes": ["chase note"],
+        "rounds": [
+            {
+                "round": 1,
+                "status": "done",
+                "searched_on": "2026-12-01",  # the server's clock: NOON
+                "seeds_given": 2,
+                "seeds_found": 1,
+                "cited_by_included": 0,
+                "citing_included": 1,
+                "new_records": 1,
+                "title_abstract": {"included": 0, "excluded": 0, "undecided": 1},
+                "full_text": {"included": 0, "excluded": 0, "undecided": 0},
+                "error": None,
+            }
+        ],
+        "total_new_records": 1,
     }
     assert exported["records"] == 1
     assert "Give at least one DOI or PMID of an included study" in no_seeds
@@ -1211,6 +1230,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
             "linked": [],
         },
         "inconsistent_works": [],
+        "citation_rounds": [],
         "merged_away": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
         "runs": {},
@@ -2103,7 +2123,7 @@ async def test_chase_from_a_stage_refuses_unknown_exclusions_and_an_empty_stage(
     assert not_included == (
         f"{prefix}Not included at title_abstract, so cannot be excluded: openalex:W2, zz:9"
     )
-    assert no_stage == f"{prefix}exclude is only for from_stage"
+    assert no_stage == f"{prefix}exclude and new_only are only for from_stage"
 
 
 @pytest.mark.anyio
@@ -2419,3 +2439,104 @@ async def test_author_search_is_saved_with_its_date_and_the_reviews_protocol(
     assert saved is not None
     assert saved.searches["authors"].finished_at == NOON
     assert asked == ["HIIT in T2D"]
+
+
+# ----------------------------------------------------- iterative citation rounds
+
+
+@pytest.mark.anyio
+async def test_citation_rounds_add_up_and_the_next_round_seeds_only_new_includes(
+    tmp_path: Path,
+) -> None:
+    seen: list[Seeds] = []
+    found = {
+        1: ChaseResult(
+            (Record("seed", "W1", TITLE, doi="10.1/a"),),
+            (),
+            (),
+            (Record("forward", "W9", "A citing study title long enough to compare", doi="10.9/9"),),
+        ),
+        2: ChaseResult(
+            (),
+            (),
+            (Record("backward", "W8", "A study found by the second round only", doi="10.8/8"),),
+            (),
+        ),
+    }
+
+    def chaser(seeds: Seeds) -> ChaseResult:
+        seen.append(seeds)
+        return found[min(len(seen), 2)]
+
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed, "openalex": _openalex}, chaser, _suggest)
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        first = await _call(client, "chase_citations", review_id="r1", from_stage="title_abstract")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"forward:W9": "include"})
+        second = await _call(
+            client, "chase_citations", review_id="r1", from_stage="title_abstract", new_only=True
+        )
+        await _screen(client, "first", {"backward:W8": "exclude"})
+        refused = await _error(
+            client,
+            "chase_citations",
+            review_id="r1",
+            identifiers=["10.9/9"],
+            replace_last=True,
+        )
+        status = await _call(client, "screening_status", review_id="r1")
+        exported = tmp_path / "citations.csv"
+        await _call(client, "export_records", review_id="r1", path=str(exported), which="citations")
+    assert seen == [Seeds(dois=("10.1/a",)), Seeds(dois=("10.9/9",))]
+    assert (first["round"], first["new_records"]) == (1, 1)
+    assert (second["round"], second["new_records"], second["total_new_records"]) == (2, 1, 2)
+    assert second["seeds_already_chased"] == ["pubmed:1"]
+    assert [r["round"] for r in second["rounds"]] == [1, 2]
+    assert refused == (
+        "Error executing tool chase_citations: Round 2 cannot be replaced: 1 of its 1 "
+        "records already have screening decisions"
+    )
+    assert [
+        (r["round"], r["new_records"], r["title_abstract"]) for r in status["citation_rounds"]
+    ] == [
+        (1, 1, {"included": 1, "excluded": 0, "undecided": 0}),
+        (2, 1, {"included": 0, "excluded": 0, "undecided": 1}),
+    ]
+    rows = list(csv.reader(exported.open(encoding="utf-8")))
+    assert [(row[1], row[-1]) for row in rows] == [
+        ("record_id", "round"),
+        ("forward:W9", "1"),
+        ("backward:W8", "2"),
+    ]
+
+
+@pytest.mark.anyio
+async def test_replace_last_reruns_a_round_nobody_screened_yet() -> None:
+    seen: list[Seeds] = []
+
+    def chaser(seeds: Seeds) -> ChaseResult:
+        seen.append(seeds)
+        return _chaser(seeds)
+
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed}, chaser, _suggest)
+    async with Client(create_server(store, sources, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "chase_citations", review_id="r1", identifiers=["10.1/a"])
+        rerun = await _call(
+            client, "chase_citations", review_id="r1", identifiers=["10.1/b"], replace_last=True
+        )
+        no_seeds = await _error(
+            client, "chase_citations", review_id="r1", identifiers=["x"], replace_last=True
+        )
+    assert (rerun["round"], len(rerun["rounds"])) == (1, 1)
+    assert seen == [Seeds(dois=("10.1/a",)), Seeds(dois=("10.1/b",))]
+    assert "Give at least one DOI or PMID" in no_seeds
+    review = store.get("r1")
+    assert review is not None
+    assert [c.seeds for c in review.chases] == [Seeds(dois=("10.1/b",))]  # not dropped

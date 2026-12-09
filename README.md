@@ -47,7 +47,9 @@ Each step is separate, so a review uses only what it needs:
 6. **Chase citations** backwards and forwards from the included studies (OpenAlex), keeping
    only records not already in the review. The seeds can be the review's own included
    records (`from_stage`), DOIs/PMIDs, or an export of the included studies, litpilot's
-   own RIS or CSV included.
+   own RIS or CSV included. Chasing can be iterative: each call is a round, earlier rounds
+   and their decisions are kept, `new_only=True` seeds a round only with included studies
+   never chased before, and the PRISMA-S report gives each round's figures.
 7. **Report and export**: a PRISMA-S search log, the identification part of the
    PRISMA 2020 flow diagram, and RIS / CSV files for your screening tool.
 

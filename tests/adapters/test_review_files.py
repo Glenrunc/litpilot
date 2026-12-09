@@ -73,7 +73,7 @@ def _review(review_id: str = "abc123def456") -> Review:
         },
         imports=[ImportedFile("embase.ris", "embase", "ris", 1, DAY)],
         imported_records=[SPARSE],
-        chase=CitationSearch(seeds, SearchStatus.DONE, chase, finished_at=DAY),
+        chases=[CitationSearch(seeds, SearchStatus.DONE, chase, finished_at=DAY)],
         screening={
             "title_abstract": {
                 "first": {"openalex:W1": ScreeningDecision(Verdict.INCLUDE, "on topic", DAY)},
@@ -160,7 +160,7 @@ def test_search_or_chase_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: P
     review = _review()
     review.searches["pubmed"] = SourceSearch(SearchStatus.RUNNING)
     review.searches["europepmc"] = SourceSearch(SearchStatus.PENDING)
-    review.chase = CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.RUNNING)
+    review.chases = [CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.RUNNING)]
     ReviewFiles(tmp_path).save(review)
     loaded = ReviewFiles(tmp_path).load("abc123def456")
     assert loaded is not None
@@ -168,7 +168,7 @@ def test_search_or_chase_cut_off_by_a_stopped_server_loads_as_failed(tmp_path: P
     assert loaded.searches["pubmed"] == SourceSearch(SearchStatus.FAILED, error=interrupted)
     assert loaded.searches["europepmc"] == SourceSearch(SearchStatus.FAILED, error=interrupted)
     assert loaded.searches["openalex"].status == SearchStatus.DONE
-    assert loaded.chase == CitationSearch(
+    assert loaded.chases[-1] == CitationSearch(
         Seeds(dois=("10.1/a",)), SearchStatus.FAILED, error=interrupted
     )
     assert (loaded.searching, loaded.chasing) == (False, False)
@@ -352,3 +352,38 @@ def test_doi_saved_malformed_loads_normalised(tmp_path: Path) -> None:
     result = loaded.searches["openalex"].result
     assert result is not None
     assert [r.doi for r in result.records] == ["10.1/a", None]
+
+
+def test_review_saved_with_one_citation_search_loads_it_as_round_1(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    path = tmp_path / "abc123def456" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["chase"] = data.pop("chases")[0]  # the format before rounds existed
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("abc123def456")
+    assert loaded is not None
+    assert loaded.chases == _review().chases
+    assert len(loaded.chases) == 1
+
+
+def test_review_saved_without_any_citation_search_loads_without_rounds(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(Review(id="r1", protocol=PROTOCOL))
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["chases"]
+    data["chase"] = None
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.chases == []
+
+
+def test_several_rounds_load_back_in_order(tmp_path: Path) -> None:
+    review = _review()
+    review.chases.append(CitationSearch(Seeds(pmids=("9",)), SearchStatus.FAILED, error="x"))
+    ReviewFiles(tmp_path).save(review)
+    loaded = ReviewFiles(tmp_path).load("abc123def456")
+    assert loaded is not None
+    assert loaded.chases == review.chases

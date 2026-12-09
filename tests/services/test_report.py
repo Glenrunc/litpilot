@@ -176,9 +176,9 @@ def test_citation_searching_entry() -> None:
             Record("forward", "W4", "A citing study with a long enough title"),
         ),
     )
-    review.chase = CitationSearch(
-        Seeds(dois=("10.1/a", "10.1/b")), SearchStatus.DONE, chase, finished_at=DAY2
-    )
+    review.chases = [
+        CitationSearch(Seeds(dois=("10.1/a", "10.1/b")), SearchStatus.DONE, chase, finished_at=DAY2)
+    ]
     assert build_report(review, TODAY, "1").citations == CitationEntry(
         seeds_given=2, seeds_found=1, backward=1, forward=2, new=2, searched_on=date(2026, 11, 2)
     )
@@ -186,14 +186,14 @@ def test_citation_searching_entry() -> None:
 
 def test_unfinished_or_failed_chase_is_not_reported() -> None:
     review = _review()
-    review.chase = CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.FAILED, error="boom")
+    review.chases = [CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.FAILED, error="boom")]
     assert build_report(review, TODAY, "1").citations is None
 
 
 def test_chase_without_date() -> None:
     review = _review()
     chase = ChaseResult((), (), (), ())
-    review.chase = CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.DONE, chase)
+    review.chases = [CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.DONE, chase)]
     citations = build_report(review, TODAY, "1").citations
     assert citations is not None
     assert citations.searched_on is None
@@ -418,3 +418,42 @@ def test_screening_counts_studies_by_work_and_lists_their_versions() -> None:
     counts = build_report(review, TODAY, "1").screening
     assert counts is not None
     assert (counts.assessed, counts.included, counts.versions) == (3, 2, (("db:0", "db:1"),))
+
+
+def test_citation_rounds_are_summed_and_each_reported_when_there_are_several() -> None:
+    review = _review()
+    first = ChaseResult(
+        (Record("seed", "W1", TITLE, doi="10.1/a"),),
+        (),
+        (Record("backward", "W2", "A cited study with a long enough title"),),
+        (Record("forward", "W3", "A citing study with a long enough title"),),
+    )
+    second = ChaseResult(
+        (),
+        (),
+        (Record("backward", "W5", "A study only the second round could find"),),
+        (),
+    )
+    review.chases = [
+        CitationSearch(Seeds(dois=("10.1/a",)), SearchStatus.DONE, first, finished_at=DAY1),
+        CitationSearch(Seeds(dois=("10.1/x",)), SearchStatus.FAILED, error="boom"),
+    ]
+    one = build_report(review, TODAY, "1").citations
+    review.chases[1] = CitationSearch(
+        Seeds(dois=("10.1/x", "10.1/y")), SearchStatus.DONE, second, finished_at=DAY2
+    )
+    two = build_report(review, TODAY, "1").citations
+    assert one == CitationEntry(1, 1, 1, 1, 2, date(2026, 11, 1))  # a failed round adds nothing
+    assert two is not None
+    assert (two.seeds_given, two.seeds_found, two.backward, two.forward, two.new) == (
+        3,
+        1,
+        2,
+        1,
+        3,
+    )
+    assert two.searched_on == date(2026, 11, 2)
+    assert [(r.number, r.new, r.searched_on) for r in two.rounds] == [
+        (1, 2, date(2026, 11, 1)),
+        (2, 1, date(2026, 11, 2)),
+    ]

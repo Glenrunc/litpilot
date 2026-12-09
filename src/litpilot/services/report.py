@@ -12,6 +12,7 @@ from litpilot.domain.api_queries import (
 from litpilot.domain.prisma import (
     REGISTER,
     CitationEntry,
+    CitationRound,
     PassMethod,
     ScreeningCounts,
     SearchReport,
@@ -23,6 +24,7 @@ from litpilot.services.review import ImportedFile, Review, SearchStatus, SourceS
 from litpilot.services.screening import (
     Reviewer,
     Stage,
+    citation_rounds,
     exclusion_reasons,
     included,
     screening_status,
@@ -120,17 +122,32 @@ def _import_entry(imported: ImportedFile, review: Review) -> SourceEntry:
 
 
 def _citations(review: Review) -> CitationEntry | None:
-    chase = review.chase
-    candidates = review.chase_candidates()
-    if chase is None or chase.result is None or candidates is None:
+    """All citation rounds with a result together, and each one apart."""
+    rounds = [
+        CitationRound(
+            number=flow.number,
+            seeds_given=flow.search.seeds.count,
+            seeds_found=len(flow.search.result.seeds),
+            backward=len(flow.search.result.backward),
+            forward=len(flow.search.result.forward),
+            new=len(flow.found.records),
+            searched_on=flow.search.finished_at.date() if flow.search.finished_at else None,
+            included_title_abstract=flow.title_abstract.included,
+            included_full_text=flow.full_text.included,
+        )
+        for flow in citation_rounds(review)
+        if flow.search.result is not None and flow.found is not None
+    ]
+    if not rounds:
         return None
     return CitationEntry(
-        seeds_given=chase.seeds.count,
-        seeds_found=len(chase.result.seeds),
-        backward=len(chase.result.backward),
-        forward=len(chase.result.forward),
-        new=len(candidates.records),
-        searched_on=chase.finished_at.date() if chase.finished_at else None,
+        seeds_given=sum(r.seeds_given for r in rounds),
+        seeds_found=sum(r.seeds_found for r in rounds),
+        backward=sum(r.backward for r in rounds),
+        forward=sum(r.forward for r in rounds),
+        new=sum(r.new for r in rounds),
+        searched_on=rounds[-1].searched_on,
+        rounds=tuple(rounds) if len(rounds) > 1 else (),
     )
 
 

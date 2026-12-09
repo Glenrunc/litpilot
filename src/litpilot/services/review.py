@@ -15,7 +15,14 @@ from enum import StrEnum
 from typing import Any
 from typing import Protocol as Port
 
-from litpilot.domain.chasing import ChaseCandidates, ChaseResult, Seeds, new_candidates
+from litpilot.domain.chasing import (
+    BACKWARD,
+    FORWARD,
+    ChaseCandidates,
+    ChaseResult,
+    Seeds,
+    round_candidates,
+)
 from litpilot.domain.dedup import DedupResult, deduplicate
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
 from litpilot.domain.importers import ImportFormatError, detect_format, parse_export
@@ -189,7 +196,7 @@ class Review:
     searches: dict[str, SourceSearch] = field(default_factory=dict)
     imports: list[ImportedFile] = field(default_factory=list)
     imported_records: list[Record] = field(default_factory=list)
-    chase: CitationSearch | None = None
+    chases: list[CitationSearch] = field(default_factory=list)  # citation rounds, 1 first
     # stage -> reviewer -> record key -> decision (see services.screening)
     screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(default_factory=dict)
     # stage -> audit rounds, each the record keys drawn for it (round 1 first)
@@ -210,13 +217,21 @@ class Review:
 
     @property
     def chasing(self) -> bool:
-        return self.chase is not None and self.chase.status in _ACTIVE
+        return any(c.status in _ACTIVE for c in self.chases)
+
+    def chase_rounds(self) -> list[ChaseCandidates | None]:
+        """The new records of each citation round (None: no result), in round order."""
+        return round_candidates([c.result for c in self.chases], self.records())
 
     def chase_candidates(self) -> ChaseCandidates | None:
-        """New records from citation searching, against the review's current records."""
-        if self.chase is None or self.chase.result is None:
+        """New records from every citation round together; None before any result."""
+        rounds = [r for r in self.chase_rounds() if r is not None]
+        if not rounds:
             return None
-        return new_candidates(self.chase.result, self.records())
+        return ChaseCandidates(
+            identified={d: sum(r.identified[d] for r in rounds) for d in (BACKWARD, FORWARD)},
+            records=tuple(m for r in rounds for m in r.records),
+        )
 
     def records(self) -> list[Record]:
         searched = [
@@ -405,13 +420,17 @@ class NoSeedsError(ValueError):
 def start_chase(
     review: Review, seeds: Seeds, chaser: Chaser, submit: Submit, now: Clock = utc_now
 ) -> None:
-    """Search citations of the included studies in the background."""
+    """Search citations of the included studies in the background, as a new round; a
+    last round that failed (or was cut off) is replaced instead, since it found nothing."""
     if review.chasing:
         return
     if seeds.count == 0:
         raise NoSeedsError("Give at least one DOI or PMID of an included study")
     chase = CitationSearch(seeds)
-    review.chase = chase
+    if review.chases and review.chases[-1].result is None:
+        review.chases[-1] = chase
+    else:
+        review.chases.append(chase)
 
     def run() -> None:
         chase.status = SearchStatus.RUNNING
@@ -420,3 +439,30 @@ def start_chase(
         chase.status = SearchStatus.FAILED if chase.error else SearchStatus.DONE
 
     submit(run)
+
+
+class ChaseRoundError(ValueError):
+    """Raised when a citation round cannot be removed."""
+
+
+def drop_last_round(review: Review) -> int:
+    """Remove the last citation round, so that the next chase replaces it; returns its
+    number. Refused while it runs, and once any of its records has a screening decision:
+    those decisions would lose their record."""
+    if not review.chases:
+        raise ChaseRoundError("No citation round to replace: call chase_citations first")
+    number = len(review.chases)
+    if review.chasing:
+        raise ChaseRoundError(f"Round {number} is still running: wait for it to finish")
+    last = review.chase_rounds()[-1]
+    records = last.records if last is not None else ()
+    decided = {
+        k for by_reviewer in review.screening.values() for d in by_reviewer.values() for k in d
+    }
+    if count := sum(1 for m in records if decided & set(m.members)):
+        raise ChaseRoundError(
+            f"Round {number} cannot be replaced: {count} of its {len(records)} records "
+            "already have screening decisions"
+        )
+    review.chases.pop()
+    return number
