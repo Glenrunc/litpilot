@@ -119,13 +119,43 @@ def test_every_failure_is_reported_with_its_link() -> None:
     ("work", "doi", "message"),
     [
         ({"best_oa_location": None, "locations": []}, "10.1/a", "no open-access PDF found"),
-        (WORK, None, "no DOI: cannot look for a full text"),
     ],
 )
 def test_nothing_to_download(work: dict, doi: str | None, message: str) -> None:
     fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=work), _pdf)
     with pytest.raises(FullTextError, match=f"^{message}$"):
         fetcher.fetch(_record(doi))
+
+
+@pytest.mark.parametrize("source", ["openalex", "backward", "forward", "seed"])
+def test_record_without_doi_is_looked_up_by_its_openalex_work_id(source: str) -> None:
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
+    result = fetcher.fetch(Record(source, "W7238597254", "A title"))
+    assert result.url == "https://journal.test/a.pdf"
+    assert str(seen[0].url) == (
+        "https://api.openalex.org/works/W7238597254?select=best_oa_location%2Clocations"
+    )
+
+
+def test_work_id_unknown_to_openalex_has_no_pdf() -> None:
+    fetcher, _ = _fetcher(lambda _: httpx.Response(404, json={"error": "not found"}), _pdf)
+    with pytest.raises(FullTextError, match=r"^no open-access PDF found$"):
+        fetcher.fetch(Record("openalex", "W1", "A title"))
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        Record("semanticscholar", "0a5ca76", "A title"),
+        Record("openalex", "#3", "A title"),  # an imported file's position, not a work id
+        Record("arxiv", "W1", "A title"),  # only OpenAlex records carry work ids
+    ],
+)
+def test_record_without_doi_or_openalex_id_cannot_be_looked_for(record: Record) -> None:
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
+    with pytest.raises(FullTextError, match=r"^no DOI or OpenAlex id: cannot look for a full"):
+        fetcher.fetch(record)
+    assert seen == []
 
 
 def test_openalex_failure_other_than_not_found_is_reported() -> None:

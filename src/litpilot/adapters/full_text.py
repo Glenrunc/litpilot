@@ -1,6 +1,7 @@
 """Find and read the open-access full text (PDF) of a record, for full-text screening.
 
-OpenAlex is asked, by DOI, for the work's open-access PDF links; an arXiv DOI also gives
+OpenAlex is asked, by DOI (or, without one, by the OpenAlex work id of a record found
+through OpenAlex), for the work's open-access PDF links; an arXiv DOI also gives
 the arXiv PDF. Each link is downloaded until one is really a PDF (publishers often answer
 with an HTML page or a bot check, which is never read as the article). Text is extracted
 with pypdf; nothing is guessed when it fails. Unpaywall is not used: it requires an email
@@ -12,6 +13,7 @@ client only, so it never reaches a publisher's server.
 
 import hashlib
 import io
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,7 +25,10 @@ from litpilot.adapters.http import USER_AGENT, Throttle, get
 from litpilot.domain.record import Record
 from litpilot.domain.sources import SourceError
 
-WORKS = "https://api.openalex.org/works/doi:{doi}"
+WORKS = "https://api.openalex.org/works/{work}"  # "doi:<DOI>" or an OpenAlex id "W123"
+# Sources whose source_id is an OpenAlex work id: searches and citation chasing.
+OPENALEX_SOURCES = frozenset({"openalex", "backward", "forward", "seed"})
+_WORK_ID = re.compile(r"W\d+")
 ARXIV_PDF = "https://arxiv.org/pdf/{arxiv_id}"
 ARXIV_PREFIX = "10.48550/arxiv."
 MAX_PDF_BYTES = 40 * 1024 * 1024
@@ -63,12 +68,19 @@ def local_pdf(data: bytes, name: str) -> FullText:
     return FullText(f"file:{name}", hashlib.sha256(data).hexdigest(), pages, text)
 
 
-def _pdf_links(work: dict[str, Any] | None, doi: str) -> list[str]:
+def openalex_id(record: Record) -> str | None:
+    """The OpenAlex work id of a record found through OpenAlex, else None."""
+    if record.source in OPENALEX_SOURCES and _WORK_ID.fullmatch(record.source_id):
+        return record.source_id
+    return None
+
+
+def _pdf_links(work: dict[str, Any] | None, doi: str | None) -> list[str]:
     links: list[str] = []
     if work is not None:
         locations = [work.get("best_oa_location") or {}, *(work.get("locations") or [])]
         links += [loc["pdf_url"] for loc in locations if loc.get("is_oa") and loc.get("pdf_url")]
-    if doi.startswith(ARXIV_PREFIX):
+    if doi is not None and doi.startswith(ARXIV_PREFIX):
         links.append(ARXIV_PDF.format(arxiv_id=doi.removeprefix(ARXIV_PREFIX)))
     return list(dict.fromkeys(links))
 
@@ -80,13 +92,13 @@ class FullTextFetcher:
     throttle: Throttle
     api_key: str | None = None
 
-    def _work(self, doi: str) -> dict[str, Any] | None:
+    def _work(self, work: str) -> dict[str, Any] | None:
         if self.api_key:
             self.openalex.headers["Authorization"] = f"Bearer {self.api_key}"
         params = {"select": "best_oa_location,locations"}
         try:
             return get(
-                self.openalex, WORKS.format(doi=doi), params, self.throttle, "full text"
+                self.openalex, WORKS.format(work=work), params, self.throttle, "full text"
             ).json()
         except SourceError as exc:
             if "HTTP 404" in str(exc):
@@ -114,9 +126,13 @@ class FullTextFetcher:
         return bytes(data)
 
     def fetch(self, record: Record) -> FullText:
-        if not record.doi:
-            raise FullTextError("no DOI: cannot look for a full text")
-        links = _pdf_links(self._work(record.doi), record.doi)
+        if record.doi:
+            work = f"doi:{record.doi}"
+        elif (work_id := openalex_id(record)) is not None:
+            work = work_id
+        else:
+            raise FullTextError("no DOI or OpenAlex id: cannot look for a full text")
+        links = _pdf_links(self._work(work), record.doi)
         if not links:
             raise FullTextError("no open-access PDF found")
         failures: list[str] = []
