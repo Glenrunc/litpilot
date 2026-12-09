@@ -130,7 +130,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_twenty_five_tools_with_instructions() -> None:
+async def test_lists_the_twenty_seven_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -146,6 +146,8 @@ async def test_lists_the_twenty_five_tools_with_instructions() -> None:
         "deduplicate",
         "export_records",
         "chase_citations",
+        "chase_next_round",
+        "drop_last_citation_round",
         "screening_batch",
         "record_screening",
         "screening_status",
@@ -2123,7 +2125,7 @@ async def test_chase_from_a_stage_refuses_unknown_exclusions_and_an_empty_stage(
     assert not_included == (
         f"{prefix}Not included at title_abstract, so cannot be excluded: openalex:W2, zz:9"
     )
-    assert no_stage == f"{prefix}exclude and new_only are only for from_stage"
+    assert no_stage == f"{prefix}exclude is only for from_stage"
 
 
 @pytest.mark.anyio
@@ -2479,16 +2481,10 @@ async def test_citation_rounds_add_up_and_the_next_round_seeds_only_new_includes
         for reviewer in ("first", "second"):
             await _screen(client, reviewer, {"forward:W9": "include"})
         second = await _call(
-            client, "chase_citations", review_id="r1", from_stage="title_abstract", new_only=True
+            client, "chase_next_round", review_id="r1", from_stage="title_abstract"
         )
         await _screen(client, "first", {"backward:W8": "exclude"})
-        refused = await _error(
-            client,
-            "chase_citations",
-            review_id="r1",
-            identifiers=["10.9/9"],
-            replace_last=True,
-        )
+        refused = await _error(client, "drop_last_citation_round", review_id="r1")
         status = await _call(client, "screening_status", review_id="r1")
         exported = tmp_path / "citations.csv"
         await _call(client, "export_records", review_id="r1", path=str(exported), which="citations")
@@ -2498,8 +2494,8 @@ async def test_citation_rounds_add_up_and_the_next_round_seeds_only_new_includes
     assert second["seeds_already_chased"] == ["pubmed:1"]
     assert [r["round"] for r in second["rounds"]] == [1, 2]
     assert refused == (
-        "Error executing tool chase_citations: Round 2 cannot be replaced: 1 of its 1 "
-        "records already have screening decisions"
+        "Error executing tool drop_last_citation_round: Round 2 cannot be replaced: 1 of "
+        "its 1 records already have screening decisions"
     )
     assert [r["cited_by_included"] for r in status["citation_rounds"]] == [0, 1]
     assert [
@@ -2517,7 +2513,7 @@ async def test_citation_rounds_add_up_and_the_next_round_seeds_only_new_includes
 
 
 @pytest.mark.anyio
-async def test_replace_last_reruns_a_round_nobody_screened_yet() -> None:
+async def test_a_round_nobody_screened_yet_is_dropped_then_rerun() -> None:
     seen: list[Seeds] = []
 
     def chaser(seeds: Seeds) -> ChaseResult:
@@ -2528,19 +2524,17 @@ async def test_replace_last_reruns_a_round_nobody_screened_yet() -> None:
     sources = Sources({"pubmed": _pubmed}, chaser, _suggest)
     async with Client(create_server(store, sources, submit=_run_now)) as client:
         await _call(client, "create_review", **PROTOCOL)
+        none_yet = await _error(client, "drop_last_citation_round", review_id="r1")
         await _call(client, "chase_citations", review_id="r1", identifiers=["10.1/a"])
-        rerun = await _call(
-            client, "chase_citations", review_id="r1", identifiers=["10.1/b"], replace_last=True
-        )
-        no_seeds = await _error(
-            client, "chase_citations", review_id="r1", identifiers=["x"], replace_last=True
-        )
+        dropped = await _call(client, "drop_last_citation_round", review_id="r1")
+        rerun = await _call(client, "chase_citations", review_id="r1", identifiers=["10.1/b"])
+    assert none_yet == (
+        "Error executing tool drop_last_citation_round: No citation round to replace: call "
+        "chase_citations first"
+    )
+    assert dropped == {"dropped_round": 1, "rounds_left": 0}
     assert (rerun["round"], len(rerun["rounds"])) == (1, 1)
     assert seen == [Seeds(dois=("10.1/a",)), Seeds(dois=("10.1/b",))]
-    assert "Give at least one DOI or PMID" in no_seeds
-    review = store.get("r1")
-    assert review is not None
-    assert [c.seeds for c in review.chases] == [Seeds(dois=("10.1/b",))]  # not dropped
 
 
 @pytest.mark.anyio
@@ -2570,3 +2564,48 @@ async def test_a_failed_round_is_reported_with_zero_counts_and_its_error() -> No
             "error": "openalex: HTTP 500: down",
         }
     ]
+
+
+@pytest.mark.anyio
+async def test_next_round_honours_exclude_and_a_dropped_round_is_saved(tmp_path: Path) -> None:
+    seen: list[Seeds] = []
+
+    def chaser(seeds: Seeds) -> ChaseResult:
+        seen.append(seeds)
+        return _chaser(seeds)
+
+    store = ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(tmp_path))
+    sources = Sources({"pubmed": _pubmed, "openalex": _openalex}, chaser, _suggest)
+    async with Client(create_server(store, sources, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        await _call(
+            client,
+            "chase_next_round",
+            review_id="r1",
+            from_stage="title_abstract",
+            exclude=["openalex:W2"],
+        )
+        unknown = await _error(
+            client, "chase_next_round", review_id="r1", from_stage="title_abstract", exclude=["x:1"]
+        )
+        await _call(client, "drop_last_citation_round", review_id="r1")
+    assert seen == [Seeds(dois=("10.1/a",))]
+    assert unknown == (
+        "Error executing tool chase_next_round: Not included at title_abstract, so cannot "
+        "be excluded: x:1"
+    )
+    saved = ReviewFiles(tmp_path).load("r1")
+    assert saved is not None
+    assert saved.chases == []
+
+
+def test_next_round_seeds_from_full_text_by_default() -> None:
+    tools = mcp_server.ReviewTools(
+        ReviewStore(new_id=lambda: "r1"), Sources({"pubmed": _pubmed}, _chaser, _suggest)
+    )
+    tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
+    with pytest.raises(ToolError, match=r"^Give at least one DOI or PMID"):
+        tools.chase_next_round("r1")  # nothing included on full text yet

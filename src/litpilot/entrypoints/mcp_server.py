@@ -28,7 +28,7 @@ from litpilot.domain.api_queries import (
     build_openalex,
     build_semantic_scholar,
 )
-from litpilot.domain.chasing import parse_seeds, seeds_from_records
+from litpilot.domain.chasing import Seeds, parse_seeds, seeds_from_records
 from litpilot.domain.dedup import VERSION_RULE, MergedRecord
 from litpilot.domain.export import screening_id, to_csv, to_ris
 from litpilot.domain.extraction import ExtractionError, FormField, charting_csv
@@ -144,8 +144,9 @@ Steps:
 6. chase_citations(from_stage="full_text") from the included studies (exclude=[...]
    leaves records out); its new records join title/abstract screening (or
    export_records with which="citations"). Each call is a new round and earlier rounds
-   are kept: for iterative chasing, screen a round, then call it again with
-   new_only=True to seed only the studies never chased before.
+   are kept: for iterative chasing, screen a round, then call chase_next_round, which
+   seeds only the included studies never chased before. drop_last_citation_round
+   removes a round nobody has screened yet, to rerun it.
 7. Data charting of the included studies: set_extraction_form with the protocol's
    charting form, run_extraction with role="extractor" (limit=5 for a pilot), then
    role="verifier"; extraction_status follows them and export_extraction writes the
@@ -972,51 +973,76 @@ class ReviewTools:
         records = [_screening_record(m) for m in sample]
         return {"stage": stage, "round": number, "sample_size": len(sample), "records": records}
 
-    def chase_citations(  # noqa: PLR0913 - an MCP tool's parameters are its options
+    def chase_citations(
         self,
         review_id: str,
         identifiers: list[str] | None = None,
         included_path: str | None = None,
         from_stage: Literal["title_abstract", "full_text"] | None = None,
         exclude: list[str] | None = None,
-        *,
-        new_only: bool = False,
-        replace_last: bool = False,
     ) -> dict[str, Any]:
         """Find works cited by, and citing, the included studies (OpenAlex), as a new
         round of citation searching: its new records are those in neither the searches
-        nor an earlier round, and earlier rounds are never changed.
+        nor an earlier round, and earlier rounds are never changed. For the next round of
+        iterative chasing, use chase_next_round.
 
         Seeds: from_stage takes the records included at that stage of this review, less
-        the record ids in exclude; with new_only=True, only those never used as seeds of
-        an earlier round (iterative chasing: seed each round with the studies the round
-        before newly included). identifiers adds DOIs/PMIDs; included_path adds an export
-        of the included studies (another screening tool's, or litpilot's RIS or CSV).
-
-        A round that failed is replaced by the next call. replace_last=True replaces the
-        last round instead of adding one, e.g. to rerun it with other seeds; it is
-        refused once any of its records has a screening decision. Can take several
+        the record ids in exclude; identifiers adds DOIs/PMIDs; included_path adds an
+        export of the included studies (another screening tool's, or litpilot's RIS or
+        CSV). A round that failed is replaced by the next call; to rerun a round that
+        did not fail, drop it first (drop_last_citation_round). Can take several
         minutes. Without an OpenAlex API key (OPENALEX_API_KEY), OpenAlex returns at
         most 100 results, so a large citation search stops with an error.
         """
         review = self._review(review_id)
         seeds = parse_seeds(" ".join(identifiers or []))
-        already: tuple[str, ...] = ()
         try:
-            if (exclude or new_only) and from_stage is None:
-                raise ScreeningError("exclude and new_only are only for from_stage")
+            if exclude and from_stage is None:
+                raise ScreeningError("exclude is only for from_stage")
             if from_stage is not None:
-                chosen = chase_seeds(review, Stage(from_stage), exclude or [], new_only)
-                seeds, already = seeds + chosen.seeds, chosen.already_chased
+                seeds = seeds + chase_seeds(review, Stage(from_stage), exclude or []).seeds
             if included_path:
                 text = _read_export(included_path)
                 seeds = seeds + seeds_from_records(parse_export(text, "included"))
-            if seeds.count == 0:
-                raise NoSeedsError("Give at least one DOI or PMID of an included study")
-            if replace_last:
-                drop_last_round(review)
+        except (ImportFormatError, ScreeningError) as exc:
+            raise ToolError(str(exc)) from exc
+        return self._chase_round(review, seeds, ())
+
+    def chase_next_round(
+        self,
+        review_id: str,
+        from_stage: Literal["title_abstract", "full_text"] = "full_text",
+        exclude: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """The next round of iterative citation chasing: seeded with the records included
+        at from_stage that were never seeds of an earlier round, by any of their versions
+        (seeds_already_chased lists those left out), less the record ids in exclude.
+        Screen each round before the next; stop when a round adds no new include."""
+        review = self._review(review_id)
+        try:
+            chosen = chase_seeds(review, Stage(from_stage), exclude or [], new_only=True)
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        return self._chase_round(review, chosen.seeds, chosen.already_chased)
+
+    def drop_last_citation_round(self, review_id: str) -> dict[str, Any]:
+        """Remove the last round of citation searching, e.g. to rerun it with other seeds
+        through chase_citations. Refused while it runs and once any of its records has a
+        screening decision; earlier rounds are never touched."""
+        review = self._review(review_id)
+        try:
+            number = drop_last_round(review)
+        except ChaseRoundError as exc:
+            raise ToolError(str(exc)) from exc
+        self.store.save(review)
+        return {"dropped_round": number, "rounds_left": len(review.chases)}
+
+    def _chase_round(
+        self, review: Review, seeds: Seeds, already: tuple[str, ...]
+    ) -> dict[str, Any]:
+        try:
             start_chase(review, seeds, self.chaser, _run_now, self.now)
-        except (ImportFormatError, NoSeedsError, ScreeningError, ChaseRoundError) as exc:
+        except NoSeedsError as exc:
             raise ToolError(str(exc)) from exc
         self.store.save(review)
         flows = citation_rounds(review)
@@ -1088,6 +1114,8 @@ TOOL_NAMES = (
     "deduplicate",
     "export_records",
     "chase_citations",
+    "chase_next_round",
+    "drop_last_citation_round",
     "screening_batch",
     "record_screening",
     "screening_status",

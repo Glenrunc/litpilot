@@ -48,8 +48,9 @@ Each step is separate, so a review uses only what it needs:
    only records not already in the review. The seeds can be the review's own included
    records (`from_stage`), DOIs/PMIDs, or an export of the included studies, litpilot's
    own RIS or CSV included. Chasing can be iterative: each call is a round, earlier rounds
-   and their decisions are kept, `new_only=True` seeds a round only with included studies
-   never chased before, and the PRISMA-S report gives each round's figures.
+   and their decisions are kept, `chase_next_round` seeds a round only with included studies
+   never chased before, `drop_last_citation_round` removes a round nobody has screened
+   yet, and the PRISMA-S report gives each round's figures.
 7. **Report and export**: a PRISMA-S search log, the identification part of the
    PRISMA 2020 flow diagram, and RIS / CSV files for your screening tool.
 
@@ -108,7 +109,7 @@ Each person uses their own free OpenAlex and Semantic Scholar keys; nobody needs
 
 The `litpilot-mcp` command is an MCP server exposing every step of a review as tools:
 `list_reviews`, `suggest_terms`, `create_review`, `search_sources`, `search_status`, `search_authors`,
-`import_export`, `deduplicate`, `export_records`, `chase_citations`, `screening_batch`,
+`import_export`, `deduplicate`, `export_records`, `chase_citations`, `chase_next_round`, `drop_last_citation_round`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
 `retrieve_full_texts`, `add_full_text`, `add_full_text_folder`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
 `export_extraction`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/litpilot/reviews`
