@@ -1215,3 +1215,19 @@ def test_new_only_skips_a_study_whose_other_version_was_seeded() -> None:
     chosen = chase_seeds(review, TA, new_only=True)
     assert chosen.already_chased == ("db:1", "db:2")
     assert chosen.seeds == Seeds(dois=("10.1/3",))
+
+
+def test_new_only_keeps_a_linked_work_none_of_whose_versions_was_seeded() -> None:
+    review = _versions_review()
+    review.chases = [_round(("10.1/3",))]
+    _both(review, {"db:1": IN, "db:2": IN, "db:3": IN})
+    chosen = chase_seeds(review, TA, new_only=True)
+    assert chosen.already_chased == ("db:3",)
+    assert chosen.seeds == Seeds(dois=("10.48448/talk", "10.18653/paper"))
+
+
+def test_new_only_adds_a_seeded_works_versions_to_the_other_seeded_studies() -> None:
+    review = _versions_review()
+    review.chases = [_round(("10.48448/talk", "10.1/3"))]
+    _both(review, {"db:1": IN, "db:2": IN, "db:3": IN})
+    assert chase_seeds(review, TA, new_only=True).already_chased == ("db:1", "db:2", "db:3")

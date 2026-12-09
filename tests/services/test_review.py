@@ -613,3 +613,13 @@ def test_a_running_round_cannot_be_dropped() -> None:
     start_chase(review, SEEDS, lambda _: _round_1(), lambda _: None)
     with pytest.raises(ChaseRoundError, match=r"^Round 1 is still running: wait for it"):
         drop_last_round(review)
+
+
+def test_a_failed_first_round_is_replaced_and_can_be_dropped() -> None:
+    review = _review()
+    start_chase(review, SEEDS, lambda _: _boom(), _run_now)
+    assert drop_last_round(review) == 1  # a failed round has no record to protect
+    assert review.chases == []
+    start_chase(review, SEEDS, lambda _: _boom(), _run_now)
+    start_chase(review, SEEDS, lambda _: _round_1(), _run_now)
+    assert [c.status for c in review.chases] == [SearchStatus.DONE]

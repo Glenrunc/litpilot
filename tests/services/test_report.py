@@ -457,3 +457,12 @@ def test_citation_rounds_are_summed_and_each_reported_when_there_are_several() -
         (1, 2, date(2026, 11, 1)),
         (2, 1, date(2026, 11, 2)),
     ]
+    for stage in (Stage.TITLE_ABSTRACT, Stage.FULL_TEXT):
+        for reviewer in (Reviewer.FIRST, Reviewer.SECOND):
+            _decide(review, stage, reviewer, {"backward:W2": "include"})
+    three = build_report(review, TODAY, "1").citations
+    assert three is not None
+    assert [(r.included_title_abstract, r.included_full_text) for r in three.rounds] == [
+        (1, 1),
+        (0, 0),
+    ]

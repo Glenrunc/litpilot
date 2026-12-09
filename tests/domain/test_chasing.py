@@ -5,6 +5,7 @@ from litpilot.domain.chasing import (
     Seeds,
     new_candidates,
     parse_seeds,
+    round_candidates,
     seeds_from_records,
 )
 from litpilot.domain.record import Record
@@ -87,3 +88,42 @@ def test_new_candidates_of_empty_chase() -> None:
 
 def test_parse_seeds_keeps_doi_ending_in_x() -> None:
     assert parse_seeds("10.1/ABX, 10.2/X;").dois == ("10.1/abx", "10.2/x")
+
+
+# ------------------------------------------------------------- iterative rounds
+
+
+def _found(*records: Record) -> ChaseResult:
+    backward = tuple(r for r in records if r.source == BACKWARD)
+    forward = tuple(r for r in records if r.source == FORWARD)
+    return ChaseResult(seeds=(), unresolved=(), backward=backward, forward=forward)
+
+
+def test_each_round_only_adds_works_no_earlier_round_found() -> None:
+    short = Record(BACKWARD, "W7", "Short title")  # no DOI, too short to compare titles
+    long_title = "A study about leaking source code to chat assistants at work"
+    rounds = round_candidates(
+        [
+            _found(
+                short,
+                Record(FORWARD, "W6", "Tiny"),
+                Record(FORWARD, "W8", long_title, doi="10.9/8"),
+            ),
+            None,  # a round without a result adds nothing and does not stop the others
+            _found(
+                Record(FORWARD, "W7", "Short title"),
+                Record(BACKWARD, "W6", "Tiny"),
+                Record(BACKWARD, "W9", "Other"),
+            ),
+            _found(Record(BACKWARD, "W80", long_title, doi="10.9/8")),  # round 1's W8
+        ],
+        existing=[],
+    )
+    assert [[m.members for m in r.records] if r else None for r in rounds] == [
+        [("backward:W7",), ("forward:W6",), ("forward:W8",)],
+        None,
+        [("backward:W9",)],
+        [],
+    ]
+    assert rounds[3] is not None
+    assert rounds[3].identified == {BACKWARD: 1, FORWARD: 0}

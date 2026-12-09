@@ -2501,6 +2501,7 @@ async def test_citation_rounds_add_up_and_the_next_round_seeds_only_new_includes
         "Error executing tool chase_citations: Round 2 cannot be replaced: 1 of its 1 "
         "records already have screening decisions"
     )
+    assert [r["cited_by_included"] for r in status["citation_rounds"]] == [0, 1]
     assert [
         (r["round"], r["new_records"], r["title_abstract"]) for r in status["citation_rounds"]
     ] == [
@@ -2540,3 +2541,32 @@ async def test_replace_last_reruns_a_round_nobody_screened_yet() -> None:
     review = store.get("r1")
     assert review is not None
     assert [c.seeds for c in review.chases] == [Seeds(dois=("10.1/b",))]  # not dropped
+
+
+@pytest.mark.anyio
+async def test_a_failed_round_is_reported_with_zero_counts_and_its_error() -> None:
+    def failing(_: Seeds) -> ChaseResult:
+        raise SourceError("openalex: HTTP 500: down")
+
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed}, failing, _suggest)
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        message = await _error(client, "chase_citations", review_id="r1", identifiers=["10.1/a"])
+        status = await _call(client, "screening_status", review_id="r1")
+    assert message == "Error executing tool chase_citations: openalex: HTTP 500: down"
+    assert status["citation_rounds"] == [
+        {
+            "round": 1,
+            "status": "failed",
+            "searched_on": "2026-12-01",
+            "seeds_given": 1,
+            "seeds_found": 0,
+            "cited_by_included": 0,
+            "citing_included": 0,
+            "new_records": 0,
+            "title_abstract": {"included": 0, "excluded": 0, "undecided": 0},
+            "full_text": {"included": 0, "excluded": 0, "undecided": 0},
+            "error": "openalex: HTTP 500: down",
+        }
+    ]
