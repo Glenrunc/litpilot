@@ -139,6 +139,7 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
         production_suggester(),
         judge=lambda model: ClaudeCli(model=model),
         finder=OpenAccessFinder(_openalex_key(keys)),
+        openalex_keyed=_openalex_key(keys) is not None,
     )
 
 

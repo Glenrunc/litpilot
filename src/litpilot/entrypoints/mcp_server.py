@@ -93,6 +93,12 @@ from litpilot.services.screening import (
     screening_status,
 )
 
+NO_OPENALEX_KEY = (
+    "No OPENALEX_API_KEY is set: OpenAlex returns at most 100 results without a free API "
+    "key, so a larger OpenAlex search or citation search stops with an error. Get a key "
+    "at openalex.org and set OPENALEX_API_KEY before searching."
+)
+
 INSTRUCTIONS = """\
 Tools for literature reviews (systematic, scoping, rapid), from the search to the
 charting of the included studies. Each step is a separate tool: use only the steps the
@@ -275,6 +281,7 @@ class ReviewTools:
         self.store = store
         self.searchers = sources.searchers
         self.chaser = sources.chaser
+        self.openalex_keyed = sources.openalex_keyed
         self.suggester = sources.suggester
         self.judge_for = sources.judge
         self.finder = sources.finder
@@ -356,6 +363,7 @@ class ReviewTools:
         semantic_scholar = build_semantic_scholar(protocol)
         return {
             "review_id": review.id,
+            "notes": [] if self.openalex_keyed else [NO_OPENALEX_KEY],
             "search_strings": [
                 {"database": DATABASE_LABELS[s.database], "query": s.query, "notes": list(s.notes)}
                 for s in build_all(protocol)
@@ -922,7 +930,9 @@ class ReviewTools:
         Seeds: from_stage takes the records included at that stage of this review, less
         the record ids in exclude; identifiers adds DOIs/PMIDs; included_path adds an
         export of the included studies (from another screening tool, or litpilot's own
-        RIS or CSV). Can take several minutes.
+        RIS or CSV). Can take several minutes. Without an OpenAlex API key
+        (OPENALEX_API_KEY), OpenAlex returns at most 100 results, so a large citation
+        search stops with an error.
         """
         review = self._review(review_id)
         seeds = parse_seeds(" ".join(identifiers or []))

@@ -2270,3 +2270,23 @@ async def test_folder_of_pdfs_is_attached_by_doi(tmp_path: Path) -> None:
         "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 0, "pending": 1},
     }
     assert missing == f"Error executing tool add_full_text_folder: No folder at {tmp_path / 'none'}"
+
+
+NO_KEY_NOTE = (
+    "No OPENALEX_API_KEY is set: OpenAlex returns at most 100 results without a free API "
+    "key, so a larger OpenAlex search or citation search stops with an error. Get a key "
+    "at openalex.org and set OPENALEX_API_KEY before searching."
+)
+
+
+@pytest.mark.anyio
+async def test_create_review_warns_when_no_openalex_key_is_set() -> None:
+    keyless = Sources({"pubmed": _pubmed}, _chaser, _suggest, openalex_keyed=False)
+    async with Client(create_server(ReviewStore(new_id=lambda: "r1"), keyless)) as client:
+        created = await _call(client, "create_review", **PROTOCOL)
+        chase = next(t for t in (await client.list_tools()).tools if t.name == "chase_citations")
+    async with Client(_server()) as client:
+        keyed = await _call(client, "create_review", **PROTOCOL)
+    assert created["notes"] == [NO_KEY_NOTE]
+    assert keyed["notes"] == []
+    assert "Without an OpenAlex API key" in (chase.description or "")

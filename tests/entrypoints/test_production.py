@@ -273,3 +273,13 @@ def test_open_access_finder_keeps_the_key_on_the_openalex_client(
 def test_production_finder_uses_the_users_openalex_key() -> None:
     sources = main.production_sources(ApiKeys(openalex="user-key"))
     assert sources.finder == main.OpenAccessFinder("user-key")
+
+
+def test_production_sources_say_whether_an_openalex_key_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    assert main.production_sources().openalex_keyed is False
+    assert main.production_sources(ApiKeys(openalex="user-key")).openalex_keyed is True
+    monkeypatch.setenv("OPENALEX_API_KEY", "env-key")
+    assert main.production_sources().openalex_keyed is True

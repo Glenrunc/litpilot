@@ -86,6 +86,7 @@ class Sources:
     suggester: Suggester
     judge: JudgeFor | None = None
     finder: FullTextFinder | None = None
+    openalex_keyed: bool = True  # False: OpenAlex stops at 100 results (no API key set)
 
 
 def utc_now() -> datetime:
