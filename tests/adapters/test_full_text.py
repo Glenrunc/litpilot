@@ -7,6 +7,7 @@ import httpx
 import pytest
 from pdf_maker import make_pdf
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic._font import HAS_FONTTOOLS
 
 from litpilot.adapters.full_text import (
     MAX_PDF_BYTES,
@@ -486,3 +487,8 @@ def test_dois_are_read_from_the_metadata_and_the_first_page_only() -> None:
 
 def test_pdf_without_any_doi_gives_none() -> None:
     assert pdf_dois(PDF) == frozenset()
+
+
+def test_pypdf_can_read_cff_fonts_with_fonttools() -> None:
+    # Without fontTools, pypdf warns on every CFF Type1 font and decodes it less well.
+    assert HAS_FONTTOOLS is True
