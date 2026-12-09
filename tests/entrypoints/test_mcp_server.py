@@ -25,7 +25,13 @@ from litpilot.domain.record import Record
 from litpilot.domain.sources import SourceError, SourceResult
 from litpilot.entrypoints import mcp_server
 from litpilot.entrypoints.mcp_server import TOOL_NAMES, create_server
-from litpilot.services.review import ReviewStore, Sources
+from litpilot.services.review import (
+    FullTextInfo,
+    ReviewStore,
+    SearchStatus,
+    Sources,
+    SourceSearch,
+)
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 TITLE = "Supervised exercise training in adults with type 2 diabetes"
@@ -1202,6 +1208,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
             "linked": [],
         },
         "inconsistent_works": [],
+        "merged_away": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
         "runs": {},
     }
@@ -2187,3 +2194,39 @@ async def test_retry_seeks_again_only_the_failed_retrievals() -> None:
     assert retried["not_retrieved"] == {"openalex:W2": "no open-access PDF found"}
     assert retried["full_texts"]["retrieved"] == 1
     assert finder.asked == ["pubmed:1", "openalex:W2", "pubmed:1", "openalex:W2"]
+
+
+@pytest.mark.anyio
+async def test_status_lists_data_left_under_merged_away_keys() -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"openalex": _openalex}, _chaser, _suggest, finder=_Finder())
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        await _screen(client, "first", {"openalex:W1": "include"})
+        review = store.get("r1")
+        assert review is not None
+        # A later source holds the same study first: openalex:W1 is now merged away.
+        pubmed = SourceResult("pubmed", "Q", 1, (Record("pubmed", "1", TITLE, doi="10.1/a"),))
+        review.searches = {"pubmed": SourceSearch(SearchStatus.DONE, pubmed), **review.searches}
+        review.full_texts["openalex:W1"] = FullTextInfo(False, NOON, reason="HTTP 502")
+        await _screen(client, "first", {"pubmed:1": "exclude"})
+        status = await _call(client, "screening_status", review_id="r1")
+        retrieval = await _call(client, "retrieve_full_texts", review_id="r1")
+    assert status["merged_away"] == [
+        {
+            "key": "openalex:W1",
+            "record_id": "pubmed:1",
+            "data": "title_abstract first decision: include",
+            "dated": NOON.isoformat(),
+            "used": "exclude",
+        },
+        {
+            "key": "openalex:W1",
+            "record_id": "pubmed:1",
+            "data": "full text (not retrieved)",
+            "dated": NOON.isoformat(),
+            "used": None,
+        },
+    ]
+    assert retrieval["not_retrieved"] == {}  # the merged-away key's failure is not counted

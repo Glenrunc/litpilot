@@ -14,11 +14,13 @@ from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     Review,
+    ScreeningDecision,
     ScreeningRun,
     SearchStatus,
     SourceSearch,
 )
 from litpilot.services.screening import (
+    MergedAway,
     PassRunner,
     Reviewer,
     ScreeningError,
@@ -27,6 +29,7 @@ from litpilot.services.screening import (
     draw_audit,
     exclusion_reasons,
     included,
+    merged_away,
     pass_decisions,
     pending,
     record_audit,
@@ -1067,3 +1070,39 @@ def test_one_resolver_call_settles_several_works() -> None:
         "db:b2": IN,
         "db:b3": IN,
     }
+
+
+# ------------------------------------------------- data of merged-away records
+
+
+def _merged_review() -> Review:
+    """db:1 and zz:9 are one record (same DOI): its data is read under db:1, its first key."""
+    db = SourceResult("db", "q", 2, (_record("db", 1), _record("db", 2)))
+    zz = SourceResult("zz", "q", 1, (Record("zz", "9", "Another title", doi="10.1/1"),))
+    return Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={
+            "db": SourceSearch(SearchStatus.DONE, db, finished_at=NOON),
+            "zz": SourceSearch(SearchStatus.DONE, zz, finished_at=NOON),
+        },
+    )
+
+
+def test_data_left_under_a_merged_away_key_is_listed_not_counted() -> None:
+    review = _merged_review()
+    later = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
+    stored = review.screening.setdefault("title_abstract", {})
+    stored["first"] = {"db:1": ScreeningDecision(IN, "fits", NOON)}
+    stored["second"] = {
+        "db:1": ScreeningDecision(IN, "fits", NOON),
+        "zz:9": ScreeningDecision(OUT, "Wrong topic: x", later),
+    }
+    review.full_texts = {"zz:9": FullTextInfo(True, later, "u", "4b4917e2f5a6" + "0" * 52, 3, 9)}
+    assert merged_away(review) == [
+        MergedAway("zz:9", "db:1", "title_abstract second decision: exclude", later, "include"),
+        MergedAway("zz:9", "db:1", "full text (retrieved, sha256 4b4917e2f5a6)", later, None),
+    ]
+    status = screening_status(review, TA)
+    assert (status.decided["second"], status.included) == (1, 1)
+    assert review.screening["title_abstract"]["second"]["zz:9"].verdict == OUT  # kept

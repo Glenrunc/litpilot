@@ -83,6 +83,7 @@ from litpilot.services.screening import (
     draw_audit,
     import_included,
     included,
+    merged_away,
     pass_decisions,
     pending,
     record_audit,
@@ -598,6 +599,16 @@ class ReviewTools:
                 "linked": [list(work) for work in status.works.linked],
             },
             "inconsistent_works": [list(work) for work in status.inconsistent_works],
+            "merged_away": [
+                {
+                    "key": m.key,
+                    "record_id": m.record_id,
+                    "data": m.data,
+                    "dated": m.dated.isoformat(),
+                    "used": m.used,
+                }
+                for m in merged_away(review)
+            ],
             "full_texts": full_text_counts(review)._asdict(),
             "runs": {
                 reviewer: _run_summary(run)
@@ -685,7 +696,9 @@ class ReviewTools:
             "retried": retried,
             "full_texts": full_text_counts(review)._asdict(),
             "not_retrieved": {
-                key: info.reason for key, info in review.full_texts.items() if not info.retrieved
+                key: info.reason
+                for key in (m.members[0] for m in included(review, Stage.TITLE_ABSTRACT))
+                if (info := review.full_texts.get(key)) is not None and not info.retrieved
             },
         }
 

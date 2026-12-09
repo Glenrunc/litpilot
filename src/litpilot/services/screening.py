@@ -15,6 +15,7 @@ import dataclasses
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol as Port
 
@@ -444,6 +445,65 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
         category = _category(reason)
         counts[category] = counts.get(category, 0) + 1
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
+# ------------------------------------------------- data of merged-away records
+
+
+@dataclass(frozen=True)
+class MergedAway:
+    """Data stored under a source key that deduplication merged into another record:
+    kept in the review but not counted, since a record's data is read under its first
+    key (decisions: the first key that has one)."""
+
+    key: str  # the merged-away source key holding the data
+    record_id: str  # the record it now belongs to
+    data: str  # what is stored, e.g. "full_text first decision: include"
+    dated: datetime  # when it was stored
+    used: str | None  # the record's own data of the same kind, if any (a verdict, ...)
+
+
+def merged_away(review: Review) -> list[MergedAway]:
+    """Decisions and full texts that no count uses because their key was merged into
+    another record, in the order they are stored; full texts last."""
+    owner = {key: m for m in _pool(review, Stage.TITLE_ABSTRACT) for key in m.members}
+    found: list[MergedAway] = []
+    for stage, by_reviewer in review.screening.items():
+        for reviewer, decisions in by_reviewer.items():
+            for key, decision in decisions.items():
+                merged = owner.get(key)
+                if merged is None:
+                    continue
+                used = next(k for k in merged.members if k in decisions)
+                if used == key:
+                    continue
+                found.append(
+                    MergedAway(
+                        key,
+                        _key(merged),
+                        f"{stage} {reviewer} decision: {decision.verdict}",
+                        decision.decided_at,
+                        decisions[used].verdict.value,
+                    )
+                )
+    for key, info in review.full_texts.items():
+        merged = owner.get(key)
+        if merged is None or key == _key(merged):
+            continue
+        own = review.full_texts.get(_key(merged))
+        state = (
+            f"retrieved, sha256 {(info.sha256 or '')[:12]}" if info.retrieved else "not retrieved"
+        )
+        found.append(
+            MergedAway(
+                key,
+                _key(merged),
+                f"full text ({state})",
+                info.retrieved_at,
+                None if own is None else ("retrieved" if own.retrieved else "not retrieved"),
+            )
+        )
+    return found
 
 
 # ------------------------------------------------------- screening done elsewhere
