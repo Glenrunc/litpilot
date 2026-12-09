@@ -35,8 +35,9 @@ def _protocol(limits: Limits | None = None, *concepts: Concept) -> Protocol:
 
 
 PHRASE_NOTE = (
-    "Truncated phrase 'physical activit*' searched as all its words anywhere in "
-    "title/abstract (truncation inside phrases is not supported)"
+    "Truncated phrase 'physical activit*' searched as the phrase \"physical activit\": "
+    "Europe PMC finds nothing with truncation inside a phrase; add the other word forms "
+    'as separate terms (e.g. "spontaneous thought" OR "spontaneous thoughts")'
 )
 HEADING_NOTE_OA = "type 2 diabetes: MeSH/Emtree headings not used in OpenAlex (free text only)"
 HEADING_NOTE_EP = "type 2 diabetes: MeSH/Emtree headings not used in Europe PMC (free text only)"
@@ -100,8 +101,8 @@ def test_openalex_quotes_phrases_and_words_with_punctuation() -> None:
 def test_europepmc_full() -> None:
     query = build_europepmc(_protocol(Limits(year_from=2010, year_to=2024, languages=("english",))))
     assert query.query == (
-        'TITLE_ABS:("type 2 diabetes" OR T2DM) AND TITLE_ABS:(exercise OR (physical AND '
-        'activit*)) AND PUB_YEAR:[2010 TO 2024] AND LANG:"eng"'
+        'TITLE_ABS:("type 2 diabetes" OR T2DM) AND TITLE_ABS:(exercise OR "physical '
+        'activit") AND PUB_YEAR:[2010 TO 2024] AND LANG:"eng"'
     )
     assert query.notes == (HEADING_NOTE_EP, PHRASE_NOTE)
 
@@ -122,7 +123,7 @@ def test_europepmc_multiple_and_unknown_languages() -> None:
 def test_europepmc_without_limits() -> None:
     query = build_europepmc(_protocol(Limits(), EXERCISE))
     assert (query.query, query.notes) == (
-        "TITLE_ABS:(exercise OR (physical AND activit*))",
+        'TITLE_ABS:(exercise OR "physical activit")',
         (PHRASE_NOTE,),
     )
 
@@ -133,6 +134,25 @@ def test_europepmc_quotes_terms_with_punctuation() -> None:
     wandering = Concept(element="Population", label="mw", free_text=("off-task", "TUT", "EEG/ERP"))
     query = build_europepmc(_protocol(Limits(), wandering))
     assert query.query == 'TITLE_ABS:("off-task" OR TUT OR "EEG/ERP")'
+
+
+def test_europepmc_truncated_phrase_is_sent_as_the_phrase_without_its_star() -> None:
+    # (spontaneous AND thought*) matched "is thought to": 225 Europe PMC records, 8 about
+    # mind wandering, in a tester's run (December 2026).
+    thought = Concept(
+        element="Population", label="mw", free_text=("spontaneous thought*", "off-task*")
+    )
+    query = build_europepmc(_protocol(Limits(), thought))
+    assert query.query == 'TITLE_ABS:("spontaneous thought" OR "off-task")'
+    assert query.notes == (
+        "Truncated phrase 'spontaneous thought*' searched as the phrase \"spontaneous "
+        'thought": Europe PMC finds nothing with truncation inside a phrase; add the other '
+        'word forms as separate terms (e.g. "spontaneous thought" OR "spontaneous '
+        'thoughts")',
+        "Truncated phrase 'off-task*' searched as the phrase \"off-task\": Europe PMC finds "
+        "nothing with truncation inside a phrase; add the other word forms as separate "
+        'terms (e.g. "spontaneous thought" OR "spontaneous thoughts")',
+    )
 
 
 # ------------------------------------------------------------- ClinicalTrials.gov

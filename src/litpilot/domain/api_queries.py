@@ -13,10 +13,13 @@ quoted), and a comma would end the filter. On the recall benchmark (18 reviews) 
 change cut OpenAlex hits by 9% and lost 3 of 446 included studies, all three still found
 by Europe PMC; on a software-engineering review it cut OpenAlex hits from 2,519 to 357.
 
-Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase,
-so "physical activit*" becomes (physical AND activit*): both words anywhere in
-title/abstract, broader than the phrase, which keeps recall and costs precision at
-screening. Like OpenAlex, it splits an unquoted term on its punctuation:
+Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase.
+A truncated phrase is therefore sent as the quoted phrase without '*', and a note asks
+for the other word forms as separate terms; no word form is invented. The former
+translation, all words anywhere ("spontaneous thought*" as (spontaneous AND thought*)),
+matched "is thought to": in a tester's run on mind wandering (December 2026) Europe PMC
+returned 225 records, 8 about the topic, and quoting cut the search from 459 records to
+235 without losing a benchmark paper. Like OpenAlex, it splits an unquoted term on its punctuation:
 TITLE_ABS:(off-task) found 9,206 hits against 578 for "off-task" (a tester's figures,
 December 2026), so such terms are quoted. Its MESH field returns a small fraction of
 PubMed's MeSH hits (3,552 versus 205,318 for "Diabetes Mellitus, Type 2"), so headings
@@ -66,8 +69,9 @@ LANGUAGE_CODES: dict[str, tuple[str, str]] = {
 }
 
 _PHRASE_NOTE = (
-    "Truncated phrase {term!r} searched as all its words anywhere in title/abstract "
-    "(truncation inside phrases is not supported)"
+    'Truncated phrase {term!r} searched as the phrase "{phrase}": Europe PMC finds '
+    "nothing with truncation inside a phrase; add the other word forms as separate terms "
+    '(e.g. "spontaneous thought" OR "spontaneous thoughts")'
 )
 
 
@@ -112,10 +116,9 @@ def _term(term: str, notes: list[str]) -> str:
         return term
     if "*" not in term:  # a phrase, or a word Europe PMC would split on its punctuation
         return f'"{term}"'
-    if " " not in term:
-        return term
-    notes.append(_PHRASE_NOTE.format(term=term))
-    return "(" + " AND ".join(term.split()) + ")"
+    phrase = term.replace("*", "")
+    notes.append(_PHRASE_NOTE.format(term=term, phrase=phrase))
+    return f'"{phrase}"'
 
 
 def _concept(concept: Concept, notes: list[str]) -> str:
