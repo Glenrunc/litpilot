@@ -382,3 +382,76 @@ def test_jats_paragraph_nested_in_a_paragraph_is_not_repeated() -> None:
         b"</body></article>"
     )
     assert jats_text(nested) == "Items: one"
+
+
+# ---------------------------------------------------- repository landing pages
+
+LANDING = (
+    '<html><head><meta name="citation_title" content="Kam 2011">'
+    '<meta name="citation_pdf_url" content="/bitstream/2429/1/kam.pdf"></head></html>'
+)
+ONE_LINK = {"best_oa_location": {"pdf_url": "https://open.library.ubc.test/item/1", "is_oa": True}}
+
+
+def _landing(pdf: Handler) -> Handler:
+    def web(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/item/1":
+            return httpx.Response(200, text=LANDING, headers={"content-type": "text/html"})
+        return pdf(request)
+
+    return web
+
+
+def test_landing_page_pdf_named_in_citation_pdf_url_is_downloaded() -> None:
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=ONE_LINK), _landing(_pdf))
+    result = fetcher.fetch(_record())
+    assert result.url == "https://open.library.ubc.test/bitstream/2429/1/kam.pdf"
+    assert result.sha256 == hashlib.sha256(PDF).hexdigest()
+    assert [str(r.url) for r in seen[1:]] == [
+        "https://open.library.ubc.test/item/1",
+        "https://open.library.ubc.test/bitstream/2429/1/kam.pdf",
+    ]
+
+
+def test_landing_page_pdf_url_is_tried_once_and_its_failure_reported() -> None:
+    def html(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=LANDING, headers={"content-type": "text/html"})
+
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=ONE_LINK), _landing(html))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_record())
+    assert str(exc_info.value) == (
+        "https://open.library.ubc.test/item/1: not a PDF (text/html); its citation_pdf_url "
+        "https://open.library.ubc.test/bitstream/2429/1/kam.pdf: not a PDF (text/html)"
+    )
+    assert len(seen) == 3  # the lookup, the page, its PDF link once
+
+
+def test_html_without_citation_pdf_url_is_still_not_a_pdf() -> None:
+    def web(_: httpx.Request) -> httpx.Response:
+        page = '<html><meta name="citation_title" content="x"></html>'
+        return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=ONE_LINK), web)
+    with pytest.raises(FullTextError, match=r": not a PDF \(text/html\)$"):
+        fetcher.fetch(_record())
+    assert len(seen) == 2
+
+
+def test_citation_pdf_url_of_a_non_html_answer_is_not_looked_for() -> None:
+    def web(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=LANDING, headers={"content-type": "text/plain"})
+
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=ONE_LINK), web)
+    with pytest.raises(FullTextError, match=r": not a PDF \(text/plain\)$"):
+        fetcher.fetch(_record())
+    assert len(seen) == 2
+
+
+def test_citation_pdf_url_failure_over_http_is_reported() -> None:
+    def pdf(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(403)
+
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=ONE_LINK), _landing(pdf))
+    with pytest.raises(FullTextError, match=r"its citation_pdf_url \S+kam.pdf: HTTP 403$"):
+        fetcher.fetch(_record())

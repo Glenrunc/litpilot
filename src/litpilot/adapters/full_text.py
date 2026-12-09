@@ -3,7 +3,9 @@
 OpenAlex is asked, by DOI (or, without one, by the OpenAlex work id of a record found
 through OpenAlex), for the work's open-access PDF links; an arXiv DOI also gives
 the arXiv PDF. Each link is downloaded until one is really a PDF (publishers often answer
-with an HTML page or a bot check, which is never read as the article). Text is extracted
+with an HTML page or a bot check, which is never read as the article); a repository's
+landing page that names its PDF in <meta name="citation_pdf_url"> leads to that PDF, tried
+once. Text is extracted
 with pypdf; nothing is guessed when it fails. When no PDF can be read, a record with a DOI
 or a PMID is looked up in Europe PMC, whose open-access subset gives the article as JATS
 XML (title, abstract and body are kept). It comes second, after the PDF links, so a record
@@ -20,7 +22,9 @@ import io
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import urljoin
 from xml.etree.ElementTree import Element
 
 import httpx
@@ -99,6 +103,25 @@ def _blocks(element: Element) -> Iterator[str]:
         yield from _blocks(child)
 
 
+class _CitationPdfUrl(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.url: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "meta" and values.get("name") == "citation_pdf_url" and self.url is None:
+            self.url = values.get("content")
+
+
+def citation_pdf_url(page: bytes, base: str) -> str | None:
+    """The PDF link a landing page declares for indexers (Google Scholar's
+    citation_pdf_url), made absolute against the page's URL; None if it has none."""
+    parser = _CitationPdfUrl()
+    parser.feed(page.decode("utf-8", errors="replace"))
+    return urljoin(base, parser.url.strip()) if parser.url and parser.url.strip() else None
+
+
 def local_pdf(data: bytes, name: str) -> FullText:
     """A PDF the user obtained themselves (library access, the authors), read from its
     bytes; its link is "file:<name>"."""
@@ -146,7 +169,8 @@ class FullTextFetcher:
                 return None  # unknown to OpenAlex: an arXiv DOI may still give a PDF
             raise FullTextError(str(exc)) from exc
 
-    def _download(self, url: str) -> bytes:
+    def _get(self, url: str) -> tuple[bytes, str, str]:
+        """(body, content type, final URL after redirects), at most MAX_PDF_BYTES."""
         self.throttle.wait()
         try:
             with self.web.stream(
@@ -160,11 +184,29 @@ class FullTextFetcher:
                     if len(data) > MAX_PDF_BYTES:
                         raise FullTextError("larger than 40 MB")
                 kind = response.headers.get("content-type", "unknown type").split(";")[0]
+                final = str(response.url)
         except httpx.HTTPError as exc:
             raise FullTextError(f"network error: {exc}") from exc
-        if not data.startswith(b"%PDF"):
+        return bytes(data), kind, final
+
+    def _download(self, url: str) -> tuple[str, bytes]:
+        """(URL, PDF) from a link; a repository's HTML landing page that names its PDF
+        in <meta name="citation_pdf_url"> leads to that PDF, tried once."""
+        data, kind, final = self._get(url)
+        if data.startswith(b"%PDF"):
+            return url, data
+        pdf_url = citation_pdf_url(data, final) if kind == "text/html" else None
+        if pdf_url is None:
             raise FullTextError(f"not a PDF ({kind})")
-        return bytes(data)
+        try:
+            data, kind, _ = self._get(pdf_url)
+            if not data.startswith(b"%PDF"):
+                raise FullTextError(f"not a PDF ({kind})")
+        except FullTextError as exc:
+            raise FullTextError(
+                f"not a PDF (text/html); its citation_pdf_url {pdf_url}: {exc}"
+            ) from exc
+        return pdf_url, data
 
     def fetch(self, record: Record) -> FullText:
         """An open-access PDF through OpenAlex (or arXiv) first; if none can be read,
@@ -209,10 +251,10 @@ class FullTextFetcher:
         failures: list[str] = []
         for url in links:
             try:
-                data = self._download(url)
+                found, data = self._download(url)
                 text, pages = extract_text(data)
             except FullTextError as exc:
                 failures.append(f"{url}: {exc}")
                 continue
-            return FullText(url, hashlib.sha256(data).hexdigest(), pages, text)
+            return FullText(found, hashlib.sha256(data).hexdigest(), pages, text)
         raise FullTextError("; ".join(failures))
