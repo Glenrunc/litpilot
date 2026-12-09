@@ -51,7 +51,12 @@ from litpilot.services.extraction import (
     extraction_status,
     set_form,
 )
-from litpilot.services.full_text import add_full_text, full_text_counts, retrieve_full_texts
+from litpilot.services.full_text import (
+    add_full_text,
+    forget_failed_retrievals,
+    full_text_counts,
+    retrieve_full_texts,
+)
 from litpilot.services.report import build_report
 from litpilot.services.review import (
     Clock,
@@ -115,7 +120,8 @@ Steps:
    versions got contradictory verdicts are listed for the resolver), and
    screening_audit draws a sample for a human (reviewer="human");
    calling it again draws a new round of other records.
-   Then retrieve_full_texts (add_full_text for PDFs the user obtains another way) and
+   Then retrieve_full_texts (retry=True seeks failed ones again; add_full_text for PDFs
+   the user obtains another way) and
    repeat with stage="full_text"; export_records with
    which="included_full_text" gives the included studies.
 6. chase_citations(from_stage="full_text") from the included studies (exclude=[...]
@@ -645,15 +651,24 @@ class ReviewTools:
         self.submit(lambda: runner.run(review, pass_stage, Reviewer(reviewer)))
         return {"stage": stage, "reviewer": reviewer, "started": True}
 
-    def retrieve_full_texts(self, review_id: str, wait_seconds: int = 30) -> dict[str, Any]:
+    def retrieve_full_texts(
+        self, review_id: str, wait_seconds: int = 30, retry: bool = False
+    ) -> dict[str, Any]:
         """Seek the open-access full text (PDF) of every record included on title and
         abstract, in the background, waiting up to wait_seconds (at most 120). Records
-        sought before are not sought again. Returns the counts and, for each record not
+        sought before are not sought again, unless retry=True: the records whose
+        retrieval failed (a transient HTTP 502 or network error) are then sought again;
+        retrieved texts, and those added with add_full_text, are never touched. Returns
+        the counts, the records sought again (retried) and, for each record not
         retrieved, why; follow progress with screening_status (full_texts)."""
         review = self._review(review_id)
         if self.finder is None:
             raise ToolError("No full-text finder is configured on this server")
         finder = self.finder
+        retried: list[str] = []
+        if retry and review.id not in self._retrieving:
+            retried = forget_failed_retrievals(review)
+            self.store.save(review)
         if review.id not in self._retrieving:
             self._retrieving.add(review.id)
 
@@ -667,6 +682,7 @@ class ReviewTools:
         self._wait_while(lambda: review.id in self._retrieving, wait_seconds)
         return {
             "running": review.id in self._retrieving,
+            "retried": retried,
             "full_texts": full_text_counts(review)._asdict(),
             "not_retrieved": {
                 key: info.reason for key, info in review.full_texts.items() if not info.retrieved

@@ -1505,6 +1505,7 @@ async def test_full_texts_are_retrieved_then_screened_with_a_checked_quote(
         )
     assert retrieved == {
         "running": False,
+        "retried": [],
         "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 1, "pending": 0},
         "not_retrieved": {"openalex:W2": "no open-access PDF found"},
     }
@@ -2154,3 +2155,35 @@ async def test_status_lists_inconsistent_works_and_the_resolver_settles_them() -
         "linked": [["openalex:W1", "openalex:W2"]],
     }
     assert after["included"] == 2
+
+
+class _FlakyFinder(_Finder):
+    """Fails every record the first time (a transient HTTP 502), then works as _Finder."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    def fetch(self, record: Record) -> _Found:
+        self.asked.append(record.key)
+        if self.asked.count(record.key) == 1:
+            raise RuntimeError("HTTP 502")
+        return super().fetch(record)
+
+
+@pytest.mark.anyio
+async def test_retry_seeks_again_only_the_failed_retrievals() -> None:
+    finder = _FlakyFinder()
+    async with Client(_full_text_server(finder)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        first = await _call(client, "retrieve_full_texts", review_id="r1")
+        again = await _call(client, "retrieve_full_texts", review_id="r1")
+        retried = await _call(client, "retrieve_full_texts", review_id="r1", retry=True)
+    assert first["not_retrieved"] == {"pubmed:1": "HTTP 502", "openalex:W2": "HTTP 502"}
+    assert again["full_texts"] == first["full_texts"]  # by default, never sought twice
+    assert retried["retried"] == ["pubmed:1", "openalex:W2"]
+    assert retried["not_retrieved"] == {"openalex:W2": "no open-access PDF found"}
+    assert retried["full_texts"]["retrieved"] == 1
+    assert finder.asked == ["pubmed:1", "openalex:W2", "pubmed:1", "openalex:W2"]

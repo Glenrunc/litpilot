@@ -1,6 +1,7 @@
 """Full texts of the records included on title and abstract, for full-text screening.
 
-Each included record is sought once; the outcome (retrieved, or why not) is kept on the
+Each included record is sought once (forget_failed_retrievals lets the failed ones be
+sought again); the outcome (retrieved, or why not) is kept on the
 review with the PDF's link and SHA-256, and the extracted text is stored apart, so the
 review file stays small. Records sought but not retrieved are reported in the PRISMA flow
 diagram ("reports not retrieved") instead of being screened on their abstract.
@@ -42,6 +43,16 @@ def retrieve_full_texts(
                 True, now(), found.url, found.sha256, found.pages, len(found.text)
             )
         save(review)
+
+
+def forget_failed_retrievals(review: Review) -> list[str]:
+    """Clear the failed retrievals, so that the next retrieval seeks them again (an HTTP
+    502 or a network error may not happen twice); returns their keys. Retrieved texts,
+    found or added by the user, are kept."""
+    failed = [key for key, info in review.full_texts.items() if not info.retrieved]
+    for key in failed:
+        del review.full_texts[key]
+    return failed
 
 
 def add_full_text(

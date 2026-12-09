@@ -7,7 +7,12 @@ from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
-from litpilot.services.full_text import add_full_text, full_text_counts, retrieve_full_texts
+from litpilot.services.full_text import (
+    add_full_text,
+    forget_failed_retrievals,
+    full_text_counts,
+    retrieve_full_texts,
+)
 from litpilot.services.review import FullTextInfo, Review, SearchStatus, SourceSearch
 from litpilot.services.screening import Reviewer, ScreeningError, Stage, record_decisions
 
@@ -170,3 +175,19 @@ def test_a_full_text_already_screened_on_is_not_replaced() -> None:
         add_full_text(review, "db:1", SUPPLIED, store, lambda: NOON)
     assert review.full_texts["db:1"] == before
     assert store.texts[("r1", "db:1")] == "Full text of study one."
+
+
+def test_failed_retrievals_are_forgotten_so_they_are_sought_again() -> None:
+    review = _review(("db:1", "db:2", "db:3"))
+    review.full_texts = {
+        "db:1": FullTextInfo(True, NOON, "https://x.test/1.pdf", "ab" * 32, 9, 22),
+        "db:2": FullTextInfo(False, NOON, reason="HTTP 502"),
+        "db:3": FullTextInfo(True, NOON, "file:mine.pdf", "cd" * 32, 4, 10),  # added by hand
+    }
+    assert forget_failed_retrievals(review) == ["db:2"]
+    assert sorted(review.full_texts) == ["db:1", "db:3"]
+    finder = FakeFinder()
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, lambda _: None)
+    assert finder.asked == ["2"]  # only the failed one is sought again
+    assert review.full_texts["db:2"].reason == "no open-access PDF found"
+    assert review.full_texts["db:3"].url == "file:mine.pdf"
