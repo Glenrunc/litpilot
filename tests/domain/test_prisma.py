@@ -9,6 +9,7 @@ from litpilot.domain.prisma import (
     REGISTER,
     TO_COMPLETE,
     CitationEntry,
+    CitationRound,
     PassMethod,
     ScreeningCounts,
     SearchReport,
@@ -713,3 +714,29 @@ def test_flow_diagram_counts_reports_of_the_included_studies() -> None:
     assert "Reports of included studies (n = 23)" in texts
     plain = [t for _, t in _texts(flow_svg(_report(screening=SCREENED)))]
     assert not any(t.startswith("Reports of included") for t in plain)
+
+
+# ------------------------------------------------------ iterative citation rounds
+
+
+def test_several_citation_rounds_are_detailed_in_the_report_not_the_diagram() -> None:
+    rounds = (
+        CitationRound(1, 96, 88, 1661, 557, 2089, date(2026, 12, 8), 95, 36),
+        CitationRound(2, 43, 40, 300, 120, 210, date(2026, 12, 9), 12, 4),
+    )
+    citations = CitationEntry(139, 128, 1961, 677, 2299, date(2026, 12, 9), rounds)
+    text = to_markdown(_report(citations=citations))
+    assert (
+        "of which 2299 were new after deduplication against all other records. Iterative, "
+        "in 2 rounds: round 1 (2026-12-08), 96 seed studies (88 found): 1661 cited and 557 "
+        "citing records, 2089 new, 95 included on title and abstract and 36 on full text; "
+        "round 2 (2026-12-09), 43 seed studies (40 found): 300 cited and 120 citing "
+        "records, 210 new, 12 included on title and abstract and 4 on full text."
+    ) in text
+    texts = [t for _, t in _texts(flow_svg(_report(citations=citations)))]
+    assert "Records identified from citation searching (n = 2638)" in texts
+    assert not any("round" in t.lower() for t in texts)  # the diagram keeps one box
+
+
+def test_one_citation_round_has_no_round_sentence() -> None:
+    assert "Iterative" not in to_markdown(_report())

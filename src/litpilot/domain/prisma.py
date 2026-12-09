@@ -33,13 +33,31 @@ class SourceEntry:
 
 
 @dataclass(frozen=True)
+class CitationRound:
+    """One round of iterative citation searching and what screening made of it."""
+
+    number: int
+    seeds_given: int
+    seeds_found: int
+    backward: int
+    forward: int
+    new: int  # records not already in the review or an earlier round
+    searched_on: date | None
+    included_title_abstract: int
+    included_full_text: int
+
+
+@dataclass(frozen=True)
 class CitationEntry:
+    """Citation searching, all rounds together (the flow diagram's box)."""
+
     seeds_given: int
     seeds_found: int
     backward: int
     forward: int
     new: int
-    searched_on: date | None
+    searched_on: date | None  # of the last round
+    rounds: tuple[CitationRound, ...] = ()  # given when there were several rounds
 
 
 @dataclass(frozen=True)
@@ -160,8 +178,21 @@ def _citation_text(citations: CitationEntry | None) -> str:
         f"Backward and forward citation searching of {c.seeds_given} included studies "
         f"({c.seeds_found} found in OpenAlex), run on {_day(c.searched_on)} through the "
         f"OpenAlex API: {c.backward} cited records and {c.forward} citing records, of which "
-        f"{c.new} were new after deduplication against all other records."
+        f"{c.new} were new after deduplication against all other records." + _rounds_text(c.rounds)
     )
+
+
+def _rounds_text(rounds: tuple[CitationRound, ...]) -> str:
+    if len(rounds) < 2:
+        return ""
+    parts = "; ".join(
+        f"round {r.number} ({_day(r.searched_on)}), {r.seeds_given} seed studies "
+        f"({r.seeds_found} found): {r.backward} cited and {r.forward} citing records, "
+        f"{r.new} new, {r.included_title_abstract} included on title and abstract and "
+        f"{r.included_full_text} on full text"
+        for r in rounds
+    )
+    return f" Iterative, in {len(rounds)} rounds: {parts}."
 
 
 def _strategies(report: SearchReport) -> list[str]:
