@@ -1,7 +1,8 @@
 """Export deduplicated records for screening tools (Rayyan, Covidence, Zotero, EndNote).
 
-Each record gets a stable screening ID (SRS00001, ...) in input order, and keeps the
-keys of every source record it was merged from, so screening decisions can be traced
+Each record gets a stable screening ID (SRS00001, ...) in input order; the CSV also gives
+its litpilot record id (record_id, as in screening and full texts), and both formats keep
+the keys of every source record it was merged from, so screening decisions can be traced
 back to the PRISMA counts. The PMID goes in a note rather than AN, because importers
 (ours included) read AN as the record's own accession number.
 """
@@ -14,6 +15,7 @@ from litpilot.domain.dedup import MergedRecord
 
 CSV_COLUMNS = (
     "id",
+    "record_id",  # the id litpilot uses in screening and full texts: the first source key
     "title",
     "authors",
     "year",
@@ -85,6 +87,7 @@ def to_csv(records: Sequence[MergedRecord]) -> str:
         writer.writerow(
             [
                 screening_id(i),
+                merged.members[0],
                 r.title,
                 "; ".join(r.authors),
                 r.year,

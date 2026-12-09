@@ -532,7 +532,7 @@ async def test_files_are_never_overwritten_by_default(tmp_path: Path) -> None:
     assert f"{ris} already exists" in refused_ris
     assert md.read_text() == replaced["markdown"]
     assert ris.read_text().startswith("TY  - JOUR")
-    assert csv.read_text().startswith("id,title,authors,")
+    assert csv.read_text().startswith("id,record_id,title,authors,")
 
 
 @pytest.mark.anyio

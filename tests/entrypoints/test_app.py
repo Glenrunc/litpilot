@@ -276,7 +276,7 @@ def test_import_then_export(client: TestClient) -> None:
     assert ris.headers["content-disposition"] == 'attachment; filename="litpilot-r1.ris"'
     assert ris.text.count("TY  - JOUR") == 3
     csv_text = client.get(f"{location}/export.csv").text
-    assert csv_text.splitlines()[0].startswith("id,title,authors")
+    assert csv_text.splitlines()[0].startswith("id,record_id,title,authors")
     assert len(csv_text.splitlines()) == 4
 
 

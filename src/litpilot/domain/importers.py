@@ -376,7 +376,7 @@ def detect_format(text: str) -> str:
     columns = {cell.strip() for cell in next(csv.reader([first_line]), [])}
     if {"Title", "EID"} <= columns:
         return "scopus_csv"
-    if set(CSV_COLUMNS) <= columns:
+    if set(CSV_COLUMNS) - {"record_id"} <= columns:  # exports made before record_id too
         return "litpilot_csv"
     lines = (line.strip() for line in _strip_bom(text).splitlines())
     if next((line for line in lines if line and not line.startswith("%")), "").startswith("@"):

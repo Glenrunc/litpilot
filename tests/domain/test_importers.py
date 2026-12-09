@@ -580,6 +580,15 @@ def test_csv_with_only_some_of_our_columns_is_not_ours() -> None:
         detect_format("id,title,doi\nSRS00001,T,10.1/a\n")
 
 
+def test_our_csv_export_with_a_record_id_column_is_read_too() -> None:
+    lines = OUR_CSV.splitlines()
+    with_ids = [lines[0].replace("id,title", "id,record_id,title", 1)]
+    with_ids += [line.replace(",", ",x:1,", 1) for line in lines[1:]]
+    records = parse_export("\n".join(with_ids) + "\n", "included")
+    assert [r.key for r in records] == ["included:openalex:W1", "included:openalex:W2"]
+    assert records[0].title == "A first title long enough"
+
+
 def test_our_csv_row_without_source_records_or_title_is_numbered() -> None:
     header = OUR_CSV.splitlines()[0]
     text = f"{header}\nSRS00001,T,,,,,,,,,,,,\nSRS00002,,,,,,,,,,,,,\n"

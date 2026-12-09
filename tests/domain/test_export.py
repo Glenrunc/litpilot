@@ -107,10 +107,28 @@ def test_ris_of_nothing_is_empty() -> None:
 
 def test_csv_rows() -> None:
     rows = list(csv.reader(io.StringIO(to_csv([FULL, BARE]))))
+    assert rows[0] == [
+        "id",
+        "record_id",
+        "title",
+        "authors",
+        "year",
+        "journal",
+        "volume",
+        "issue",
+        "pages",
+        "doi",
+        "pmid",
+        "abstract",
+        "keywords",
+        "sources",
+        "source_records",
+    ]
     assert rows == [
         list(CSV_COLUMNS),
         [
             "SRS00001",
+            "pubmed:31978945",  # the id screening and full texts use: the first source key
             "A  title\nwith a line break",
             "Zhu, Na; Zhang, D",
             "2020",
@@ -125,7 +143,7 @@ def test_csv_rows() -> None:
             "pubmed; scopus",
             "pubmed:31978945; scopus:2-s2.0-1",
         ],
-        ["SRS00002", "Bare", "", "", "", "", "", "", "", "", "", "", "wos", "wos:#1"],
+        ["SRS00002", "wos:#1", "Bare", "", "", "", "", "", "", "", "", "", "", "wos", "wos:#1"],
     ]
 
 
