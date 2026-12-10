@@ -438,7 +438,9 @@ def test_a_review_from_a_newer_litpilot_is_refused_with_a_clear_message(tmp_path
     )
 
 
-@pytest.mark.parametrize("content", ['{"format_version": "1"}', "[1, 2]"])
+@pytest.mark.parametrize(
+    "content", ['{"format_version": "1"}', "[1, 2]", '{"format_version": 1, "id": "r1"}']
+)
 def test_a_review_file_of_the_wrong_shape_is_unreadable(tmp_path: Path, content: str) -> None:
     (tmp_path / "r1").mkdir()
     (tmp_path / "r1" / "review.json").write_text(content, encoding="utf-8")
