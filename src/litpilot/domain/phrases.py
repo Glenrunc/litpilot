@@ -34,6 +34,7 @@ def mentions_any(text: str, terms: Sequence[str]) -> bool:
 
 def passes_checks(record: Record, checks: Sequence[Sequence[str]]) -> bool:
     """Whether every group of terms (a concept's terms) occurs in the record's title or
-    abstract; a record without an abstract is checked on its title."""
-    text = " ".join(part for part in (record.title, record.abstract) if part)
-    return all(mentions_any(text, terms) for terms in checks)
+    in its abstract, each read on its own so that a phrase never spans the two; a record
+    without an abstract is checked on its title."""
+    parts = [part for part in (record.title, record.abstract) if part]
+    return all(any(mentions_any(part, terms) for part in parts) for terms in checks)

@@ -54,3 +54,8 @@ def test_a_record_passes_when_every_checked_concept_occurs_in_title_or_abstract(
 def test_a_record_without_abstract_is_checked_on_its_title() -> None:
     record = Record("europepmc", "MED:2", "Spontaneous thoughts")
     assert passes_checks(record, [["spontaneous thought*"]])
+
+
+def test_a_phrase_never_spans_the_title_and_the_abstract() -> None:
+    record = Record("europepmc", "MED:3", "Waves at rest, spontaneous", abstract="Thoughts on EEG.")
+    assert not passes_checks(record, [["spontaneous thought*"]])
