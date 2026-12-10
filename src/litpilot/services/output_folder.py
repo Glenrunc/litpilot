@@ -1,0 +1,170 @@
+"""The review's output files, kept up to date in a folder the user chose.
+
+Exports are snapshots that go stale without saying so. A review with an output folder
+gets its files rewritten, under fixed names, at the end of every step that changes it:
+the same content as export_records, export_extraction and prisma_report, plus STATUS.md
+with the review's figures. A refresh that fails is recorded on the review and never
+fails the step that triggered it.
+"""
+
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol as Port
+
+from litpilot.domain.export import to_csv
+from litpilot.domain.extraction import charting_csv
+from litpilot.domain.prisma import flow_svg, to_markdown
+from litpilot.services.extraction import charting_rows
+from litpilot.services.full_text import full_text_counts
+from litpilot.services.report import build_report
+from litpilot.services.review import Review
+from litpilot.services.screening import (
+    RoundFlow,
+    ScreeningStatus,
+    Stage,
+    citation_rounds,
+    included,
+    screening_status,
+)
+
+# Always written; extraction.csv too once the review has a charting form.
+FILE_NAMES = (
+    "STATUS.md",
+    "search.csv",
+    "citations.csv",
+    "included_title_abstract.csv",
+    "included_full_text.csv",
+    "prisma.md",
+    "prisma_flow.svg",
+)
+EXTRACTION_FILE = "extraction.csv"
+
+
+class FolderWriter(Port):
+    """Writes named text files into a folder, each atomically (port)."""
+
+    def write(self, folder: Path, files: Mapping[str, str]) -> None: ...
+
+
+def citation_export(review: Review) -> tuple[list[str], str]:
+    """The citation records of every round as CSV, and each record's key."""
+    found = [(n, f) for n, f in enumerate(review.chase_rounds(), start=1) if f is not None]
+    records = [m for _, f in found for m in f.records]
+    rounds = [n for n, f in found for _ in f.records]
+    return [m.members[0] for m in records], to_csv(records, rounds)
+
+
+def output_files(review: Review, now: datetime, version: str, step: str) -> dict[str, str]:
+    """Every output file's content; a file with nothing to list yet has its header only."""
+    report = build_report(review, now.date(), version)
+    files = {
+        "STATUS.md": status_markdown(review, now, version, step),
+        "search.csv": to_csv(review.deduplicate().records),
+        "citations.csv": citation_export(review)[1],
+        "included_title_abstract.csv": to_csv(included(review, Stage.TITLE_ABSTRACT)),
+        "included_full_text.csv": to_csv(included(review, Stage.FULL_TEXT)),
+        "prisma.md": to_markdown(report),
+        "prisma_flow.svg": flow_svg(report),
+    }
+    if review.extraction_form:
+        files[EXTRACTION_FILE] = charting_csv(review.extraction_form, charting_rows(review))
+    return files
+
+
+def refresh_output(
+    review: Review, writer: FolderWriter, now: Callable[[], datetime], version: str, step: str
+) -> None:
+    """Rewrite the review's output folder, if it has one. A failure (folder gone,
+    permission, disk full) is recorded on the review instead of raised."""
+    output = review.output_folder
+    if output is None:
+        return
+    output.step = step
+    moment = now()
+    try:
+        writer.write(Path(output.path), output_files(review, moment, version, step))
+    except OSError as exc:
+        output.error = str(exc)
+        return
+    output.refreshed_at, output.error = moment, None
+
+
+# ------------------------------------------------------------------------ STATUS.md
+
+
+def _kappa(status: ScreeningStatus) -> str:
+    kappa = status.agreement.kappa
+    return f"{kappa:.2f}" if kappa is not None else "not defined"
+
+
+def _round_row(flow: RoundFlow) -> str:
+    search, found = flow.search, flow.found
+    result = search.result
+    searched = search.finished_at.date().isoformat() if search.finished_at else "not finished"
+    state = search.status.value + (f": {search.error}" if search.error else "")
+    cells = [
+        str(flow.number),
+        searched,
+        state,
+        str(search.seeds.count),
+        str(len(result.backward) if result else 0),
+        str(len(result.forward) if result else 0),
+        str(len(found.records) if found else 0),
+        str(flow.title_abstract.included),
+        str(flow.full_text.included),
+    ]
+    return "| " + " | ".join(cells) + " |"
+
+
+def status_markdown(review: Review, now: datetime, version: str, step: str) -> str:
+    """The review's figures for both stages, its full texts and its citation rounds."""
+    ta = screening_status(review, Stage.TITLE_ABSTRACT)
+    ft = screening_status(review, Stage.FULL_TEXT)
+    rows = [
+        ("Records", ta.records, ft.records),
+        ("Included", ta.included, ft.included),
+        ("Excluded", ta.excluded, ft.excluded),
+        ("Undecided", ta.undecided, ft.undecided),
+        ("Works included", ta.works.included, ft.works.included),
+        ("Works excluded", ta.works.excluded, ft.works.excluded),
+        ("Works undecided", ta.works.undecided, ft.works.undecided),
+        ("Cohen's kappa (first vs second pass)", _kappa(ta), _kappa(ft)),
+        ("Unresolved disagreements", ta.unresolved, ft.unresolved),
+        (
+            "Works with contradictory verdicts",
+            len(ta.inconsistent_works),
+            len(ft.inconsistent_works),
+        ),
+    ]
+    texts = full_text_counts(review)
+    flows = citation_rounds(review)
+    lines = [
+        "# Review status",
+        "",
+        f"- Review: {review.id}, {review.protocol.title}",
+        f"- Refreshed: {now:%Y-%m-%d %H:%M} UTC, after {step}",
+        f"- litpilot {version}",
+        "",
+        "## Screening",
+        "",
+        "| | Title and abstract | Full text |",
+        "|---|---:|---:|",
+        *(f"| {label} | {a} | {b} |" for label, a, b in rows),
+        "",
+        "## Full texts",
+        "",
+        f"Sought {texts.sought}, retrieved {texts.retrieved}, not retrieved "
+        f"{texts.not_retrieved}, not sought yet {texts.pending}.",
+        "",
+        "## Citation rounds",
+        "",
+    ]
+    if not flows:
+        return "\n".join([*lines, "None yet.", ""])
+    header = [
+        "| Round | Searched on | Status | Seeds | Cited | Citing | New records "
+        "| Included, title and abstract | Included, full text |",
+        "|---:|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    return "\n".join([*lines, *header, *(_round_row(f) for f in flows), ""])

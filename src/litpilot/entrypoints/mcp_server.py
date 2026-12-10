@@ -20,6 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from litpilot import __version__
 from litpilot.adapters.full_text import MAX_PDF_BYTES, FullTextError, local_pdf, pdf_dois
+from litpilot.adapters.output_folder import AtomicFolderWriter
 from litpilot.adapters.review_files import ReviewFileError, ReviewFiles
 from litpilot.domain.api_queries import (
     build_arxiv,
@@ -59,11 +60,13 @@ from litpilot.services.full_text import (
     full_text_counts,
     retrieve_full_texts,
 )
+from litpilot.services.output_folder import FILE_NAMES, refresh_output
 from litpilot.services.report import build_report
 from litpilot.services.review import (
     ChaseRoundError,
     Clock,
     NoSeedsError,
+    OutputFolder,
     Review,
     ReviewStore,
     ScreeningRun,
@@ -152,6 +155,9 @@ Steps:
    role="verifier"; extraction_status follows them and export_extraction writes the
    charting table (CSV) that the synthesis works from.
 8. prisma_report: PRISMA-S search report and PRISMA flow diagram.
+set_output_folder keeps a folder up to date with the review's files (STATUS.md, the
+exports, the PRISMA report), rewritten after every step; refresh_output_folder rewrites
+them on demand.
 Reviews are saved on this computer and survive restarts: list_reviews finds their
 review_id. All file paths must be absolute.
 """
@@ -252,6 +258,18 @@ def _agreement(agreement: Agreement) -> dict[str, Any]:
     }
 
 
+def _output_summary(review: Review) -> dict[str, Any]:
+    output = review.output_folder
+    if output is None:
+        return {}
+    return {
+        "path": output.path,
+        "refreshed_at": output.refreshed_at.isoformat() if output.refreshed_at else None,
+        "step": output.step,
+        "error": output.error,
+    }
+
+
 def _round_summary(flow: RoundFlow) -> dict[str, Any]:
     search, found = flow.search, flow.found
     result = search.result
@@ -318,6 +336,15 @@ class ReviewTools:
         self.now = now
         self.submit = submit
         self.sleep = sleep
+        self.writer = AtomicFolderWriter()
+
+    def _step_done(self, review: Review, step: str) -> None:
+        """Save the review at the end of a step, then refresh its output folder, if it
+        has one: a failed refresh is recorded on the review, never raised."""
+        self.store.save(review)
+        if review.output_folder is not None:
+            refresh_output(review, self.writer, self.now, __version__, step)
+            self.store.save(review)
 
     def _review(self, review_id: str) -> Review:
         try:
@@ -432,7 +459,10 @@ class ReviewTools:
         def submit_and_save(job: Callable[[], None]) -> None:
             def run() -> None:
                 job()
-                self.store.save(review)
+                if review.searching:  # other sources still running
+                    self.store.save(review)
+                else:
+                    self._step_done(review, "search_sources")
 
             self.submit(run)
 
@@ -490,7 +520,7 @@ class ReviewTools:
         except (SourceError, ValueError) as exc:
             raise ToolError(str(exc)) from exc
         add_author_search(review, result, self.now)
-        self.store.save(review)
+        self._step_done(review, "search_authors")
         return {
             "hits": result.total,
             "retrieved": len(result.records),
@@ -509,7 +539,7 @@ class ReviewTools:
             )
         except ImportFormatError as exc:
             raise ToolError(f"Could not import {path}: {exc}") from exc
-        self.store.save(review)
+        self._step_done(review, "import_export")
         return {
             "file": imported.filename,
             "database": imported.source,
@@ -625,7 +655,7 @@ class ReviewTools:
                 record_audit(review, Stage(stage), round, entries, self.now)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
-        self.store.save(review)
+        self._step_done(review, "record_screening")
         return self.screening_status(review_id, stage)
 
     def screening_status(
@@ -667,6 +697,7 @@ class ReviewTools:
             },
             "inconsistent_works": [list(work) for work in status.inconsistent_works],
             "citation_rounds": [_round_summary(flow) for flow in citation_rounds(review)],
+            "output_folder": _output_summary(review) or None,
             "merged_away": [
                 {
                     "key": m.key,
@@ -727,7 +758,12 @@ class ReviewTools:
             runner.begin(review, pass_stage, Reviewer(reviewer), criteria)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
-        self.submit(lambda: runner.run(review, pass_stage, Reviewer(reviewer)))
+
+        def run_pass() -> None:
+            runner.run(review, pass_stage, Reviewer(reviewer))
+            self._step_done(review, "run_screening_pass")
+
+        self.submit(run_pass)
         return {"stage": stage, "reviewer": reviewer, "started": True}
 
     def retrieve_full_texts(
@@ -756,6 +792,7 @@ class ReviewTools:
                     retrieve_full_texts(review, finder, self.store, self.now, self.store.save)
                 finally:
                     self._retrieving.discard(review.id)
+                    self._step_done(review, "retrieve_full_texts")
 
             self.submit(job)
         self._wait_while(lambda: review.id in self._retrieving, wait_seconds)
@@ -794,7 +831,7 @@ class ReviewTools:
             except FullTextError as exc:
                 unreadable[path.name] = str(exc)
         result = add_full_texts(review, pdfs, self.store, self.now)
-        self.store.save(review)
+        self._step_done(review, "add_full_text_folder")
         return {
             "matched": result.matched,
             "unmatched": result.unmatched,
@@ -820,7 +857,7 @@ class ReviewTools:
             key = add_full_text(review, record_id, found, self.store, self.now)
         except (FullTextError, ScreeningError) as exc:
             raise ToolError(str(exc)) from exc
-        self.store.save(review)
+        self._step_done(review, "add_full_text")
         return {
             "record_id": key,
             "pages": found.pages,
@@ -851,7 +888,7 @@ class ReviewTools:
             )
         except (ImportFormatError, ScreeningError) as exc:
             raise ToolError(str(exc)) from exc
-        self.store.save(review)
+        self._step_done(review, "import_included")
         status = screening_status(review, Stage(stage))
         return {
             "stage": stage,
@@ -881,7 +918,7 @@ class ReviewTools:
             discarded = set_form(review, fields, replace)
         except ExtractionError as exc:
             raise ToolError(str(exc)) from exc
-        self.store.save(review)
+        self._step_done(review, "set_extraction_form")
         return {"fields": [f.name for f in review.extraction_form], "discarded": discarded}
 
     def run_extraction(
@@ -917,7 +954,12 @@ class ReviewTools:
             runner.begin(review, Role(role))
         except ExtractionError as exc:
             raise ToolError(str(exc)) from exc
-        self.submit(lambda: runner.run(review, Role(role), limit))
+
+        def run_extraction() -> None:
+            runner.run(review, Role(role), limit)
+            self._step_done(review, "run_extraction")
+
+        self.submit(run_extraction)
         return {"role": role, "started": True}
 
     def extraction_status(self, review_id: str) -> dict[str, Any]:
@@ -968,7 +1010,7 @@ class ReviewTools:
             sample = draw_audit(review, Stage(stage), size, round)
         except (ScreeningError, ValueError) as exc:
             raise ToolError(str(exc)) from exc
-        self.store.save(review)
+        self._step_done(review, "screening_audit")
         number = round or len(review.audit[stage])
         records = [_screening_record(m) for m in sample]
         return {"stage": stage, "round": number, "sample_size": len(sample), "records": records}
@@ -1006,7 +1048,7 @@ class ReviewTools:
                 seeds = seeds + seeds_from_records(parse_export(text, "included"))
         except (ImportFormatError, ScreeningError) as exc:
             raise ToolError(str(exc)) from exc
-        return self._chase_round(review, seeds, ())
+        return self._chase_round(review, seeds, (), "chase_citations")
 
     def chase_next_round(
         self,
@@ -1023,7 +1065,7 @@ class ReviewTools:
             chosen = chase_seeds(review, Stage(from_stage), exclude or [], new_only=True)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
-        return self._chase_round(review, chosen.seeds, chosen.already_chased)
+        return self._chase_round(review, chosen.seeds, chosen.already_chased, "chase_next_round")
 
     def drop_last_citation_round(self, review_id: str) -> dict[str, Any]:
         """Remove the last round of citation searching, e.g. to rerun it with other seeds
@@ -1034,17 +1076,17 @@ class ReviewTools:
             number = drop_last_round(review)
         except ChaseRoundError as exc:
             raise ToolError(str(exc)) from exc
-        self.store.save(review)
+        self._step_done(review, "drop_last_citation_round")
         return {"dropped_round": number, "rounds_left": len(review.chases)}
 
     def _chase_round(
-        self, review: Review, seeds: Seeds, already: tuple[str, ...]
+        self, review: Review, seeds: Seeds, already: tuple[str, ...], step: str
     ) -> dict[str, Any]:
         try:
             start_chase(review, seeds, self.chaser, _run_now, self.now)
         except NoSeedsError as exc:
             raise ToolError(str(exc)) from exc
-        self.store.save(review)
+        self._step_done(review, step)
         flows = citation_rounds(review)
         last = flows[-1]
         result = last.search.result
@@ -1063,6 +1105,43 @@ class ReviewTools:
             "rounds": [_round_summary(flow) for flow in flows],
             "total_new_records": sum(len(f.found.records) for f in flows if f.found),
         }
+
+    def set_output_folder(self, review_id: str, folder: str | None) -> dict[str, Any]:
+        """Keep a folder (absolute path; None turns it off) up to date with the review's
+        files, rewritten under fixed names at the end of every step that changes the
+        review: STATUS.md (the review's figures), search.csv, citations.csv,
+        included_title_abstract.csv, included_full_text.csv, extraction.csv (once a
+        charting form exists), prisma.md and prisma_flow.svg. The files are written at
+        once; other files in the folder are never touched, and git is never run. A
+        failed refresh never fails the step: screening_status shows it (output_folder)."""
+        review = self._review(review_id)
+        if folder is None:
+            review.output_folder = None
+            self.store.save(review)
+            return {"output_folder": None, "written": []}
+        path = _absolute(folder)
+        if not path.is_dir():
+            raise ToolError(f"No folder at {path}")
+        if not os.access(path, os.W_OK):
+            raise ToolError(f"{path} is not writable")
+        data = reviews_folder().parent.resolve()
+        if path.resolve().is_relative_to(data):
+            raise ToolError(f"{path} is inside litpilot's own data folder: choose another folder")
+        review.output_folder = OutputFolder(str(path))
+        return self._refreshed(review, "set_output_folder")
+
+    def refresh_output_folder(self, review_id: str) -> dict[str, Any]:
+        """Rewrite the review's output folder now (see set_output_folder)."""
+        review = self._review(review_id)
+        if review.output_folder is None:
+            raise ToolError("This review has no output folder: call set_output_folder first")
+        return self._refreshed(review, "refresh_output_folder")
+
+    def _refreshed(self, review: Review, step: str) -> dict[str, Any]:
+        self._step_done(review, step)
+        output = _output_summary(review)
+        written = list(FILE_NAMES) + (["extraction.csv"] if review.extraction_form else [])
+        return {"output_folder": output, "written": [] if output["error"] else written}
 
     def prisma_report(
         self,
@@ -1129,6 +1208,8 @@ TOOL_NAMES = (
     "run_extraction",
     "extraction_status",
     "export_extraction",
+    "set_output_folder",
+    "refresh_output_folder",
     "prisma_report",
     "check_known_studies",
 )

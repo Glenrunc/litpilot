@@ -169,6 +169,16 @@ class OutsideScreening:
 
 
 @dataclass
+class OutputFolder:
+    """The folder kept up to date with the review's output files (see output_folder)."""
+
+    path: str  # absolute
+    refreshed_at: datetime | None = None  # last successful refresh
+    step: str | None = None  # the step that triggered the last refresh attempt
+    error: str | None = None  # why the last refresh failed; None when it succeeded
+
+
+@dataclass
 class ScreeningRun:
     """How an automated screening pass was run, for the methods section."""
 
@@ -210,6 +220,7 @@ class Review:
     extractions: dict[str, dict[str, FieldValue]] = field(default_factory=dict)  # key -> field
     verifications: dict[str, dict[str, FieldCheck]] = field(default_factory=dict)
     extraction_runs: dict[str, ScreeningRun] = field(default_factory=dict)  # role -> run
+    output_folder: OutputFolder | None = None
 
     @property
     def searching(self) -> bool:
