@@ -403,7 +403,8 @@ class ReviewTools:
 
         framework is PICO, PICOC (PICO plus Context, common outside health), PCC or
         SPIDER. Concepts are combined with AND and the terms of one concept with OR.
-        Search strings come with notes on what a database cannot express. Run the strings
+        Search strings, and the queries of the open sources searched directly, come with
+        notes on what a database cannot express or how litpilot works around it. Run the strings
         in Embase, Scopus, Web of Science, Cochrane or IEEE Xplore yourself, then import the exports
         with import_export.
         """
@@ -417,6 +418,7 @@ class ReviewTools:
         europepmc = build_europepmc(protocol)
         registry = build_clinicaltrials(protocol)
         semantic_scholar = build_semantic_scholar(protocol)
+        arxiv = build_arxiv(protocol)
         return {
             "review_id": review.id,
             "notes": [] if self.openalex_keyed else [NO_OPENALEX_KEY],
@@ -425,14 +427,19 @@ class ReviewTools:
                 for s in build_all(protocol)
             ],
             "open_source_queries": {
-                "openalex": {"filter": openalex.filter},
-                "europepmc": {"query": europepmc.query},
-                "clinicaltrials": {"term": registry.term, "filter": registry.filter},
+                "openalex": {"filter": openalex.filter, "notes": list(openalex.notes)},
+                "europepmc": {"query": europepmc.query, "notes": list(europepmc.notes)},
+                "clinicaltrials": {
+                    "term": registry.term,
+                    "filter": registry.filter,
+                    "notes": list(registry.notes),
+                },
                 "semanticscholar": {
                     "query": semantic_scholar.query,
                     "year": semantic_scholar.year,
+                    "notes": list(semantic_scholar.notes),
                 },
-                "arxiv": {"search_query": build_arxiv(protocol).search_query},
+                "arxiv": {"search_query": arxiv.search_query, "notes": list(arxiv.notes)},
             },
         }
 
