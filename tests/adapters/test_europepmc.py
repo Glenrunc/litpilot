@@ -149,3 +149,46 @@ def test_http_error_names_europepmc() -> None:
     with pytest.raises(SourceError) as exc_info:
         search_europepmc(QUERY, client, _throttle())
     assert str(exc_info.value) == "europepmc: HTTP 400: bad"
+
+
+def _result(pmid: str, title: str, abstract: str | None = None) -> dict[str, Any]:
+    return {"source": "MED", "id": pmid, "pmid": pmid, "title": title, "abstractText": abstract}
+
+
+def test_records_without_the_truncated_phrase_as_written_are_left_out_and_counted() -> None:
+    page = {
+        "hitCount": 3,
+        "nextCursorMark": "END",
+        "resultList": {
+            "result": [
+                _result("1", "Spontaneous thoughts and EEG"),
+                _result("2", "Theta rhythm", "Spontaneous activity is thought to rise."),
+                _result("3", "Off-task <i>thinking</i>", "Spontaneous thought in class."),
+            ]
+        },
+    }
+    query = EuropePmcQuery(
+        'TITLE_ABS:((spontaneous AND thought*) OR "off-task")',
+        ("a note",),
+        (("spontaneous thought*", "off-task"),),
+    )
+    client, _ = _serve(page, {"hitCount": 3, "nextCursorMark": "END", "resultList": {}})
+    result = search_europepmc(query, client, _throttle())
+    assert [r.source_id for r in result.records] == ["MED:1", "MED:3"]
+    assert result.total == 3  # Europe PMC's own count, before the check
+    assert result.notes == (
+        "a note",
+        "3 records returned by Europe PMC; 2 kept after checking each record's title and "
+        "abstract for the truncated phrases as written",
+    )
+
+
+def test_without_checks_every_record_is_kept_and_no_note_is_added() -> None:
+    page = {
+        "hitCount": 1,
+        "nextCursorMark": "END",
+        "resultList": {"result": [_result("1", "Anything")]},
+    }
+    client, _ = _serve(page, {"hitCount": 1, "nextCursorMark": "END", "resultList": {}})
+    result = search_europepmc(QUERY, client, _throttle())
+    assert ([r.source_id for r in result.records], result.notes) == (["MED:1"], ("n",))

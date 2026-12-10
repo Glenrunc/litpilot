@@ -1,4 +1,8 @@
-"""Europe PMC REST search (https://europepmc.org/RestfulWebService), cursor paging."""
+"""Europe PMC REST search (https://europepmc.org/RestfulWebService), cursor paging.
+
+A query with checks (truncated phrases, searched wider than written) keeps only the
+records whose title or abstract has the phrases as written; a note gives both counts.
+"""
 
 import re
 from typing import Any
@@ -7,6 +11,7 @@ import httpx
 
 from litpilot.adapters.http import Throttle, get
 from litpilot.domain.api_queries import EuropePmcQuery
+from litpilot.domain.phrases import passes_checks
 from litpilot.domain.record import Record, clean, normalise_doi, normalise_pmid, parse_year
 from litpilot.domain.sources import SourceResult, TooManyResultsError
 
@@ -67,4 +72,11 @@ def search_europepmc(
         if not results or not cursor or cursor == params["cursorMark"]:
             break
         params["cursorMark"] = cursor
-    return SourceResult("europepmc", query.query, total, tuple(records), query.notes)
+    if not query.checks:
+        return SourceResult("europepmc", query.query, total, tuple(records), query.notes)
+    kept = tuple(r for r in records if passes_checks(r, query.checks))
+    note = (
+        f"{len(records)} records returned by Europe PMC; {len(kept)} kept after checking "
+        "each record's title and abstract for the truncated phrases as written"
+    )
+    return SourceResult("europepmc", query.query, total, kept, (*query.notes, note))
