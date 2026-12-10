@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from litpilot.domain.chasing import ChaseCandidates, Seeds, seeds_from_records
-from litpilot.domain.dedup import MergedRecord, link_versions
+from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.services.review import CitationSearch, Review
@@ -22,6 +22,7 @@ from litpilot.services.screening import (
     final_verdicts_at,
     included,
     stage_records,
+    version_links,
 )
 
 
@@ -117,7 +118,7 @@ def _already_chased(review: Review, records: Sequence[MergedRecord]) -> set[str]
             for k in m.members
         )
     }
-    for work in link_versions(pool):
+    for work in version_links(review, Stage.TITLE_ABSTRACT):
         if chased & set(work):
             chased |= set(work)
     return {_record_id(m) for m in records} & chased

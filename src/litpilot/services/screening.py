@@ -107,6 +107,18 @@ def _record_final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) ->
     )
 
 
+def _linked(
+    review: Review, stage: Stage, pool: Sequence[MergedRecord]
+) -> tuple[tuple[str, ...], ...]:
+    """The versions linked among a stage's records, kept until those records change."""
+    return review.memo.get(f"versions:{stage}", tuple(pool), lambda: link_versions(pool))
+
+
+def version_links(review: Review, stage: Stage) -> tuple[tuple[str, ...], ...]:
+    """The versions of one work linked among the records of a stage (VERSION_RULE)."""
+    return _linked(review, stage, _pool(review, stage))
+
+
 def _settled(
     review: Review, stage: Stage, pool: Sequence[MergedRecord]
 ) -> tuple[dict[str, Verdict], tuple[tuple[str, ...], ...]]:
@@ -120,7 +132,7 @@ def _settled(
         return final, ()
     resolver = _verdicts(review, stage, Reviewer.RESOLVER, pool)
     inconsistent: list[tuple[str, ...]] = []
-    for work in link_versions(pool):
+    for work in _linked(review, stage, pool):
         if len({final[k] for k in work if k in final}) < 2:
             continue
         settled = {k: resolver.get(k, final.get(k)) for k in work}
@@ -330,14 +342,17 @@ def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
         undecided=len(pool) - len(final),
         human=rounds[0].agreement if rounds and rounds[0].agreement.compared else None,
         audit_rounds=rounds,
-        works=_works(pool, final),
+        works=_works(pool, final, _linked(review, stage, pool)),
         inconsistent_works=inconsistent,
     )
 
 
-def _works(pool: Sequence[MergedRecord], final: Mapping[str, Verdict]) -> Works:
+def _works(
+    pool: Sequence[MergedRecord],
+    final: Mapping[str, Verdict],
+    linked: tuple[tuple[str, ...], ...],
+) -> Works:
     """Counts by work. The versions of a work share one final verdict, or none."""
-    linked = link_versions(pool)
     later = {key for work in linked for key in work[1:]}
     firsts = [_key(m) for m in pool if _key(m) not in later]
     verdicts = [final.get(key) for key in firsts]
