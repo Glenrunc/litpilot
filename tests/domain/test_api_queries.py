@@ -36,9 +36,9 @@ def _protocol(limits: Limits | None = None, *concepts: Concept) -> Protocol:
 
 
 PHRASE_NOTE = (
-    "Truncated phrase 'physical activit*' searched as the phrase \"physical activit\": "
-    "Europe PMC finds nothing with truncation inside a phrase; add the other word forms "
-    'as separate terms (e.g. "spontaneous thought" OR "spontaneous thoughts")'
+    "Truncated phrase 'physical activit*': Europe PMC finds nothing with '*' inside a "
+    "phrase, so all its words are searched, then each record is kept only if its title or "
+    "abstract has the words in this order (any ending where '*' is)"
 )
 HEADING_NOTE_OA = "type 2 diabetes: MeSH/Emtree headings not used in OpenAlex (free text only)"
 HEADING_NOTE_EP = "type 2 diabetes: MeSH/Emtree headings not used in Europe PMC (free text only)"
@@ -127,10 +127,11 @@ def test_openalex_authors_filter_takes_at_most_100_authors() -> None:
 def test_europepmc_full() -> None:
     query = build_europepmc(_protocol(Limits(year_from=2010, year_to=2024, languages=("english",))))
     assert query.query == (
-        'TITLE_ABS:("type 2 diabetes" OR T2DM) AND TITLE_ABS:(exercise OR "physical '
-        'activit") AND PUB_YEAR:[2010 TO 2024] AND LANG:"eng"'
+        'TITLE_ABS:("type 2 diabetes" OR T2DM) AND TITLE_ABS:(exercise OR (physical AND '
+        'activit*)) AND PUB_YEAR:[2010 TO 2024] AND LANG:"eng"'
     )
     assert query.notes == (HEADING_NOTE_EP, PHRASE_NOTE)
+    assert query.checks == (("exercise", "physical activit*"),)  # only the exercise concept
 
 
 def test_europepmc_open_year_ranges() -> None:
@@ -149,7 +150,7 @@ def test_europepmc_multiple_and_unknown_languages() -> None:
 def test_europepmc_without_limits() -> None:
     query = build_europepmc(_protocol(Limits(), EXERCISE))
     assert (query.query, query.notes) == (
-        'TITLE_ABS:(exercise OR "physical activit")',
+        "TITLE_ABS:(exercise OR (physical AND activit*))",
         (PHRASE_NOTE,),
     )
 
@@ -162,23 +163,30 @@ def test_europepmc_quotes_terms_with_punctuation() -> None:
     assert query.query == 'TITLE_ABS:("off-task" OR TUT OR "EEG/ERP")'
 
 
-def test_europepmc_truncated_phrase_is_sent_as_the_phrase_without_its_star() -> None:
-    # (spontaneous AND thought*) matched "is thought to": 225 Europe PMC records, 8 about
-    # mind wandering, in a tester's run (December 2026).
+def test_europepmc_truncated_phrases_are_searched_wide_then_checked_on_each_record() -> None:
+    # Sent quoted without '*', "spontaneous thought" lost the plurals (a benchmark review
+    # fell from 80% to 36% Europe PMC recall); sent as all its words, it matched "is
+    # thought to". So the words are searched, and records are checked as phrases.
     thought = Concept(
-        element="Population", label="mw", free_text=("spontaneous thought*", "off-task*")
+        element="Population",
+        label="mw",
+        free_text=("spontaneous thought*", "off-task*", "task-unrelated thought*", "TUT"),
     )
-    query = build_europepmc(_protocol(Limits(), thought))
-    assert query.query == 'TITLE_ABS:("spontaneous thought" OR "off-task")'
-    assert query.notes == (
-        "Truncated phrase 'spontaneous thought*' searched as the phrase \"spontaneous "
-        'thought": Europe PMC finds nothing with truncation inside a phrase; add the other '
-        'word forms as separate terms (e.g. "spontaneous thought" OR "spontaneous '
-        'thoughts")',
-        "Truncated phrase 'off-task*' searched as the phrase \"off-task\": Europe PMC finds "
-        "nothing with truncation inside a phrase; add the other word forms as separate "
-        'terms (e.g. "spontaneous thought" OR "spontaneous thoughts")',
+    query = build_europepmc(_protocol(Limits(), thought, EXERCISE))
+    assert query.query == (
+        'TITLE_ABS:((spontaneous AND thought*) OR off-task* OR ("task-unrelated" AND '
+        "thought*) OR TUT) AND TITLE_ABS:(exercise OR (physical AND activit*))"
     )
+    assert query.checks == (
+        ("spontaneous thought*", "off-task*", "task-unrelated thought*", "TUT"),
+        ("exercise", "physical activit*"),
+    )
+    assert len(query.notes) == 4  # one per term that is checked
+
+
+def test_europepmc_without_truncated_phrases_checks_nothing() -> None:
+    plain = Concept(element="Population", label="p", free_text=("hospital*", "mind wandering"))
+    assert build_europepmc(_protocol(Limits(), plain)).checks == ()
 
 
 # ------------------------------------------------------------- ClinicalTrials.gov

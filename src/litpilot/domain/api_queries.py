@@ -13,17 +13,20 @@ quoted), and a comma would end the filter. On the recall benchmark (18 reviews) 
 change cut OpenAlex hits by 9% and lost 3 of 446 included studies, all three still found
 by Europe PMC; on a software-engineering review it cut OpenAlex hits from 2,519 to 357.
 
-Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase.
-A truncated phrase is therefore sent as the quoted phrase without '*', and a note asks
-for the other word forms as separate terms; no word form is invented. The former
-translation, all words anywhere ("spontaneous thought*" as (spontaneous AND thought*)),
-matched "is thought to": in a tester's run on mind wandering (December 2026) Europe PMC
-returned 225 records, 8 about the topic, and quoting cut the search from 459 records to
-235 without losing a benchmark paper. Like OpenAlex, it splits an unquoted term on its punctuation:
-TITLE_ABS:(off-task) found 9,206 hits against 578 for "off-task" (a tester's figures,
-December 2026), so such terms are quoted. Its MESH field returns a small fraction of
-PubMed's MeSH hits (3,552 versus 205,318 for "Diabetes Mellitus, Type 2"), so headings
-are not used.
+Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase,
+and a quoted phrase does not find its plural ("inhaled corticosteroid": 5,074 hits;
+"inhaled corticosteroids", 9,974 more). A truncated phrase is therefore searched as all its
+words ("spontaneous thought*" as (spontaneous AND thought*)), which alone also matched "is
+thought to" (a tester's mind-wandering run: 225 Europe PMC records, 8 on topic); each
+record is then checked on its title and abstract for the words in order, with any ending
+where '*' is (domain.phrases). On five recall-benchmark reviews (December 2026) this kept
+Europe PMC's recall at that of the wide search on two, one study short on three (studies
+that do not use the phrase), against up to 44 points lost by the quoted phrase alone, and
+screened 10-38% fewer records than the wide search. Like OpenAlex, it splits an unquoted
+term on its punctuation: TITLE_ABS:(off-task) found 9,206 hits against 578 for "off-task"
+(a tester's figures, December 2026), so such terms are quoted. Its MESH field returns a
+small fraction of PubMed's MeSH hits (3,552 versus 205,318 for "Diabetes Mellitus, Type
+2"), so headings are not used.
 
 ClinicalTrials.gov (API v2, checked December 2026) has no truncation: "diabet*" finds 82
 studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. Truncated
@@ -70,9 +73,9 @@ LANGUAGE_CODES: dict[str, tuple[str, str]] = {
 }
 
 _PHRASE_NOTE = (
-    'Truncated phrase {term!r} searched as the phrase "{phrase}": Europe PMC finds '
-    "nothing with truncation inside a phrase; add the other word forms as separate terms "
-    '(e.g. "spontaneous thought" OR "spontaneous thoughts")'
+    "Truncated phrase {term!r}: Europe PMC finds nothing with '*' inside a phrase, so all "
+    "its words are searched, then each record is kept only if its title or abstract has "
+    "the words in this order (any ending where '*' is)"
 )
 
 
@@ -107,6 +110,9 @@ class SemanticScholarQuery:
 class EuropePmcQuery:
     query: str
     notes: tuple[str, ...]
+    # Terms of the concepts holding a truncated phrase: a record is kept only if, for
+    # each group, its title or abstract has one of the terms as written (domain.phrases).
+    checks: tuple[tuple[str, ...], ...] = ()
 
 
 _PLAIN_TERM = re.compile(r"\w+\*?")
@@ -117,9 +123,14 @@ def _term(term: str, notes: list[str]) -> str:
         return term
     if "*" not in term:  # a phrase, or a word Europe PMC would split on its punctuation
         return f'"{term}"'
-    phrase = term.replace("*", "")
-    notes.append(_PHRASE_NOTE.format(term=term, phrase=phrase))
-    return f'"{phrase}"'
+    notes.append(_PHRASE_NOTE.format(term=term))
+    words = [w if "*" in w or _PLAIN_TERM.fullmatch(w) else f'"{w}"' for w in term.split()]
+    return words[0] if len(words) == 1 else "(" + " AND ".join(words) + ")"
+
+
+def _checked(term: str) -> bool:
+    """A truncated term Europe PMC can only search wider than written: checked after."""
+    return "*" in term and not _PLAIN_TERM.fullmatch(term)
 
 
 def _concept(concept: Concept, notes: list[str]) -> str:
@@ -205,7 +216,8 @@ def build_europepmc(protocol: Protocol) -> EuropePmcQuery:
     if codes := _language_codes(limits, 1, notes):
         languages = " OR ".join(f'LANG:"{code}"' for code in codes)
         parts.append(f"({languages})" if len(codes) > 1 else languages)
-    return EuropePmcQuery(query=" AND ".join(parts), notes=tuple(dict.fromkeys(notes)))
+    checks = tuple(c.free_text for c in protocol.concepts if any(map(_checked, c.free_text)))
+    return EuropePmcQuery(" AND ".join(parts), tuple(dict.fromkeys(notes)), checks)
 
 
 def _registry_concept(concept: Concept, notes: list[str]) -> str | None:

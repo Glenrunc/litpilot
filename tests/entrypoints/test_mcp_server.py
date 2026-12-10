@@ -191,10 +191,10 @@ async def test_create_review_returns_strings_for_every_database() -> None:
         '("Diabetes Mellitus, Type 2"[Mesh] OR "type 2 diabetes"[tiab] OR T2DM[tiab]) '
         "AND (HIIT[tiab])"
     )
-    assert created["open_source_queries"]["openalex"] == {
-        "filter": 'title_abstract_keywords.search.exact:"type 2 diabetes"|T2DM,'
+    assert created["open_source_queries"]["openalex"]["filter"] == (
+        'title_abstract_keywords.search.exact:"type 2 diabetes"|T2DM,'
         "title_abstract_keywords.search.exact:HIIT"
-    }
+    )
 
 
 @pytest.mark.anyio
@@ -507,25 +507,39 @@ async def test_server_name_limits_and_full_open_source_queries() -> None:
         "type 2 diabetes: MeSH headings not used in Scopus"
     ]
     assert created["search_strings"][0]["query"].endswith(" AND 2015:2020[dp]")
+    headings = "type 2 diabetes: MeSH/Emtree headings not used in {} (free text only)"
     assert created["open_source_queries"] == {
         "openalex": {
             "filter": 'title_abstract_keywords.search.exact:"type 2 diabetes"|T2DM,'
-            "title_abstract_keywords.search.exact:HIIT,publication_year:2015-2020"
+            "title_abstract_keywords.search.exact:HIIT,publication_year:2015-2020",
+            "notes": [headings.format("OpenAlex")],
         },
         "europepmc": {
             "query": 'TITLE_ABS:("type 2 diabetes" OR T2DM) AND TITLE_ABS:(HIIT) '
-            "AND PUB_YEAR:[2015 TO 2020]"
+            "AND PUB_YEAR:[2015 TO 2020]",
+            "notes": [headings.format("Europe PMC")],
         },
         "clinicaltrials": {
             "term": '(AREA[ConditionMeshTerm]"Diabetes Mellitus, Type 2" OR '
             'AREA[InterventionMeshTerm]"Diabetes Mellitus, Type 2" OR "type 2 diabetes" OR '
             "T2DM) AND (HIIT)",
             "filter": "AREA[StudyFirstPostDate]RANGE[2015-01-01,2020-12-31]",
+            "notes": ["Year limit applied to the date the study was first posted"],
         },
-        "semanticscholar": {"query": '("type 2 diabetes" | T2DM) + (HIIT)', "year": "2015-2020"},
+        "semanticscholar": {
+            "query": '("type 2 diabetes" | T2DM) + (HIIT)',
+            "year": "2015-2020",
+            "notes": [headings.format("Semantic Scholar")],
+        },
         "arxiv": {
             "search_query": '(ti:"type 2 diabetes" OR abs:"type 2 diabetes" OR ti:T2DM OR '
-            "abs:T2DM) AND (ti:HIIT OR abs:HIIT) AND submittedDate:[201501010000 TO 202012312359]"
+            "abs:T2DM) AND (ti:HIIT OR abs:HIIT) AND submittedDate:[201501010000 TO 202012312359]",
+            "notes": [
+                headings.format("arXiv"),
+                "Year limit applied to the date the first version was submitted to arXiv",
+                "arXiv matches word stems ('transformer' also finds 'transforms'): results are "
+                "broader than the search string",
+            ],
         },
     }
 
@@ -2827,3 +2841,21 @@ async def test_an_extraction_run_refreshes_the_charting_table(tmp_path: Path) ->
     assert status["output_folder"]["step"] == "run_extraction"
     rows = list(csv.reader((out / "extraction.csv").open(encoding="utf-8")))
     assert [row[0] for row in rows] == ["key", "pubmed:1"]
+
+
+@pytest.mark.anyio
+async def test_create_review_shows_how_europe_pmc_searches_a_truncated_phrase() -> None:
+    wandering = {
+        **PROTOCOL,
+        "concepts": [{"element": "Population", "label": "mw", "free_text": ["mind wander*"]}],
+    }
+    async with Client(_server()) as client:
+        created = await _call(client, "create_review", **wandering)
+    assert created["open_source_queries"]["europepmc"] == {
+        "query": "TITLE_ABS:((mind AND wander*))",
+        "notes": [
+            "Truncated phrase 'mind wander*': Europe PMC finds nothing with '*' inside a "
+            "phrase, so all its words are searched, then each record is kept only if its "
+            "title or abstract has the words in this order (any ending where '*' is)"
+        ],
+    }

@@ -36,6 +36,9 @@ Each step is separate, so a review uses only what it needs:
    (preprints in physics, computer science, quantitative biology and related fields) and
    the ClinicalTrials.gov trial registry (unpublished trials, PRISMA-S item 3).
    PubMed searches beyond NCBI's 9,999-record limit are split by publication date.
+   Europe PMC cannot search a truncated phrase such as `spontaneous thought*`: it is asked
+   for all the words, then each record is kept only if its title or abstract has the words
+   in that order, with any ending where `*` is; a note gives both counts.
    An author search (`search_authors`, ORCIDs or OpenAlex author ids) adds every work of
    given authors, such as a consortium's output, as one more source, deduplicated and
    screened with the rest and reported in PRISMA-S.
