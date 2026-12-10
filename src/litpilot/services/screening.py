@@ -17,10 +17,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import NamedTuple
 from typing import Protocol as Port
 
-from litpilot.domain.chasing import ChaseCandidates, Seeds, seeds_from_records
 from litpilot.domain.dedup import MergedRecord, deduplicate, link_versions
 from litpilot.domain.record import Record
 from litpilot.domain.screening import (
@@ -44,7 +42,6 @@ from litpilot.domain.screening_prompt import (
     reply_schema,
 )
 from litpilot.services.review import (
-    CitationSearch,
     Clock,
     Judge,
     JudgeAnswer,
@@ -110,6 +107,18 @@ def _record_final(review: Review, stage: Stage, pool: Sequence[MergedRecord]) ->
     )
 
 
+def _linked(
+    review: Review, stage: Stage, pool: Sequence[MergedRecord]
+) -> tuple[tuple[str, ...], ...]:
+    """The versions linked among a stage's records, kept until those records change."""
+    return review.memo.get(f"versions:{stage}", tuple(pool), lambda: link_versions(pool))
+
+
+def version_links(review: Review, stage: Stage) -> tuple[tuple[str, ...], ...]:
+    """The versions of one work linked among the records of a stage (VERSION_RULE)."""
+    return _linked(review, stage, _pool(review, stage))
+
+
 def _settled(
     review: Review, stage: Stage, pool: Sequence[MergedRecord]
 ) -> tuple[dict[str, Verdict], tuple[tuple[str, ...], ...]]:
@@ -123,7 +132,7 @@ def _settled(
         return final, ()
     resolver = _verdicts(review, stage, Reviewer.RESOLVER, pool)
     inconsistent: list[tuple[str, ...]] = []
-    for work in link_versions(pool):
+    for work in _linked(review, stage, pool):
         if len({final[k] for k in work if k in final}) < 2:
             continue
         settled = {k: resolver.get(k, final.get(k)) for k in work}
@@ -333,14 +342,17 @@ def screening_status(review: Review, stage: Stage) -> ScreeningStatus:
         undecided=len(pool) - len(final),
         human=rounds[0].agreement if rounds and rounds[0].agreement.compared else None,
         audit_rounds=rounds,
-        works=_works(pool, final),
+        works=_works(pool, final, _linked(review, stage, pool)),
         inconsistent_works=inconsistent,
     )
 
 
-def _works(pool: Sequence[MergedRecord], final: Mapping[str, Verdict]) -> Works:
+def _works(
+    pool: Sequence[MergedRecord],
+    final: Mapping[str, Verdict],
+    linked: tuple[tuple[str, ...], ...],
+) -> Works:
     """Counts by work. The versions of a work share one final verdict, or none."""
-    linked = link_versions(pool)
     later = {key for work in linked for key in work[1:]}
     firsts = [_key(m) for m in pool if _key(m) not in later]
     verdicts = [final.get(key) for key in firsts]
@@ -387,112 +399,21 @@ def draw_audit(
     return [by_member[key] for key in sample]
 
 
+def stage_records(review: Review, stage: Stage) -> list[MergedRecord]:
+    """The records to screen at a stage, in screening order (see _pool)."""
+    return _pool(review, stage)
+
+
+def final_verdicts_at(review: Review, stage: Stage) -> dict[str, Verdict]:
+    """Each record's final verdict at a stage, by record id; undecided ones are absent."""
+    return _final(review, stage, _pool(review, stage))
+
+
 def included(review: Review, stage: Stage) -> list[MergedRecord]:
     """Records whose final verdict at this stage is include, in screening order."""
     pool = _pool(review, stage)
     final = _final(review, stage, pool)
     return [m for m in pool if final.get(_key(m)) == Verdict.INCLUDE]
-
-
-class StageCounts(NamedTuple):
-    included: int
-    excluded: int
-    undecided: int
-
-
-@dataclass(frozen=True)
-class RoundFlow:
-    """A citation round (1 first) and its records' screening, for status and PRISMA."""
-
-    number: int
-    search: CitationSearch
-    found: ChaseCandidates | None  # None while running, or when the round failed
-    title_abstract: StageCounts
-    full_text: StageCounts  # among the round's records included on title and abstract
-
-
-def _stage_counts(keys: Sequence[str], final: Mapping[str, Verdict]) -> StageCounts:
-    verdicts = [final.get(key) for key in keys]
-    return StageCounts(
-        verdicts.count(Verdict.INCLUDE), verdicts.count(Verdict.EXCLUDE), verdicts.count(None)
-    )
-
-
-def citation_rounds(review: Review) -> list[RoundFlow]:
-    """Every citation round, with how many of its new records each stage included."""
-    title_abstract = _final(review, Stage.TITLE_ABSTRACT, _pool(review, Stage.TITLE_ABSTRACT))
-    full_text = _final(review, Stage.FULL_TEXT, _pool(review, Stage.FULL_TEXT))
-    flows: list[RoundFlow] = []
-    for number, (search, found) in enumerate(
-        zip(review.chases, review.chase_rounds(), strict=True), start=1
-    ):
-        keys = [_key(m) for m in found.records] if found is not None else []
-        passed = [k for k in keys if title_abstract.get(k) == Verdict.INCLUDE]
-        flows.append(
-            RoundFlow(
-                number,
-                search,
-                found,
-                _stage_counts(keys, title_abstract),
-                _stage_counts(passed, full_text),
-            )
-        )
-    return flows
-
-
-@dataclass(frozen=True)
-class ChaseSeeds:
-    seeds: Seeds
-    already_chased: tuple[str, ...]  # record keys left out by new_only
-
-
-def chase_seeds(
-    review: Review, stage: Stage, exclude: Sequence[str] = (), new_only: bool = False
-) -> ChaseSeeds:
-    """Seeds for citation searching from the records included at a stage, less those
-    named in exclude (by any of their source keys). With new_only, a record is left out
-    when any of its source records' DOIs or PMIDs was a seed of an earlier round."""
-    chosen = included(review, stage)
-    known = {k for m in chosen for k in m.members}
-    if unknown := [k for k in exclude if k not in known]:
-        raise ScreeningError(
-            f"Not included at {stage}, so cannot be excluded: {', '.join(unknown)}"
-        )
-    left_out = set(exclude)
-    kept = [m for m in chosen if not left_out & set(m.members)]
-    chased = _already_chased(review, kept) if new_only else set()
-    seeds = seeds_from_records(m.record for m in kept if _key(m) not in chased)
-    return ChaseSeeds(seeds, tuple(_key(m) for m in kept if _key(m) in chased))
-
-
-def _already_chased(review: Review, records: Sequence[MergedRecord]) -> set[str]:
-    """Keys of the records any of whose source records was a seed of an earlier round
-    (by DOI or PMID), or that are a version of such a record's work (VERSION_RULE);
-    a round without a result chased nothing."""
-    by_key = {r.key: r for r in _all_records(review)}
-    seeded = [c.seeds for c in review.chases if c.result is not None]
-    dois = {d for s in seeded for d in s.dois}
-    pmids = {p for s in seeded for p in s.pmids}
-    pool = _pool(review, Stage.TITLE_ABSTRACT)
-    chased = {
-        _key(m)
-        for m in pool
-        if any(
-            (r := by_key.get(k)) is not None and (r.doi in dois or r.pmid in pmids)
-            for k in m.members
-        )
-    }
-    for work in link_versions(pool):
-        if chased & set(work):
-            chased |= set(work)
-    return {_key(m) for m in records} & chased
-
-
-def _all_records(review: Review) -> list[Record]:
-    """Every source record: searches, imports and every citation round's results."""
-    found = [c.result for c in review.chases if c.result is not None]
-    chased = [r for f in found for r in (*f.seeds, *f.backward, *f.forward)]
-    return [*review.records(), *chased]
 
 
 def pass_decisions(

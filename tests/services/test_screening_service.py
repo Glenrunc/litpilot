@@ -10,6 +10,11 @@ from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict, audit_sample
 from litpilot.domain.screening_prompt import SYSTEM_PROMPT
 from litpilot.domain.sources import SourceResult
+from litpilot.services.citations import (
+    StageCounts,
+    chase_seeds,
+    citation_rounds,
+)
 from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
@@ -25,12 +30,10 @@ from litpilot.services.screening import (
     Reviewer,
     ScreeningError,
     Stage,
-    StageCounts,
     Works,
-    chase_seeds,
-    citation_rounds,
     draw_audit,
     exclusion_reasons,
+    final_verdicts_at,
     included,
     merged_away,
     pass_decisions,
@@ -38,6 +41,8 @@ from litpilot.services.screening import (
     record_audit,
     record_decisions,
     screening_status,
+    stage_records,
+    version_links,
 )
 
 PROTOCOL = Protocol(
@@ -1231,3 +1236,13 @@ def test_new_only_adds_a_seeded_works_versions_to_the_other_seeded_studies() -> 
     review.chases = [_round(("10.48448/talk", "10.1/3"))]
     _both(review, {"db:1": IN, "db:2": IN, "db:3": IN})
     assert chase_seeds(review, TA, new_only=True).already_chased == ("db:1", "db:2", "db:3")
+
+
+def test_stage_records_and_version_links_cover_excluded_records_too() -> None:
+    review = _versions_review()
+    _both(review, {"db:1": OUT, "db:2": OUT, "db:3": IN})
+    assert _keys(stage_records(review, TA)) == ["db:1", "db:2", "db:3"]
+    assert _keys(stage_records(review, FT)) == ["db:3"]
+    assert version_links(review, TA) == (("db:1", "db:2"),)
+    assert version_links(review, FT) == ()
+    assert final_verdicts_at(review, TA) == {"db:1": OUT, "db:2": OUT, "db:3": IN}

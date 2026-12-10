@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 from typing import Protocol as Port
 
 from litpilot.domain.chasing import (
@@ -199,6 +199,34 @@ class ScreeningRun:
     api_equivalent_usd: float = 0.0
 
 
+class Memo:
+    """Results derived from a review, each kept with the inputs it was computed from.
+
+    Inputs are compared by identity: the records, search results and citation-round
+    results they hold are immutable and are replaced, never changed, so a new search, an
+    import or a round finishing gives new inputs and a fresh result. The objects are kept
+    alive with the result, so an identity can never be reused by another object.
+    """
+
+    def __init__(self) -> None:
+        self._values: dict[str, tuple[tuple[object, ...], object]] = {}
+
+    def get[T](self, name: str, inputs: tuple[object, ...], compute: Callable[[], T]) -> T:
+        kept = self._values.get(name)
+        if kept is not None and _same(kept[0], inputs):
+            return cast("T", kept[1])
+        value = compute()
+        self._values[name] = (inputs, value)
+        return value
+
+
+_ROUNDS = object()  # separates the records from the rounds in a memo's inputs
+
+
+def _same(a: tuple[object, ...], b: tuple[object, ...]) -> bool:
+    return len(a) == len(b) and all(x is y for x, y in zip(a, b, strict=True))
+
+
 @dataclass
 class Review:
     id: str
@@ -221,6 +249,8 @@ class Review:
     verifications: dict[str, dict[str, FieldCheck]] = field(default_factory=dict)
     extraction_runs: dict[str, ScreeningRun] = field(default_factory=dict)  # role -> run
     output_folder: OutputFolder | None = None
+    # Derived results, never saved or compared: see Memo.
+    memo: Memo = field(default_factory=Memo, init=False, repr=False, compare=False)
 
     @property
     def searching(self) -> bool:
@@ -230,9 +260,17 @@ class Review:
     def chasing(self) -> bool:
         return any(c.status in _ACTIVE for c in self.chases)
 
+    def _record_inputs(self) -> tuple[object, ...]:
+        return (*(s.result for s in self.searches.values()), *self.imported_records)
+
     def chase_rounds(self) -> list[ChaseCandidates | None]:
         """The new records of each citation round (None: no result), in round order."""
-        return round_candidates([c.result for c in self.chases], self.records())
+        results = [c.result for c in self.chases]
+        return self.memo.get(
+            "chase_rounds",
+            (*self._record_inputs(), _ROUNDS, *results),
+            lambda: round_candidates(results, self.records()),
+        )
 
     def chase_candidates(self) -> ChaseCandidates | None:
         """New records from every citation round together; None before any result."""
@@ -251,7 +289,7 @@ class Review:
         return searched + self.imported_records
 
     def deduplicate(self) -> DedupResult:
-        return deduplicate(self.records())
+        return self.memo.get("dedup", self._record_inputs(), lambda: deduplicate(self.records()))
 
 
 @dataclass(frozen=True)

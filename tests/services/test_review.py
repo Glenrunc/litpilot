@@ -623,3 +623,52 @@ def test_a_failed_first_round_is_replaced_and_can_be_dropped() -> None:
     start_chase(review, SEEDS, lambda _: _boom(), _run_now)
     start_chase(review, SEEDS, lambda _: _round_1(), _run_now)
     assert [c.status for c in review.chases] == [SearchStatus.DONE]
+
+
+# ------------------------------------------------- results kept until records change
+
+
+def test_deduplication_is_computed_once_until_the_records_change() -> None:
+    review = _review()
+    review.searches["pubmed"] = SourceSearch(SearchStatus.DONE, _result("pubmed", "1"))
+    first = review.deduplicate()
+    assert review.deduplicate() is first  # nothing changed: the same result
+    review.imported_records.append(Record("embase", "e1", "A different study title, long enough"))
+    after_import = review.deduplicate()
+    assert [m.members for m in after_import.records] == [("pubmed:1",), ("embase:e1",)]
+    review.searches["openalex"] = SourceSearch(SearchStatus.DONE, _result("openalex", "W1"))
+    assert len(review.deduplicate().records) == 2  # same title as pubmed:1: merged
+    assert review.deduplicate().records[0].members == ("pubmed:1", "openalex:W1")
+
+
+def test_a_search_rerun_with_a_new_result_is_seen() -> None:
+    review = _review()
+    review.searches["pubmed"] = SourceSearch(SearchStatus.DONE, _result("pubmed", "1"))
+    assert len(review.deduplicate().records) == 1
+    review.searches["pubmed"] = SourceSearch(
+        SearchStatus.DONE, _result("pubmed", "1", "2", title="Another, long enough title")
+    )
+    assert [m.members for m in review.deduplicate().records] == [("pubmed:1",), ("pubmed:2",)]
+
+
+def test_citation_rounds_follow_a_round_finishing_and_a_new_round() -> None:
+    review = _review()
+    jobs: list[Callable[[], None]] = []
+    start_chase(review, SEEDS, lambda _: _round_1(), jobs.append)
+    assert review.chase_rounds() == [None]  # running: no result yet
+    jobs.pop()()
+    assert [len(r.records) for r in review.chase_rounds() if r] == [3]
+    start_chase(review, Seeds(dois=("10.1/new",)), lambda _: _round_2(), _run_now)
+    rounds = review.chase_rounds()
+    assert [len(r.records) for r in rounds if r] == [3, 1]
+    assert review.chase_rounds()[0] is rounds[0]  # kept, not recomputed
+
+
+def test_a_pending_search_is_not_mistaken_for_a_running_round() -> None:
+    review = _review()
+    review.searches["pubmed"] = SourceSearch(SearchStatus.DONE, _result("pubmed", "1"))
+    review.searches["openalex"] = SourceSearch(SearchStatus.PENDING)  # no result yet
+    assert review.chase_rounds() == []
+    del review.searches["openalex"]
+    start_chase(review, SEEDS, lambda _: _round_1(), lambda _: None)  # running: no result
+    assert review.chase_rounds() == [None]

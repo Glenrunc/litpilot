@@ -19,12 +19,14 @@ from litpilot.domain.prisma import (
     SourceEntry,
 )
 from litpilot.domain.query import DATABASE_LABELS, Database, build_search
+from litpilot.services.citations import (
+    citation_rounds,
+)
 from litpilot.services.full_text import full_text_counts
 from litpilot.services.review import ImportedFile, Review, SearchStatus, SourceSearch
 from litpilot.services.screening import (
     Reviewer,
     Stage,
-    citation_rounds,
     exclusion_reasons,
     included,
     screening_status,

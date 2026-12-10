@@ -43,6 +43,11 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")  # in a record key used as a file name
 FULL_TEXT_FOLDER = "fulltext"
 
 
+# The review.json format this code writes. Raise it when a change could make an older
+# litpilot misread a file it writes; files from before versions existed are version 1.
+FORMAT_VERSION = 1
+
+
 class ReviewFileError(ValueError):
     """Raised for an unsafe review id or a review file that cannot be read."""
 
@@ -150,6 +155,7 @@ def _output(data: dict[str, Any] | None) -> OutputFolder | None:
 
 def _to_dict(review: Review) -> dict[str, Any]:
     return {
+        "format_version": FORMAT_VERSION,
         "id": review.id,
         "protocol": review.protocol.to_dict(),
         "searches": {
@@ -368,7 +374,19 @@ class ReviewFiles:
         if not path.is_file():
             return None
         try:
-            return _from_dict(json.loads(path.read_text(encoding="utf-8")))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            version = data.get("format_version", 1)
+            if not isinstance(version, int):
+                raise TypeError("format_version is not a number")
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ReviewFileError(f"{path} is not a readable review") from exc
+        if version > FORMAT_VERSION:
+            raise ReviewFileError(
+                f"{path} was saved by a newer litpilot (review format {version}; this one "
+                f"reads up to {FORMAT_VERSION}): update litpilot to open it"
+            )
+        try:
+            return _from_dict(data)
         except (ValueError, KeyError, TypeError, ProtocolError) as exc:
             raise ReviewFileError(f"{path} is not a readable review") from exc
 

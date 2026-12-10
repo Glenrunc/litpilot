@@ -64,19 +64,25 @@ Each step is separate, so a review uses only what it needs:
 | Review protocol (PICO / PCC / SPIDER, limits, JSON) | Done |
 | MeSH heading and synonym suggestions (NLM) | Done |
 | Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane, IEEE Xplore | Done, live validation pending |
-| Import of database exports (RIS, BibTeX, PubMed MEDLINE, WoS, Scopus CSV) | Done, real-export validation pending |
+| Import of database exports (RIS, BibTeX, PubMed MEDLINE, WoS, Scopus CSV, litpilot's own RIS/CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
+| Versions of one work (preprint, paper, deposits) linked and counted once | Done |
 | Direct search of OpenAlex, PubMed, Europe PMC | Done |
 | Direct search of Semantic Scholar and arXiv | Done |
 | Search of the ClinicalTrials.gov trial registry | Done |
-| Citation searching (backward and forward, via OpenAlex) | Done |
+| Author search (ORCID or OpenAlex id), e.g. a consortium's output | Done, live validation with a key pending |
+| Citation searching (backward and forward, via OpenAlex), iterative rounds | Done |
 | RIS / CSV export for screening tools | Done |
 | PRISMA-S search report (16 items) and PRISMA 2020 flow diagram | Done |
-| Web interface (protocol editor, search, import, deduplication, export) | Done, in-memory MVP |
-| MCP server for Claude Code and Claude Desktop | Done |
+| Web interface (protocol editor, search, import, deduplication, export) | Done, in-memory MVP, search phase only |
+| MCP server for Claude Code and Claude Desktop, reviews saved on disk | Done |
 | Automated screening (two passes, resolver, full text with checked quotes) | Done |
-| Data charting of included studies (extractor and verifier, quoted values, CSV) | Done |
-| Accounts and saved reviews | Planned |
+| Human audit of the screening, in rounds of records not yet audited | Done |
+| Full texts: open access (OpenAlex, arXiv, repositories, Europe PMC), PDFs added one by one or by folder | Done |
+| Data charting of included studies (extractor and verifier, quoted values, CSV) | Done, not yet run on a real review |
+| Output folder kept up to date with the review's files and status | Done |
+| Recall benchmark against Cochrane reviews | Done; rerun after each search change |
+| Accounts, several users on one review | Planned |
 
 ## Run the web interface
 

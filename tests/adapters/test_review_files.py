@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from litpilot.adapters.review_files import ReviewFileError, ReviewFiles
+from litpilot.adapters.review_files import FORMAT_VERSION, ReviewFileError, ReviewFiles
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
 from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
@@ -405,3 +405,44 @@ def test_output_folder_loads_back_and_is_none_in_older_reviews(tmp_path: Path) -
     older = files.load("abc123def456")
     assert older is not None
     assert older.output_folder is None
+
+
+def test_a_saved_review_states_its_format_version(tmp_path: Path) -> None:
+    ReviewFiles(tmp_path).save(_review())
+    data = json.loads((tmp_path / "abc123def456" / "review.json").read_text(encoding="utf-8"))
+    assert data["format_version"] == FORMAT_VERSION == 1
+
+
+def test_a_review_saved_before_format_versions_loads_as_version_1(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    path = tmp_path / "abc123def456" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["format_version"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert files.load("abc123def456") == _review()
+
+
+def test_a_review_from_a_newer_litpilot_is_refused_with_a_clear_message(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    path = tmp_path / "abc123def456" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["format_version"] = 2
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ReviewFileError) as exc_info:
+        files.load("abc123def456")
+    assert str(exc_info.value) == (
+        f"{path} was saved by a newer litpilot (review format 2; this one reads up to 1): "
+        "update litpilot to open it"
+    )
+
+
+@pytest.mark.parametrize(
+    "content", ['{"format_version": "1"}', "[1, 2]", '{"format_version": 1, "id": "r1"}']
+)
+def test_a_review_file_of_the_wrong_shape_is_unreadable(tmp_path: Path, content: str) -> None:
+    (tmp_path / "r1").mkdir()
+    (tmp_path / "r1" / "review.json").write_text(content, encoding="utf-8")
+    with pytest.raises(ReviewFileError, match=r"is not a readable review$"):
+        ReviewFiles(tmp_path).load("r1")
