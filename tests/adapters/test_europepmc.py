@@ -175,6 +175,7 @@ def test_records_without_the_truncated_phrase_as_written_are_left_out_and_counte
     client, _ = _serve(page, {"hitCount": 3, "nextCursorMark": "END", "resultList": {}})
     result = search_europepmc(query, client, _throttle())
     assert [r.source_id for r in result.records] == ["MED:1", "MED:3"]
+    assert (result.source, result.query) == ("europepmc", query.query)
     assert result.total == 3  # Europe PMC's own count, before the check
     assert result.notes == (
         "a note",
