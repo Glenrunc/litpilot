@@ -25,6 +25,7 @@ from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,
+    OutputFolder,
     OutsideScreening,
     Review,
     ReviewSummary,
@@ -135,6 +136,18 @@ def _chase_to_dict(chase: CitationSearch) -> dict[str, Any]:
     }
 
 
+def _output_to_dict(output: OutputFolder | None) -> dict[str, Any] | None:
+    if output is None:
+        return None
+    return {**asdict(output), "refreshed_at": _time(output.refreshed_at)}
+
+
+def _output(data: dict[str, Any] | None) -> OutputFolder | None:
+    if data is None:
+        return None
+    return OutputFolder(**{**data, "refreshed_at": _parse_time(data["refreshed_at"])})
+
+
 def _to_dict(review: Review) -> dict[str, Any]:
     return {
         "id": review.id,
@@ -191,6 +204,7 @@ def _to_dict(review: Review) -> dict[str, Any]:
         "extraction_runs": {
             role: _run_to_dict(run) for role, run in review.extraction_runs.items()
         },
+        "output_folder": _output_to_dict(review.output_folder),
     }
 
 
@@ -318,6 +332,7 @@ def _from_dict(data: dict[str, Any]) -> Review:
             for key, fields in data.get("verifications", {}).items()
         },
         extraction_runs={role: _run(run) for role, run in data.get("extraction_runs", {}).items()},
+        output_folder=_output(data.get("output_folder")),  # absent before output folders
     )
 
 

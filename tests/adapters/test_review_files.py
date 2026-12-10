@@ -16,6 +16,7 @@ from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,
+    OutputFolder,
     OutsideScreening,
     Review,
     ReviewSummary,
@@ -387,3 +388,20 @@ def test_several_rounds_load_back_in_order(tmp_path: Path) -> None:
     loaded = ReviewFiles(tmp_path).load("abc123def456")
     assert loaded is not None
     assert loaded.chases == review.chases
+
+
+def test_output_folder_loads_back_and_is_none_in_older_reviews(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = _review()
+    review.output_folder = OutputFolder("/data/out", DAY, "record_screening", "disk full")
+    files.save(review)
+    loaded = files.load("abc123def456")
+    assert loaded is not None
+    assert loaded.output_folder == OutputFolder("/data/out", DAY, "record_screening", "disk full")
+    path = tmp_path / "abc123def456" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["output_folder"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    older = files.load("abc123def456")
+    assert older is not None
+    assert older.output_folder is None
