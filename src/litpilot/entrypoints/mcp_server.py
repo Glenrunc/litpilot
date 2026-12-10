@@ -30,8 +30,8 @@ from litpilot.domain.api_queries import (
     build_semantic_scholar,
 )
 from litpilot.domain.chasing import Seeds, parse_seeds, seeds_from_records
-from litpilot.domain.dedup import VERSION_RULE, MergedRecord
-from litpilot.domain.export import screening_id, to_csv, to_ris
+from litpilot.domain.dedup import VERSION_RULE
+from litpilot.domain.export import to_csv, to_ris
 from litpilot.domain.extraction import ExtractionError, FormField, charting_csv
 from litpilot.domain.importers import ImportFormatError, parse_export
 from litpilot.domain.mesh import free_text_synonyms
@@ -39,13 +39,20 @@ from litpilot.domain.prisma import flow_svg, to_markdown
 from litpilot.domain.protocol import Protocol, ProtocolError
 from litpilot.domain.query import DATABASE_LABELS, build_all
 from litpilot.domain.record import Record
-from litpilot.domain.screening import Agreement, Verdict
+from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceError
 from litpilot.domain.validation import check_known_studies
+from litpilot.entrypoints.mcp_views import (
+    agreement_summary,
+    output_summary,
+    record_summary,
+    round_summary,
+    run_summary,
+    screening_record,
+)
 from litpilot.entrypoints.production import production_sources
 from litpilot.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
 from litpilot.services.citations import (
-    RoundFlow,
     chase_seeds,
     citation_records,
     citation_rounds,
@@ -75,7 +82,6 @@ from litpilot.services.review import (
     OutputFolder,
     Review,
     ReviewStore,
-    ScreeningRun,
     SearchStatus,
     Sources,
     Submit,
@@ -232,88 +238,9 @@ def _read_export(path: str) -> str:
     return decode_upload(data)
 
 
-def _screening_record(merged: MergedRecord) -> dict[str, Any]:
-    r = merged.record
-    return {
-        "record_id": merged.members[0],
-        "title": r.title,
-        "abstract": r.abstract,
-        "year": r.year,
-        "journal": r.journal,
-        "keywords": list(r.keywords),
-        "doi": r.doi,
-        "sources": list(merged.sources),
-    }
-
-
 def _check_round(reviewer: str, audit_round: int | None) -> None:
     if audit_round is not None and reviewer != "human":
         raise ToolError('round is only for reviewer="human"')
-
-
-def _agreement(agreement: Agreement) -> dict[str, Any]:
-    return {
-        "compared": agreement.compared,
-        "agreed": agreement.agreed,
-        "percent": agreement.percent,
-        "kappa": agreement.kappa,
-        "disagreements": list(agreement.disagreements),
-    }
-
-
-def _output_summary(review: Review) -> dict[str, Any]:
-    output = review.output_folder
-    if output is None:
-        return {}
-    return {
-        "path": output.path,
-        "refreshed_at": output.refreshed_at.isoformat() if output.refreshed_at else None,
-        "step": output.step,
-        "error": output.error,
-    }
-
-
-def _round_summary(flow: RoundFlow) -> dict[str, Any]:
-    search, found = flow.search, flow.found
-    result = search.result
-    return {
-        "round": flow.number,
-        "status": search.status.value,
-        "searched_on": search.finished_at.date().isoformat() if search.finished_at else None,
-        "seeds_given": search.seeds.count,
-        "seeds_found": len(result.seeds) if result else 0,
-        "cited_by_included": len(result.backward) if result else 0,
-        "citing_included": len(result.forward) if result else 0,
-        "new_records": len(found.records) if found else 0,
-        "title_abstract": flow.title_abstract._asdict(),
-        "full_text": flow.full_text._asdict(),
-        "error": search.error,
-    }
-
-
-def _run_summary(run: ScreeningRun) -> dict[str, Any]:
-    return {
-        "status": run.status.value,
-        "model": run.model,
-        "prompt_version": run.prompt_version,
-        "batches": run.batches,
-        "decided": run.decided,
-        "omitted": run.omitted,
-        "requoted": run.requoted,
-        "api_equivalent_usd": run.api_equivalent_usd,
-        "error": run.error,
-    }
-
-
-def _summary(merged: MergedRecord, position: int) -> dict[str, Any]:
-    r = merged.record
-    return {
-        "id": screening_id(position),
-        "title": r.title,
-        "year": r.year,
-        "doi": r.doi,
-        "sources": list(merged.sources),
-    }
 
 
 class ReviewTools:
@@ -567,7 +494,7 @@ class ReviewTools:
         return {
             **self._counts(review),
             "merged_groups": len(dedup.merges),
-            "sample": [_summary(m, i) for i, m in enumerate(shown, 1)],
+            "sample": [record_summary(m, i) for i, m in enumerate(shown, 1)],
         }
 
     def export_records(
@@ -630,7 +557,7 @@ class ReviewTools:
         shown = todo[: max(1, min(size, 100))]
         records = []
         for merged in shown:
-            entry = _screening_record(merged)
+            entry = screening_record(merged)
             if reviewer == "resolver":
                 entry["decisions"] = {
                     name: {"decision": d.verdict.value, "reason": d.reason}
@@ -685,14 +612,14 @@ class ReviewTools:
             "stage": stage,
             "records": status.records,
             "decided": dict(status.decided),
-            "agreement": _agreement(status.agreement),
+            "agreement": agreement_summary(status.agreement),
             "unresolved": status.unresolved,
             "included": status.included,
             "excluded": status.excluded,
             "undecided": status.undecided,
-            "human": _agreement(status.human) if status.human else None,
+            "human": agreement_summary(status.human) if status.human else None,
             "human_rounds": [
-                {"round": n, "sample_size": r.sample, **_agreement(r.agreement)}
+                {"round": n, "sample_size": r.sample, **agreement_summary(r.agreement)}
                 for n, r in enumerate(status.audit_rounds, start=1)
             ],
             "works": {
@@ -704,8 +631,8 @@ class ReviewTools:
                 "linked": [list(work) for work in status.works.linked],
             },
             "inconsistent_works": [list(work) for work in status.inconsistent_works],
-            "citation_rounds": [_round_summary(flow) for flow in citation_rounds(review)],
-            "output_folder": _output_summary(review) or None,
+            "citation_rounds": [round_summary(flow) for flow in citation_rounds(review)],
+            "output_folder": output_summary(review) or None,
             "merged_away": [
                 {
                     "key": m.key,
@@ -718,7 +645,7 @@ class ReviewTools:
             ],
             "full_texts": full_text_counts(review)._asdict(),
             "runs": {
-                reviewer: _run_summary(run)
+                reviewer: run_summary(run)
                 for reviewer, run in review.screening_runs.get(stage, {}).items()
             },
         }
@@ -983,7 +910,7 @@ class ReviewTools:
             "extracted": status.extracted,
             "verified": status.verified,
             "corrected_fields": status.corrected_fields,
-            "runs": {role: _run_summary(run) for role, run in review.extraction_runs.items()},
+            "runs": {role: run_summary(run) for role, run in review.extraction_runs.items()},
         }
 
     def export_extraction(
@@ -1020,7 +947,7 @@ class ReviewTools:
             raise ToolError(str(exc)) from exc
         self._step_done(review, "screening_audit")
         number = round or len(review.audit[stage])
-        records = [_screening_record(m) for m in sample]
+        records = [screening_record(m) for m in sample]
         return {"stage": stage, "round": number, "sample_size": len(sample), "records": records}
 
     def chase_citations(
@@ -1110,7 +1037,7 @@ class ReviewTools:
             "citing_included": len(result.forward),
             "new_records": len(last.found.records),
             "notes": list(result.notes),
-            "rounds": [_round_summary(flow) for flow in flows],
+            "rounds": [round_summary(flow) for flow in flows],
             "total_new_records": sum(len(f.found.records) for f in flows if f.found),
         }
 
@@ -1147,7 +1074,7 @@ class ReviewTools:
 
     def _refreshed(self, review: Review, step: str) -> dict[str, Any]:
         self._step_done(review, step)
-        output = _output_summary(review)
+        output = output_summary(review)
         written = list(FILE_NAMES) + (["extraction.csv"] if review.extraction_form else [])
         return {"output_folder": output, "written": [] if output["error"] else written}
 
