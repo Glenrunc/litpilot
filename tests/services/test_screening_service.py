@@ -10,6 +10,11 @@ from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict, audit_sample
 from litpilot.domain.screening_prompt import SYSTEM_PROMPT
 from litpilot.domain.sources import SourceResult
+from litpilot.services.citations import (
+    StageCounts,
+    chase_seeds,
+    citation_rounds,
+)
 from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
@@ -25,10 +30,7 @@ from litpilot.services.screening import (
     Reviewer,
     ScreeningError,
     Stage,
-    StageCounts,
     Works,
-    chase_seeds,
-    citation_rounds,
     draw_audit,
     exclusion_reasons,
     included,

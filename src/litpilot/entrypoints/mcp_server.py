@@ -44,6 +44,12 @@ from litpilot.domain.sources import SourceError
 from litpilot.domain.validation import check_known_studies
 from litpilot.entrypoints.production import production_sources
 from litpilot.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
+from litpilot.services.citations import (
+    RoundFlow,
+    chase_seeds,
+    citation_records,
+    citation_rounds,
+)
 from litpilot.services.extraction import (
     DEFAULT_EXTRACTION_MODELS,
     ExtractionRunner,
@@ -85,11 +91,8 @@ from litpilot.services.screening import (
     IncludedFile,
     PassRunner,
     Reviewer,
-    RoundFlow,
     ScreeningError,
     Stage,
-    chase_seeds,
-    citation_rounds,
     draw_audit,
     import_included,
     included,
@@ -593,11 +596,9 @@ class ReviewTools:
         elif which.startswith("included_"):
             records = included(review, Stage(which.removeprefix("included_")))
         else:
-            found = [(n, f) for n, f in enumerate(review.chase_rounds(), start=1) if f]
-            if not found:
+            if review.chase_candidates() is None:
                 raise ToolError("No citation search yet: call chase_citations first")
-            records = tuple(m for _, f in found for m in f.records)
-            rounds = [n for n, f in found for _ in f.records]
+            records, rounds = citation_records(review)
         text = to_ris(records) if suffix == ".ris" else to_csv(records, rounds)
         return {"path": _write(path, text, overwrite), "records": len(records)}
 

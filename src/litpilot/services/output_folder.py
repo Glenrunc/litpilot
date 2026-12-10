@@ -15,15 +15,18 @@ from typing import Protocol as Port
 from litpilot.domain.export import to_csv
 from litpilot.domain.extraction import charting_csv
 from litpilot.domain.prisma import flow_svg, to_markdown
+from litpilot.services.citations import (
+    RoundFlow,
+    citation_records,
+    citation_rounds,
+)
 from litpilot.services.extraction import charting_rows
 from litpilot.services.full_text import full_text_counts
 from litpilot.services.report import build_report
 from litpilot.services.review import Review
 from litpilot.services.screening import (
-    RoundFlow,
     ScreeningStatus,
     Stage,
-    citation_rounds,
     included,
     screening_status,
 )
@@ -49,9 +52,7 @@ class FolderWriter(Port):
 
 def citation_export(review: Review) -> tuple[list[str], str]:
     """The citation records of every round as CSV, and each record's key."""
-    found = [(n, f) for n, f in enumerate(review.chase_rounds(), start=1) if f is not None]
-    records = [m for _, f in found for m in f.records]
-    rounds = [n for n, f in found for _ in f.records]
+    records, rounds = citation_records(review)
     return [m.members[0] for m in records], to_csv(records, rounds)
 
 
