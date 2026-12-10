@@ -51,7 +51,10 @@ def normalise_doi(value: str | None) -> str | None:
     text = clean(value)
     if text is None:
         return None
-    doi = _DOI_PREFIX.sub("", text).split()[0].rstrip(".").lower()
+    words = _DOI_PREFIX.sub("", text).split()
+    if not words:  # a resolver prefix alone, e.g. "https://doi.org/"
+        return None
+    doi = words[0].rstrip(".").lower()
     return doi if doi.startswith("10.") and "/" in doi else None
 
 

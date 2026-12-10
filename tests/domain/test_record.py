@@ -42,6 +42,8 @@ def test_clean(value: str | None, expected: str | None) -> None:
         ),
         ("https://doi.org/10.1/X https://doi.org/10.1/X", "10.1/x"),
         ("10.1/x\t10.2/y", "10.1/x"),
+        ("https://doi.org/", None),  # OpenAlex sometimes gives the resolver alone
+        ("doi: ", None),
         ("10.1056", None),
         ("not a doi", None),
         ("11.1/x", None),
