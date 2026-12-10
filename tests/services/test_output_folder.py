@@ -154,12 +154,14 @@ def test_an_extraction_form_adds_the_charting_table() -> None:
 class Recorder:
     def __init__(self, fail: str | None = None) -> None:
         self.calls: list[tuple[Path, list[str]]] = []
+        self.files: dict[str, str] = {}
         self.fail = fail
 
     def write(self, folder: Path, files: Mapping[str, str]) -> None:
         if self.fail:
             raise OSError(self.fail)
         self.calls.append((folder, sorted(files)))
+        self.files = dict(files)
 
 
 def test_a_refresh_writes_into_the_folder_and_records_when() -> None:
@@ -186,3 +188,17 @@ def test_without_an_output_folder_nothing_is_written() -> None:
     review = _review()
     refresh_output(review, writer, lambda: NOON, "1", "record_screening")
     assert (writer.calls, review.output_folder) == ([], None)
+
+
+def test_the_refresh_names_the_litpilot_version_in_status_and_prisma() -> None:
+    review = _review()
+    review.output_folder = OutputFolder("/data/out")
+    writer = Recorder()
+    refresh_output(review, writer, lambda: NOON, "9.8.7", "import_export")
+    assert "- litpilot 9.8.7\n" in writer.files["STATUS.md"]
+    assert "9.8.7" in writer.files["prisma.md"]
+
+
+def test_an_undefined_kappa_is_said_so() -> None:
+    status = output_files(_review(), NOON, "1", "set_output_folder")["STATUS.md"]
+    assert "| Cohen's kappa (first vs second pass) | not defined | not defined |" in status

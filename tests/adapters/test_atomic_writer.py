@@ -53,3 +53,13 @@ def test_files_get_the_usual_permissions_not_private_temporary_ones(tmp_path: Pa
     finally:
         os.umask(previous)
     assert (tmp_path / "a.csv").stat().st_mode & 0o777 == 0o644
+
+
+def test_a_read_only_folder_gives_a_permission_error_and_leaves_nothing(tmp_path: Path) -> None:
+    tmp_path.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError):
+            AtomicFolderWriter().write(tmp_path, {"a.csv": "x\n"})
+    finally:
+        tmp_path.chmod(0o700)
+    assert list(tmp_path.iterdir()) == []
