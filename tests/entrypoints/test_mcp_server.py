@@ -24,6 +24,7 @@ from litpilot.domain.extraction import FormField
 from litpilot.domain.mesh import MeshSuggestion
 from litpilot.domain.protocol import Protocol
 from litpilot.domain.record import Record
+from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceError, SourceResult
 from litpilot.entrypoints import mcp_server
 from litpilot.entrypoints.mcp_server import TOOL_NAMES, create_server
@@ -130,7 +131,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_twenty_seven_tools_with_instructions() -> None:
+async def test_lists_the_twenty_nine_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -161,6 +162,8 @@ async def test_lists_the_twenty_seven_tools_with_instructions() -> None:
         "run_extraction",
         "extraction_status",
         "export_extraction",
+        "set_output_folder",
+        "refresh_output_folder",
         "prisma_report",
         "check_known_studies",
     ]
@@ -1233,6 +1236,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         },
         "inconsistent_works": [],
         "citation_rounds": [],
+        "output_folder": None,
         "merged_away": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
         "runs": {},
@@ -2609,3 +2613,217 @@ def test_next_round_seeds_from_full_text_by_default() -> None:
     tools.create_review("t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}])
     with pytest.raises(ToolError, match=r"^Give at least one DOI or PMID"):
         tools.chase_next_round("r1")  # nothing included on full text yet
+
+
+# ------------------------------------------------------------------ output folder
+
+
+def _output_server(tmp_path: Path) -> MCPServer:
+    store = ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(tmp_path / "reviews"))
+    sources = Sources({"pubmed": _pubmed, "openalex": _openalex}, _chaser, _suggest)
+    return create_server(store, sources, now=lambda: NOON, submit=_run_now)
+
+
+@pytest.mark.anyio
+async def test_output_folder_is_written_at_once_and_after_each_step(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    server = _output_server(tmp_path)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        set_ = await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        before = (out / "included_title_abstract.csv").read_text(encoding="utf-8")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        status = await _call(client, "screening_status", review_id="r1")
+    assert set_["written"] == [
+        "STATUS.md",
+        "search.csv",
+        "citations.csv",
+        "included_title_abstract.csv",
+        "included_full_text.csv",
+        "prisma.md",
+        "prisma_flow.svg",
+    ]
+    assert sorted(p.name for p in out.iterdir()) == sorted(set_["written"])
+    assert before.count("\n") == 1  # header only before any decision
+    after = list(csv.reader((out / "included_title_abstract.csv").open(encoding="utf-8")))
+    assert [row[1] for row in after] == ["record_id", "pubmed:1"]
+    status_md = (out / "STATUS.md").read_text(encoding="utf-8")
+    assert "after record_screening" in status_md
+    assert "| Included | 1 | 0 |" in status_md
+    assert status["output_folder"] == {
+        "path": str(out),
+        "refreshed_at": NOON.isoformat(),
+        "step": "record_screening",
+        "error": None,
+    }
+
+
+@pytest.mark.anyio
+async def test_a_refresh_error_is_reported_and_the_step_still_succeeds(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    server = _output_server(tmp_path)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        for name in sorted(out.iterdir()):
+            name.unlink()
+        out.rmdir()  # the folder is gone
+        decided = await _screen(client, "first", {"pubmed:1": "include"})
+        status = await _call(client, "screening_status", review_id="r1")
+    assert decided["decided"]["first"] == 1
+    assert status["output_folder"]["error"].startswith("[Errno 2] No such file or directory")
+    assert status["output_folder"]["step"] == "record_screening"
+    saved = ReviewFiles(tmp_path / "reviews").load("r1")
+    assert saved is not None
+    assert saved.screening["title_abstract"]["first"]["pubmed:1"].verdict == Verdict.INCLUDE
+
+
+@pytest.mark.anyio
+async def test_turning_the_folder_off_stops_refreshes_and_refresh_needs_a_folder(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    server = _output_server(tmp_path)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        off = await _call(client, "set_output_folder", review_id="r1", folder=None)
+        (out / "STATUS.md").unlink()
+        await _call(client, "search_sources", review_id="r1")
+        await _screen(client, "first", {"pubmed:1": "include"})
+        no_folder = await _error(client, "refresh_output_folder", review_id="r1")
+    assert off == {"output_folder": None, "written": []}
+    assert not (out / "STATUS.md").exists()
+    assert no_folder == (
+        "Error executing tool refresh_output_folder: This review has no output folder: "
+        "call set_output_folder first"
+    )
+
+
+@pytest.mark.anyio
+async def test_refresh_on_demand_rewrites_the_files(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    server = _output_server(tmp_path)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        (out / "search.csv").write_text("edited by hand", encoding="utf-8")
+        refreshed = await _call(client, "refresh_output_folder", review_id="r1")
+    assert refreshed["output_folder"]["step"] == "refresh_output_folder"
+    assert (out / "search.csv").read_text(encoding="utf-8").startswith("id,record_id,")
+
+
+@pytest.mark.anyio
+async def test_unusable_output_folders_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    inside = tmp_path / "data" / "litpilot" / "exports"
+    inside.mkdir(parents=True)
+    a_file = tmp_path / "a.txt"
+    a_file.write_text("x", encoding="utf-8")
+    read_only = tmp_path / "ro"
+    read_only.mkdir()
+    read_only.chmod(0o500)
+    server = _output_server(tmp_path)
+    try:
+        async with Client(server) as client:
+            await _call(client, "create_review", **PROTOCOL)
+            errors = [
+                await _error(client, "set_output_folder", review_id="r1", folder=str(path))
+                for path in (tmp_path / "missing", a_file, read_only, inside)
+            ]
+            relative = await _error(client, "set_output_folder", review_id="r1", folder="out")
+    finally:
+        read_only.chmod(0o700)
+    prefix = "Error executing tool set_output_folder: "
+    assert errors == [
+        f"{prefix}No folder at {tmp_path / 'missing'}",
+        f"{prefix}No folder at {a_file}",
+        f"{prefix}{read_only} is not writable",
+        f"{prefix}{inside} is inside litpilot's own data folder: choose another folder",
+    ]
+    assert "absolute" in relative
+
+
+@pytest.mark.anyio
+async def test_background_steps_refresh_the_folder_when_they_end(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    store = ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(tmp_path / "reviews"))
+    sources = Sources(
+        {"pubmed": _pubmed, "openalex": _openalex},
+        _chaser,
+        _suggest,
+        judge=lambda m: _Judge(m, []),
+    )
+    steps: list[str] = []
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        await _call(client, "search_sources", review_id="r1")
+        steps.append(
+            (await _call(client, "screening_status", review_id="r1"))["output_folder"]["step"]
+        )
+        await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        steps.append(
+            (await _call(client, "screening_status", review_id="r1"))["output_folder"]["step"]
+        )
+    assert steps == ["search_sources", "run_screening_pass"]
+    assert "| Records | 2 | 0 |" in (out / "STATUS.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.anyio
+async def test_folder_steps_name_themselves_and_list_what_they_wrote(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    store = ReviewStore(new_id=lambda: "r1", archive=ReviewFiles(tmp_path / "reviews"))
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, finder=_Finder())
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        set_ = await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include"})
+        await _call(client, "retrieve_full_texts", review_id="r1")
+        retrieved = await _call(client, "screening_status", review_id="r1")
+        await _call(client, "set_extraction_form", review_id="r1", form=FORM)
+        charted = await _call(client, "refresh_output_folder", review_id="r1")
+        status_md = (out / "STATUS.md").read_text(encoding="utf-8")
+        (out / "STATUS.md").unlink()
+        out.chmod(0o500)
+        try:
+            failed = await _call(client, "refresh_output_folder", review_id="r1")
+        finally:
+            out.chmod(0o700)
+    assert set_["output_folder"]["step"] == "set_output_folder"
+    assert retrieved["output_folder"]["step"] == "retrieve_full_texts"
+    assert charted["written"][-1] == "extraction.csv"
+    assert (out / "extraction.csv").exists()
+    assert failed["written"] == []
+    assert failed["output_folder"]["error"].startswith("[Errno 13] Permission denied")
+    assert f"- litpilot {mcp_server.__version__}\n" in status_md
+
+
+@pytest.mark.anyio
+async def test_an_extraction_run_refreshes_the_charting_table(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    async with Client(_charting_server([])) as client:
+        await _included_on_full_text(client)
+        await _call(client, "set_extraction_form", review_id="r1", form=FORM)
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        await _call(client, "run_extraction", review_id="r1", role="extractor")
+        status = await _call(client, "screening_status", review_id="r1")
+    assert status["output_folder"]["step"] == "run_extraction"
+    rows = list(csv.reader((out / "extraction.csv").open(encoding="utf-8")))
+    assert [row[0] for row in rows] == ["key", "pubmed:1"]

@@ -112,12 +112,16 @@ The `litpilot-mcp` command is an MCP server exposing every step of a review as t
 `import_export`, `deduplicate`, `export_records`, `chase_citations`, `chase_next_round`, `drop_last_citation_round`, `screening_batch`,
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
 `retrieve_full_texts`, `add_full_text`, `add_full_text_folder`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
-`export_extraction`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/litpilot/reviews`
+`export_extraction`, `set_output_folder`, `refresh_output_folder`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/litpilot/reviews`
 (default `~/.local/share/litpilot/reviews`), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
 most 2 minutes and `search_status` reports progress, so a slow source never blocks the
 conversation. A failed source can be rerun alone; the other results are kept. Tools return summaries;
-full record lists are written to the files you name (absolute paths). The server runs on
+full record lists are written to the files you name (absolute paths). Exports are snapshots;
+`set_output_folder` instead keeps a folder of your choice up to date: `STATUS.md` (the
+review's figures), the search, citation and included records, the charting table and the
+PRISMA report are rewritten under fixed names after every step that changes the review,
+each atomically, and nothing else in the folder is touched. The server runs on
 each user's own computer with their own keys, read from the environment or the project's
 `.env`, and never appear in request URLs or logs (OpenAlex gets its
 key in a header; HTTP request logging is off because NCBI only accepts its key in the URL).
