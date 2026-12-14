@@ -1,9 +1,9 @@
 import dataclasses
-import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
 
 import pytest
+from defusedxml.ElementTree import fromstring
 
 from litpilot.domain.prisma import (
     REGISTER,
@@ -162,13 +162,13 @@ def test_markdown_citation_date_unknown() -> None:
 
 
 def _texts(svg: str) -> list[tuple[str, str]]:
-    root = ET.fromstring(svg)  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(svg)
     return [(t.get("x", ""), t.text or "") for t in root.iter(f"{SVG}text")]
 
 
 def test_flow_diagram_with_citation_searching() -> None:
     svg = flow_svg(_report())
-    root = ET.fromstring(svg)  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(svg)
     assert (root.get("width"), root.get("viewBox")) == ("760", f"0 0 760 {root.get('height')}")
     assert [text for _, text in _texts(svg)] == [
         "Identification of studies via databases",
@@ -196,7 +196,7 @@ def test_flow_diagram_indents_per_source_lines() -> None:
 
 def test_flow_diagram_without_citation_searching() -> None:
     svg = flow_svg(_report(citations=None))
-    root = ET.fromstring(svg)  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(svg)
     assert root.get("width") == "380"
     assert "Identification via other methods" not in svg
     assert len(list(root.iter(f"{SVG}line"))) == 2
@@ -209,10 +209,8 @@ def test_flow_diagram_escapes_source_names() -> None:
 
 
 def test_flow_diagram_height_grows_with_sources() -> None:
-    few = ET.fromstring(flow_svg(_report(citations=None)))  # noqa: S314
-    many = ET.fromstring(  # noqa: S314
-        flow_svg(_report(citations=None, identified={f"DB{i}": 1 for i in range(6)}))
-    )
+    few = fromstring(flow_svg(_report(citations=None)))
+    many = fromstring(flow_svg(_report(citations=None, identified={f"DB{i}": 1 for i in range(6)})))
     assert int(many.get("height", "0")) - int(few.get("height", "0")) == 4 * 20
 
 
@@ -233,7 +231,7 @@ def test_flow_svg_matches_hand_computed_layout() -> None:
 
 
 def test_flow_svg_right_column_layout() -> None:
-    root = ET.fromstring(flow_svg(_report()))  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(flow_svg(_report()))
     rects = [(r.get("x"), r.get("y"), r.get("height")) for r in root.iter(f"{SVG}rect")]
     lines = [(ln.get("x1"), ln.get("y1"), ln.get("y2")) for ln in root.iter(f"{SVG}line")]
     # Left: 3 sources (84 high), then two 44-high boxes; right: three 44-high boxes.
@@ -350,7 +348,7 @@ SCREENED = ScreeningCounts(
 
 
 def _rects(svg: str) -> list[tuple[int, int, int, int]]:
-    root = ET.fromstring(svg)  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(svg)
     return [
         (int(r.get("x", 0)), int(r.get("y", 0)), int(r.get("width", 0)), int(r.get("height", 0)))
         for r in root.iter(f"{SVG}rect")
@@ -376,7 +374,7 @@ def test_flow_diagram_screening_section() -> None:
         assert expected in texts
     # The identification column stops at duplicates: screening counts replace its last box.
     assert "Records screened (n = 221)" not in texts
-    root = ET.fromstring(svg)  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(svg)
     assert root.get("width") == "760"
 
 
@@ -453,7 +451,7 @@ def test_flow_svg_screening_layout_computed_by_hand() -> None:
         to_screen=4,
         screening=counts,
     )
-    root = ET.fromstring(flow_svg(report))  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(flow_svg(report))
     assert (root.get("width"), root.get("height")) == ("760", "550")
     assert all(not (e.tail or "").strip() for e in root.iter())  # no stray text between tags
     assert not [p for p in root.iter(f"{SVG}path") if p.get("fill") == "none"]  # no citations
@@ -511,7 +509,7 @@ def test_citation_records_flow_into_screening() -> None:
     # The databases column ends higher (198), so screening starts below 262: heading
     # baseline at 292, screened box at 312; the elbow turns 12 above it, at 300.
     report = _report(identified={"PubMed": 2}, duplicates_removed=1, screening=SCREENED)
-    root = ET.fromstring(flow_svg(report))  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(flow_svg(report))
     [path] = [p for p in root.iter(f"{SVG}path") if p.get("fill") == "none"]
     assert path.get("d") == "M570 262 V300 H275 V312"
     assert (path.get("stroke"), path.get("marker-end")) == ("#1d2330", "url(#arrow)")
@@ -601,7 +599,7 @@ def test_flow_svg_retrieval_row_computed_by_hand() -> None:
         to_screen=4,
         screening=counts,
     )
-    root = ET.fromstring(flow_svg(report))  # noqa: S314 - parsing our own generated SVG
+    root = fromstring(flow_svg(report))
     assert root.get("height") == "634"
     rects = [
         (r.get("x"), r.get("y"), r.get("height")) for r in root.iter(f"{SVG}rect") if r.get("rx")
