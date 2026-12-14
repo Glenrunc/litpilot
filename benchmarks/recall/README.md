@@ -30,6 +30,11 @@ review at a time, so an interrupted run resumes where it stopped.
 
 ## Results (1 December 2026)
 
+> **These figures predate the Europe PMC change of 10 December 2026.** Truncated phrases
+> are now searched wide and checked locally against each record's title and abstract
+> (see the main README). The full benchmark has to be rerun with the current code before
+> these figures are updated.
+
 Full table: [`results/2026-12-01.md`](results/2026-12-01.md) (raw data in the `.json`).
 16 reviews, 496 included studies with a PubMed record. CD012069 was measured on
 30 November with the same protocol and measurement code.

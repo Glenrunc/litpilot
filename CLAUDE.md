@@ -19,14 +19,25 @@ This project is managed by **uv**. Never call `pip`, `python` or tools directly.
 
 Hooks enforce this automatically: ruff runs after each edit, and ruff + pyright +
 import-linter + the test-quality checker + pytest run before you finish a turn. Fix what
-they report; never silence a rule (`noqa`, `type: ignore`, config change) without stating
-why in your summary.
+they report. Never silence a rule (`noqa`, `type: ignore`, per-file ignores, config
+change): redesign the code instead (e.g. split a function that has too many arguments).
+The one accepted exception is `S311` in `domain/screening.py` (seeded, reproducible
+sampling, not cryptography).
 
 ## Layout
 
 - `src/litpilot/`: application code (src layout, typed: `py.typed`)
 - `tests/`: pytest tests, mirroring the `src/` structure
-- `tools/`: project tooling scripts (not shipped)
+- `tools/`: project tooling scripts (not shipped), including the recall benchmark
+- `benchmarks/recall/`: recall benchmark data (gold standard, protocols) and dated
+  results; see its README
+
+### Saved reviews
+
+The MCP server saves each review as `review.json` (`adapters/review_files.py`), with a
+`format_version`. Older files must keep loading: a new field gets a default when it is
+absent. Bump `FORMAT_VERSION` only for a change older code cannot read correctly; newer
+versions are refused with a message rather than misread.
 
 ### Architecture layers
 
@@ -95,6 +106,10 @@ wanted to do and let the user decide.
 
 ## Commits and releases
 
+- `master` is protected: work on a branch and open a pull request. Merging needs the
+  CI (`quality`, `security`) green and an approved review from the code owner
+  (`.github/CODEOWNERS`). Never push to `master` directly.
+- One logical change per commit; never bundle unrelated changes.
 - Commit messages follow **Conventional Commits** (enforced by a commit-msg hook):
   `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`,
   `ci: ...`; `feat!:` or a `BREAKING CHANGE:` footer for breaking changes.

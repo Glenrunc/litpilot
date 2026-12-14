@@ -1,6 +1,3 @@
-import hashlib
-import random
-
 import pytest
 
 from litpilot.domain.screening import (
@@ -109,7 +106,7 @@ def test_audit_sample_size_must_be_positive() -> None:
 
 def test_audit_sample_seed_is_the_sha256_of_the_text() -> None:
     # Documented so that a reported sample can be redrawn outside the tool.
+    # Redrawn by hand with Python 3.13: random.Random(int(sha256(b"review-1").hexdigest(),
+    # 16)).sample(sorted(keys), 5).
     keys = [f"k{i:02d}" for i in range(40)]
-    seed = int(hashlib.sha256(b"review-1").hexdigest(), 16)
-    expected = random.Random(seed).sample(sorted(keys), 5)  # noqa: S311 - not crypto
-    assert audit_sample(keys, 5, seed="review-1") == expected
+    assert audit_sample(keys, 5, seed="review-1") == ["k03", "k19", "k18", "k26", "k06"]
