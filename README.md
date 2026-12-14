@@ -123,7 +123,9 @@ The `litpilot-mcp` command is an MCP server exposing every step of a review as t
 `retrieve_full_texts`, `add_full_text`, `add_full_text_folder`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
 `export_extraction`, `set_output_folder`, `refresh_output_folder`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/litpilot/reviews`
 (default `~/.local/share/litpilot/reviews`), one folder per review with its
-`protocol.json`, so they survive restarts; `list_reviews` finds them again. Searches run in the background: `search_sources` returns after at
+`protocol.json`, so they survive restarts; `list_reviews` finds them again. Each saved
+review carries a format version: a newer litpilot reads older reviews, and an older one
+refuses a review saved by a newer version instead of misreading it. Searches run in the background: `search_sources` returns after at
 most 2 minutes and `search_status` reports progress, so a slow source never blocks the
 conversation. A failed source can be rerun alone; the other results are kept. Tools return summaries;
 full record lists are written to the files you name (absolute paths). Exports are snapshots;
