@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 
 class JudgeError(RuntimeError):
@@ -58,15 +58,16 @@ def _error(context: str, result: str) -> JudgeError:
     )
 
 
-def _json_error(stdout: str) -> dict[str, Any] | None:
+def _json_error(stdout: str) -> dict[str, object] | None:
     """The error object the CLI wrote on stdout, if it wrote one with a result text."""
     try:
         data = json.loads(stdout)
     except json.JSONDecodeError:
         return None
-    if isinstance(data, dict) and str(data.get("result") or "").strip():
-        return data
-    return None
+    if not isinstance(data, dict):
+        return None
+    error = cast(dict[str, object], data)
+    return error if str(error.get("result") or "").strip() else None
 
 
 def _failed(completed: subprocess.CompletedProcess[str]) -> JudgeError:

@@ -4,12 +4,11 @@ Registry records are trial registrations, not publications: PRISMA 2020 counts t
 records identified from registers, and PRISMA-S item 3 asks for the registers searched.
 """
 
-from typing import Any
-
 import httpx
 
 from litpilot.adapters.http import Throttle, get
 from litpilot.domain.api_queries import ClinicalTrialsQuery
+from litpilot.domain.json_values import at, objects, string, strings
 from litpilot.domain.record import Record, clean, parse_year
 from litpilot.domain.sources import SourceError, SourceResult, TooManyResultsError
 
@@ -19,20 +18,24 @@ FIELDS = "NCTId,BriefTitle,OfficialTitle,BriefSummary,Condition,Keyword,StudyFir
 REGISTRY = "ClinicalTrials.gov"
 
 
-def _record(study: dict[str, Any]) -> Record:
-    protocol = study.get("protocolSection") or {}
-    identification = protocol.get("identificationModule") or {}
-    status = protocol.get("statusModule") or {}
-    conditions = protocol.get("conditionsModule") or {}
-    terms = [*(conditions.get("conditions") or []), *(conditions.get("keywords") or [])]
-    title = clean(identification.get("officialTitle")) or clean(identification.get("briefTitle"))
+def _record(study: dict[str, object]) -> Record:
+    protocol = at(study, "protocolSection")
+    identification = at(protocol, "identificationModule")
+    conditions = at(protocol, "conditionsModule")
+    terms = [*strings(at(conditions, "conditions")), *strings(at(conditions, "keywords"))]
+    title = clean(string(at(identification, "officialTitle"))) or clean(
+        string(at(identification, "briefTitle"))
+    )
+    nct_id = string(at(identification, "nctId"))
+    if nct_id is None:
+        raise SourceError("clinicaltrials: a study has no NCT number")
     return Record(
         source="clinicaltrials",
-        source_id=identification["nctId"],
+        source_id=nct_id,
         title=title or "",
-        year=parse_year((status.get("studyFirstPostDateStruct") or {}).get("date")),
+        year=parse_year(string(at(protocol, "statusModule", "studyFirstPostDateStruct", "date"))),
         journal=REGISTRY,
-        abstract=clean((protocol.get("descriptionModule") or {}).get("briefSummary")),
+        abstract=clean(string(at(protocol, "descriptionModule", "briefSummary"))),
         keywords=tuple(dict.fromkeys(t for term in terms if (t := clean(term)))),
     )
 
@@ -62,9 +65,9 @@ def search_clinicaltrials(
             if total > max_records:
                 raise TooManyResultsError("clinicaltrials", total, max_records)
             first = False
-        studies = data.get("studies") or []
+        studies = objects(at(data, "studies"))
         records += [_record(study) for study in studies]
-        token = data.get("nextPageToken")
+        token = string(at(data, "nextPageToken"))
         if not token or not studies:
             break
         params["pageToken"] = token

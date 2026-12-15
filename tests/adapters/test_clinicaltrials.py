@@ -144,3 +144,23 @@ def test_http_error_names_the_registry() -> None:
     with pytest.raises(SourceError) as exc_info:
         search_clinicaltrials(QUERY, client, _throttle())
     assert str(exc_info.value) == "clinicaltrials: HTTP 400: bad"
+
+
+def test_study_without_nct_number_fails_the_search_with_a_message() -> None:
+    study = {"protocolSection": {"identificationModule": {"briefTitle": "No id"}}}
+    client, _ = _serve({"totalCount": 1, "studies": [study]})
+    with pytest.raises(SourceError, match=r"^clinicaltrials: a study has no NCT number$"):
+        search_clinicaltrials(QUERY, client, _throttle())
+
+
+def test_values_of_an_unexpected_type_count_as_missing() -> None:
+    study = {
+        "protocolSection": {
+            "identificationModule": {"nctId": "NCT3", "officialTitle": 7, "briefTitle": "Kept"},
+            "conditionsModule": {"conditions": ["Asthma", 3, None], "keywords": "not a list"},
+            "statusModule": {"studyFirstPostDateStruct": {"date": 2021}},
+        }
+    }
+    client, _ = _serve({"totalCount": 1, "studies": [study, "not a study"]})
+    [record] = search_clinicaltrials(QUERY, client, _throttle()).records
+    assert (record.title, record.keywords, record.year) == ("Kept", ("Asthma",), None)
