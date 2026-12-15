@@ -65,6 +65,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .hint { color: var(--muted); font-size: 0.9rem; margin: 0.25rem 0 0.75rem; }
 .error { background: #fdecea; color: var(--danger); border-radius: 6px; padding: 0.5rem 0.75rem; }
 .error-text { color: var(--danger); }
+.warning-text { color: var(--warn); font-weight: 600; }
 
 .status { font-weight: 600; font-size: 0.85rem; }
 .status.done { color: var(--ok); }

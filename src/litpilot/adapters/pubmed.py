@@ -12,6 +12,7 @@ import httpx
 
 from litpilot.adapters.http import Throttle, get
 from litpilot.domain.importers import parse_nbib
+from litpilot.domain.json_values import at, strings
 from litpilot.domain.record import Record
 from litpilot.domain.sources import SourceError, SourceResult, TooManyResultsError
 
@@ -27,6 +28,30 @@ class _Search:
     count: int
     webenv: str
     query_key: str
+    warnings: tuple[str, ...] = ()  # parts of the query PubMed left out
+
+
+# PubMed answers a query it could only partly read with warnings, not an error: the parts
+# it does not recognise are dropped from the search. Each becomes a warning of the search.
+_WARNINGS = (
+    ("errorlist", "phrasesnotfound", "PubMed found no record with {} and searched without it"),
+    ("errorlist", "fieldsnotfound", "PubMed does not know the field {} and searched without it"),
+    ("warninglist", "phrasesignored", "PubMed ignored {} (a word it does not search)"),
+    (
+        "warninglist",
+        "quotedphrasesnotfound",
+        "PubMed did not recognise {} and searched without it: check the term "
+        "(a MeSH heading must be written as in the MeSH Browser)",
+    ),
+)
+
+
+def _warnings(result: object) -> tuple[str, ...]:
+    return tuple(
+        message.format(term)
+        for block, kind, message in _WARNINGS
+        for term in strings(at(result, block, kind))
+    )
 
 
 class PubMedClient:
@@ -53,7 +78,9 @@ class PubMedClient:
         result = json.loads(response.text, strict=False)["esearchresult"]
         if "ERROR" in result:
             raise SourceError(f"pubmed: {result['ERROR']}")
-        return _Search(int(result["count"]), result["webenv"], result["querykey"])
+        return _Search(
+            int(result["count"]), result["webenv"], result["querykey"], _warnings(result)
+        )
 
     def efetch(self, search: _Search, start: int) -> list[Record]:
         params = {
@@ -99,18 +126,19 @@ def search_pubmed(
     if whole.count > max_records:
         raise TooManyResultsError("pubmed", whole.count, max_records)
     if whole.count <= MAX_PER_QUERY:
-        return SourceResult("pubmed", term, whole.count, tuple(_fetch_all(client, whole)))
+        records = tuple(_fetch_all(client, whole))
+        return SourceResult("pubmed", term, whole.count, records, (), whole.warnings)
 
     ranges = _date_ranges(client, term, FIRST_YEAR, current_year + 1)
     records = [r for _, _, search in ranges for r in _fetch_all(client, search)]
     split_total = sum(search.count for _, _, search in ranges)
     notes = [
         "Split by publication date to pass the 9,999-record limit: "
-        + ", ".join(f"{a}-{b} ({s.count})" for a, b, s in ranges)
+        + ", ".join(f"{a}-{b} ({s.count})" for a, b, s in ranges),
     ]
     if split_total != whole.count:
         notes.append(
             f"Date ranges cover {split_total} of {whole.count} records "
             "(records whose date falls outside every range are missing)"
         )
-    return SourceResult("pubmed", term, whole.count, tuple(records), tuple(notes))
+    return SourceResult("pubmed", term, whole.count, tuple(records), tuple(notes), whole.warnings)

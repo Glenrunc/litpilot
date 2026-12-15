@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 from datetime import UTC, datetime
@@ -446,3 +447,21 @@ def test_a_review_file_of_the_wrong_shape_is_unreadable(tmp_path: Path, content:
     (tmp_path / "r1" / "review.json").write_text(content, encoding="utf-8")
     with pytest.raises(ReviewFileError, match=r"is not a readable review$"):
         ReviewFiles(tmp_path).load("r1")
+
+
+def test_source_warnings_are_saved_and_older_results_load_without_them(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    warned = SourceResult("pubmed", "Q", 1, (FULL,), ("a note",), ("PubMed ignored x",))
+    review.searches = {"pubmed": SourceSearch(SearchStatus.DONE, warned, finished_at=DAY)}
+    files.save(review)
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.searches["pubmed"].result == warned
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["searches"]["pubmed"]["result"]["warnings"]  # saved before warnings existed
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = files.load("r1")
+    assert old is not None
+    assert old.searches["pubmed"].result == dataclasses.replace(warned, warnings=())

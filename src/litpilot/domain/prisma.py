@@ -28,6 +28,7 @@ class SourceEntry:
     hits: int | None = None  # hits reported by the source, when known
     strategy_note: str | None = None
     notes: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()  # parts of the strategy the source could not search
     kind: str = "database"  # or REGISTER for trial registries (PRISMA-S item 3)
     failed: bool = False  # the search was attempted but returned nothing usable
 
@@ -201,8 +202,9 @@ def _strategies(report: SearchReport) -> list[str]:
         lines += [f"#### {s.name}", "", "```text", s.strategy, "```", ""]
         if s.strategy_note:
             lines += [f"*{s.strategy_note}*", ""]
+        lines += [f"- **Warning:** {warning}" for warning in s.warnings]
         lines += [f"- {note}" for note in s.notes]
-        if s.notes:
+        if s.notes or s.warnings:
             lines.append("")
     return lines
 

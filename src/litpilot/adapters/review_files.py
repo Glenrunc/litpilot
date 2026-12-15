@@ -97,6 +97,7 @@ def _result(data: dict[str, Any] | None) -> SourceResult | None:
         data["total"],
         _records(data["records"]),
         tuple(data["notes"]),
+        tuple(data.get("warnings", ())),  # absent before warnings existed
     )
 
 

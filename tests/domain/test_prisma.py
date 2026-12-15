@@ -738,3 +738,9 @@ def test_several_citation_rounds_are_detailed_in_the_report_not_the_diagram() ->
 
 def test_one_citation_round_has_no_round_sentence() -> None:
     assert "Iterative" not in to_markdown(_report())
+
+
+def test_a_source_warning_is_shown_before_its_notes() -> None:
+    warned = dataclasses.replace(PUBMED, warnings=("PubMed did not recognise x",))
+    markdown = to_markdown(_report(sources=(warned,)))
+    assert "- **Warning:** PubMed did not recognise x\n- Split by publication date\n" in markdown

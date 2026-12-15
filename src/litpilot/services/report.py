@@ -84,6 +84,7 @@ def _direct_entry(name: str, search: SourceSearch, review: Review) -> SourceEntr
         len(r.records),
         hits=r.total,
         notes=r.notes,
+        warnings=r.warnings,
         kind=kind,
     )
 

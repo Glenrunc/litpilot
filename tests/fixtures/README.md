@@ -3,6 +3,7 @@
 | File | Origin |
 |---|---|
 | `pubmed_2records.nbib` | Real PubMed MEDLINE export (efetch, PMIDs 31978945 and 32109013), trimmed: AD, CIN, PHST, IR, FIR and MH lines removed. |
+| `api/pubmed_esearch_warnings.json` | Real PubMed ESearch reply (15 December 2026) for `("Protective Gloves"[Mesh] OR glove*[tiab]) AND dermatitis[tiab]`: PubMed does not know the heading and returns it as a warning. The opaque `webenv` value was replaced by `MCID_test_webenv`. |
 | `crossref_1record.ris` | Real RIS from doi.org content negotiation for 10.1056/NEJMoa2001017. |
 | `embase_2records.ris` | Hand-written in Embase RIS style (T1/A1/Y1/N2/JF tags). Not a real export. |
 | `scopus_3records.csv` | Hand-written in Scopus CSV style. Not a real export; EIDs are made up. |
