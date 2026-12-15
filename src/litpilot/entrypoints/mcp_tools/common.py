@@ -66,10 +66,32 @@ class ToolContext:
             waited += POLL_SECONDS
 
 
-def reviews_folder() -> Path:
-    """Where reviews are saved: $XDG_DATA_HOME (default ~/.local/share)/litpilot."""
+def _project_folder() -> Path | None:
+    """$LITPILOT_REVIEWS_DIR, the folder a project keeps its reviews in, if set."""
+    given = os.environ.get("LITPILOT_REVIEWS_DIR")
+    if not given:
+        return None
+    folder = Path(given).expanduser()
+    if not folder.is_absolute():
+        raise ValueError(f"LITPILOT_REVIEWS_DIR must be an absolute path, not {given!r}")
+    return folder
+
+
+def data_folder() -> Path:
+    """litpilot's own folder, where no output folder may be: the project's reviews
+    folder when LITPILOT_REVIEWS_DIR is set, else $XDG_DATA_HOME (default
+    ~/.local/share)/litpilot."""
+    if (project := _project_folder()) is not None:
+        return project
     data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(data_home) / "litpilot" / "reviews"
+    return Path(data_home) / "litpilot"
+
+
+def reviews_folder() -> Path:
+    """Where reviews are saved: $LITPILOT_REVIEWS_DIR if set (e.g. a git-ignored folder
+    of the project), else $XDG_DATA_HOME (default ~/.local/share)/litpilot/reviews."""
+    project = _project_folder()
+    return project if project is not None else data_folder() / "reviews"
 
 
 def absolute_path(path: str) -> Path:

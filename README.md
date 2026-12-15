@@ -125,7 +125,7 @@ The `litpilot-mcp` command is an MCP server exposing every step of a review as t
 `record_screening`, `screening_status`, `screening_audit`, `run_screening_pass`,
 `retrieve_full_texts`, `add_full_text`, `add_full_text_folder`, `import_included`, `set_extraction_form`, `run_extraction`, `extraction_status`,
 `export_extraction`, `set_output_folder`, `refresh_output_folder`, `prisma_report` and `check_known_studies`. Reviews are saved under `$XDG_DATA_HOME/litpilot/reviews`
-(default `~/.local/share/litpilot/reviews`), one folder per review with its
+(default `~/.local/share/litpilot/reviews`, or the folder `LITPILOT_REVIEWS_DIR` names), one folder per review with its
 `protocol.json`, so they survive restarts; `list_reviews` finds them again. Each saved
 review carries a format version: a newer litpilot reads older reviews, and an older one
 refuses a review saved by a newer version instead of misreading it. Searches run in the background: `search_sources` returns after at
@@ -231,6 +231,13 @@ Code settings):
 
 ```bash
 claude mcp add -e OPENALEX_API_KEY=your-key litpilot -- uv --directory /absolute/path/to/litpilot run litpilot-mcp
+```
+
+To keep a project's reviews inside the project, in a folder git ignores (add it to
+the project's `.gitignore`), register the server for that project only, from its folder:
+
+```bash
+claude mcp add -s local -e LITPILOT_REVIEWS_DIR=/absolute/path/to/project/.litpilot litpilot -- uv --directory /absolute/path/to/litpilot run litpilot-mcp
 ```
 
 **Claude Desktop:** add to `claude_desktop_config.json` (use the absolute path of `uv`

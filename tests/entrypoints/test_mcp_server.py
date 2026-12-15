@@ -3026,3 +3026,44 @@ async def test_search_status_lists_the_warnings_of_each_source() -> None:
         await _call(client, "create_review", **PROTOCOL)
         searched = await _call(client, "search_sources", review_id="r1")
     assert searched["warnings"] == {"pubmed": ["PubMed ignored x"]}
+
+
+def test_reviews_folder_can_be_set_for_a_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", "/data/home")
+    monkeypatch.setenv("LITPILOT_REVIEWS_DIR", "/work/project/.litpilot")
+    assert mcp_server.reviews_folder() == Path("/work/project/.litpilot")
+    monkeypatch.setenv("LITPILOT_REVIEWS_DIR", "~/project/.litpilot")
+    assert mcp_server.reviews_folder() == Path.home() / "project" / ".litpilot"
+    monkeypatch.setenv("LITPILOT_REVIEWS_DIR", "")  # empty: the default
+    assert mcp_server.reviews_folder() == Path("/data/home/litpilot/reviews")
+
+
+def test_a_relative_reviews_folder_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LITPILOT_REVIEWS_DIR", ".litpilot")
+    with pytest.raises(
+        ValueError, match=r"^LITPILOT_REVIEWS_DIR must be an absolute path, not '\.litpilot'$"
+    ):
+        mcp_server.reviews_folder()
+
+
+@pytest.mark.anyio
+async def test_the_output_folder_may_sit_next_to_a_project_reviews_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    (project / ".litpilot" / "exports").mkdir(parents=True)
+    (project / "screening").mkdir()
+    monkeypatch.setenv("LITPILOT_REVIEWS_DIR", str(project / ".litpilot"))
+    async with Client(_output_server(tmp_path)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        inside = await _error(
+            client,
+            "set_output_folder",
+            review_id="r1",
+            folder=str(project / ".litpilot" / "exports"),
+        )
+        beside = await _call(
+            client, "set_output_folder", review_id="r1", folder=str(project / "screening")
+        )
+    assert inside.endswith("is inside litpilot's own data folder: choose another folder")
+    assert beside["output_folder"]["path"] == str(project / "screening")
