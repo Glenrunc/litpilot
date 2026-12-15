@@ -21,8 +21,11 @@ Hooks enforce this automatically: ruff runs after each edit, and ruff + pyright 
 import-linter + the test-quality checker + pytest run before you finish a turn. Fix what
 they report. Never silence a rule (`noqa`, `type: ignore`, per-file ignores, config
 change): redesign the code instead (e.g. split a function that has too many arguments).
-The one accepted exception is `S311` in `domain/screening.py` (seeded, reproducible
-sampling, not cryptography).
+The accepted exceptions, and the only ones:
+- `S311` in `domain/screening.py`: seeded, reproducible sampling, not cryptography.
+- `S101` in `tests/`: `assert` is how pytest checks a result.
+- `S603` and `S607` in `.claude/hooks/`: the hooks run trusted local executables
+  (`uv`, `git`) through `subprocess`.
 
 ## Layout
 
