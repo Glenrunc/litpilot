@@ -12,7 +12,7 @@ from litpilot.domain.prisma import flow_svg, to_markdown
 from litpilot.entrypoints.mcp_tools.common import (
     ToolContext,
     absolute_path,
-    reviews_folder,
+    data_folder,
     write_file,
 )
 from litpilot.entrypoints.mcp_views import output_summary
@@ -81,7 +81,7 @@ class OutputTools:
             raise ToolError(f"No folder at {path}")
         if not os.access(path, os.W_OK):
             raise ToolError(f"{path} is not writable")
-        data = reviews_folder().parent.resolve()
+        data = data_folder().resolve()
         if path.resolve().is_relative_to(data):
             raise ToolError(f"{path} is inside litpilot's own data folder: choose another folder")
         review.output_folder = OutputFolder(str(path))
