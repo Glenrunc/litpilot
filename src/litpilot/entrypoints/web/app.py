@@ -67,7 +67,8 @@ SOURCE_LABELS = {
 SHOWN_RECORDS = 100
 
 templates = Jinja2Templates(directory=HERE / "templates")
-templates.env.globals |= {
+# Given to every template (and the templates they include) by _render.
+TEMPLATE_CONSTANTS: dict[str, object] = {
     "DATABASE_LABELS": DATABASE_LABELS,
     "SOURCE_LABELS": SOURCE_LABELS,
     "IMPORT_SOURCES": IMPORT_SOURCES,
@@ -118,7 +119,9 @@ def _text_fields(form: FormData) -> dict[str, str]:
 
 
 def _render(request: Request, name: str, status_code: int = 200, **context: object) -> HTMLResponse:
-    return templates.TemplateResponse(request, name, context, status_code=status_code)
+    return templates.TemplateResponse(
+        request, name, {**TEMPLATE_CONSTANTS, **context}, status_code=status_code
+    )
 
 
 def _render_review(request: Request, review: Review, error: str | None = None) -> HTMLResponse:
@@ -140,8 +143,13 @@ def _render_review(request: Request, review: Review, error: str | None = None) -
 
 
 def _render_chase(request: Request, review: Review, error: str | None = None) -> HTMLResponse:
-    context = {"review": review, "candidates": review.chase_candidates(), "chase_error": error}
-    return _render(request, "_chase_status.html", **context)
+    return _render(
+        request,
+        "_chase_status.html",
+        review=review,
+        candidates=review.chase_candidates(),
+        chase_error=error,
+    )
 
 
 def _render_status(request: Request, review: Review) -> HTMLResponse:
@@ -235,8 +243,9 @@ async def suggest_terms(request: Request, concept: int) -> HTMLResponse:
             views = _suggestion_views(suggestions, free_text, mesh)
         except SourceError as exc:
             error = str(exc)
-    context = {"concept": concept, "text": text, "views": views, "error": error}
-    return _render(request, "_suggestions.html", **context)
+    return _render(
+        request, "_suggestions.html", concept=concept, text=text, views=views, error=error
+    )
 
 
 @router.post("/reviews", response_model=None)

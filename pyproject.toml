@@ -86,6 +86,7 @@ max-public-methods = 10
 include = ["src", "tests", "tools"]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
+strict = ["src"]
 venvPath = "."
 venv = ".venv"
 

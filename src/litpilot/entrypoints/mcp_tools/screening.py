@@ -82,7 +82,7 @@ class ScreeningTools:
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
         shown = todo[: max(1, min(size, 100))]
-        records = []
+        records: list[dict[str, Any]] = []
         for merged in shown:
             entry = screening_record(merged)
             if reviewer == "resolver":

@@ -35,8 +35,10 @@ MIN_TITLE_LENGTH = 30
 _NOTICE_WORDS = frozenset(
     {"erratum", "correction", "corrigendum", "retraction", "retracted", "comment", "reply"}
 )
-_FILLABLE = ("authors", "year", "journal", "volume", "issue", "pages", "doi", "pmid")
-_FILLABLE += ("abstract", "keywords")
+_FILLABLE = (
+    *("authors", "year", "journal", "volume", "issue", "pages", "doi", "pmid"),
+    *("abstract", "keywords"),
+)
 PREPRINT_DOI_PREFIXES = ("10.48550/arxiv.", "10.5281/zenodo.")
 
 
@@ -90,8 +92,8 @@ class _Groups:
         self._records = records
         self._parent = list(range(len(records)))
         self._members = [[i] for i in range(len(records))]
-        self._dois = [{r.doi} if r.doi else set() for r in records]
-        self._pmids = [{r.pmid} if r.pmid else set() for r in records]
+        self._dois: list[set[str]] = [{r.doi} if r.doi else set() for r in records]
+        self._pmids: list[set[str]] = [{r.pmid} if r.pmid else set() for r in records]
         self.reasons: list[set[str]] = [set() for _ in records]
 
     def find(self, i: int) -> int:
