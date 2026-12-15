@@ -6,6 +6,7 @@ from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
+from litpilot.services.outside_screening import IncludedFile, import_included
 from litpilot.services.review import (
     JudgeAnswer,
     OutsideScreening,
@@ -14,19 +15,17 @@ from litpilot.services.review import (
     SourceSearch,
 )
 from litpilot.services.screening import (
-    IncludedFile,
-    PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
     draw_audit,
     exclusion_reasons,
-    import_included,
     included,
     pending,
     record_decisions,
     screening_status,
 )
+from litpilot.services.screening_pass import PassRunner
 
 NOON = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 TA, FT = Stage.TITLE_ABSTRACT, Stage.FULL_TEXT

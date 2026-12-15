@@ -26,7 +26,6 @@ from litpilot.services.review import (
 )
 from litpilot.services.screening import (
     MergedAway,
-    PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
@@ -44,6 +43,7 @@ from litpilot.services.screening import (
     stage_records,
     version_links,
 )
+from litpilot.services.screening_pass import PassRunner
 
 PROTOCOL = Protocol(
     title="t",
