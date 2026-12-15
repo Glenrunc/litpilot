@@ -28,46 +28,63 @@ Run it with `uv run python tools/recall_benchmark.py` (`--count-only` for hit co
 `--budget` for the remaining OpenAlex budget). Results are written to `results/`, one
 review at a time, so an interrupted run resumes where it stopped.
 
-## Results (1 December 2026)
+## Results (15 December 2026)
 
-> **These figures predate the Europe PMC change of 10 December 2026.** Truncated phrases
-> are now searched wide and checked locally against each record's title and abstract
-> (see the main README). The full benchmark has to be rerun with the current code before
-> these figures are updated.
-
-Full table: [`results/2026-12-01.md`](results/2026-12-01.md) (raw data in the `.json`).
-16 reviews, 496 included studies with a PubMed record. CD012069 was measured on
-30 November with the same protocol and measurement code.
+Full table: [`results/2026-12-15.md`](results/2026-12-15.md) (raw data in the `.json`).
+16 reviews, 496 included studies with a PubMed record, the same 16 as on 1 December
+(CD009069 and CD010038, over 30,000 OpenAlex records each, are still left out). Europe
+PMC failed with a transient HTTP 503 on CD012069; its other sources were measured.
 
 | | Recall, all included studies | Mean recall per review | Records to screen |
 |---|---:|---:|---:|
-| PubMed only | 95% (470/496) | 96% | 59,412 |
-| PubMed + Europe PMC + OpenAlex | 95% (472/496) | 96% | 124,977 |
-| + citation searching | 97% (482/496) | 98% | + 22,882 |
+| PubMed only | 95% (470/496) | 95% | 59,547 |
+| PubMed + Europe PMC + OpenAlex | 95% (471/496) | 95% | 118,444 |
+| + citation searching | 97% (483/496) | 98% | + 22,841 |
 
 What this shows:
 
 - **A quick protocol written from the title finds about 95% of the studies Cochrane
-  included.** 13 of 16 reviews reach at least 95%, 9 reach 100%.
+  included.** 12 of 16 reviews reach at least 95%, 9 reach 100%.
 - **The one clear failure is the protocol, not the code:** for blue-light filtering
-  intraocular lenses (CD011977, 70%), the 8 studies still missed never mention blue light
+  intraocular lenses (CD011977, 70%), the studies still missed never mention blue light
   in their title or abstract. They compare intraocular lens models, and are included
   because one arm used a blue-light filtering lens, named only by product: AcrySof
   Natural (SN60AT) or AcrySof IQ (SN60WF). Only a searcher who knows these product names
   finds them, a case for domain synonym help and for an expert check of the protocol.
-- **Europe PMC and OpenAlex give identical recall on almost every review**, because both
-  are searched with the same free-text logic; PubMed does better where MeSH headings
-  catch studies the free text misses (CD011768: 100% versus 80%). On this gold standard,
-  which only contains PubMed-indexed studies, the two extra sources add almost nothing;
-  their value for studies outside PubMed is not measured here.
+- **PubMed does better than Europe PMC and OpenAlex** where MeSH headings catch studies
+  the free text misses (CD011768: 100% versus 80% and 84%). On this gold standard, which
+  only contains PubMed-indexed studies, the two extra sources add one study; their value
+  for studies outside PubMed is not measured here.
 - **Volume is the cost.** The Cochrane experts' MEDLINE strategies returned 28,730
   candidate records for these reviews (and found 100% of the gold standard, by
-  construction). The quick PubMed protocols return 59,412 (2.1 times more) for 95%
-  recall; adding Europe PMC and OpenAlex brings 124,977 unique records (4.3 times).
+  construction). The quick PubMed protocols return 59,547 (2.1 times more) for 95%
+  recall; adding Europe PMC and OpenAlex brings 118,444 unique records (4.1 times).
   The protocols use no study-design filter.
-- **Citation searching adds 2 points of recall (10 studies) for 22,882 more records**,
-  about 2,300 records per study found. It needs prioritisation (for example ranking
+- **Citation searching adds 2 points of recall (12 studies) for 22,841 more records**,
+  about 1,900 records per study found. It needs prioritisation (for example ranking
   records cited by several included studies first) before it is worth the screening.
+
+### Compared with 1 December
+
+[`results/2026-12-01.md`](results/2026-12-01.md) was measured before two changes:
+Europe PMC now searches a truncated phrase wide and keeps only the records whose title or
+abstract has the phrase as written, and a DOI given as a resolver prefix alone no longer
+stops an OpenAlex search.
+
+- **6,533 fewer records to screen** (118,444 instead of 124,977), mostly from Europe PMC,
+  which returns 38,542 records instead of 44,048.
+- **Recall is unchanged overall (471 instead of 472 studies, search only; 483 with
+  citations) but lower on two reviews:** CD007867 89% to 78% and CD010753 95% to 90%
+  (and 100% to 95% with citations).
+  - Europe PMC loses a study on CD006468, CD007867 and CD010753, presumably studies that
+    do not write a truncated phrase of the protocol ("trophic feed*", "sleep disorder*")
+    as written: the expected cost of the phrase check.
+  - OpenAlex loses a study on CD007867 and CD010753 and finds more on CD004414,
+    CD011768 and CD012069. The lost records were updated by OpenAlex on 11 and
+    13 December, and the code of 1 December and the current code turn the same OpenAlex
+    results into the same records (checked on CD007867). So the OpenAlex changes come
+    from its data, not from litpilot; this is inferred, since the records as they were
+    on 1 December are not available.
 
 ## Limitations
 
