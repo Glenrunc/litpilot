@@ -346,12 +346,12 @@ def test_preprint_cannot_bridge_two_different_published_dois() -> None:
 
 
 def test_preprint_published_two_years_later_is_left_for_screening() -> None:
-    later = {**PUBLISHED, "year": 2025}
+    later: dict[str, Any] = {**PUBLISHED, "year": 2025}
     assert _groups([_rec("a1", **PREPRINT), _rec("p1", **later)]) == [("db:a1",), ("db:p1",)]
 
 
 def test_preprint_still_needs_a_matching_first_author() -> None:
-    other_author = {**PUBLISHED, "authors": ("Kowalczyk, Zofia",)}
+    other_author: dict[str, Any] = {**PUBLISHED, "authors": ("Kowalczyk, Zofia",)}
     assert _groups([_rec("a1", **PREPRINT), _rec("p1", **other_author)]) == [
         ("db:a1",),
         ("db:p1",),
@@ -362,7 +362,7 @@ def test_zenodo_deposit_is_not_a_published_version_of_an_arxiv_preprint() -> Non
     # Real case (December 2026): Semantic Scholar returned the AIRA preprint's title with
     # a Zenodo DOI and the abstract of another work. Merged as "published version", that
     # record overwrote the correct arXiv DOI and abstract.
-    zenodo = {
+    zenodo: dict[str, Any] = {
         **PREPRINT,
         "doi": "10.5281/zenodo.20249103",
         "journal": None,

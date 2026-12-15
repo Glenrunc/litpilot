@@ -190,7 +190,7 @@ class Protocol:
     def from_dict(cls, data: dict[str, Any]) -> "Protocol":
         """Build a protocol from `to_dict` output; raise ProtocolError on bad input."""
         try:
-            limits_data = data.get("limits") or {}
+            limits_data: dict[str, Any] = data.get("limits") or {}
             return cls(
                 title=data["title"],
                 framework=Framework(data["framework"]),

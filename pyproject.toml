@@ -85,7 +85,7 @@ max-public-methods = 10
 [tool.pyright]
 include = ["src", "tests", "tools"]
 pythonVersion = "3.13"
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 venvPath = "."
 venv = ".venv"
 

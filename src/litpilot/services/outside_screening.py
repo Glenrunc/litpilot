@@ -69,7 +69,7 @@ def import_included(
             f"{len(unknown)} records of the file are not in the review: {named}{more}. "
             "Import them with import_export and deduplicate first, or remove them from the file"
         )
-    chosen = set().union(*matches)
+    chosen = set[str]().union(*matches)
     keys = tuple(_key(m) for m in pool if _key(m) in chosen)
     outside = OutsideScreening(file.tool, file.filename, keys, now())
     review.outside_screening[stage] = outside

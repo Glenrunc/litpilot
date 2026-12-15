@@ -113,7 +113,7 @@ class OutputTools:
         review = self.context.review(review_id)
         report = build_report(review, self.context.now().date(), __version__)
         markdown = to_markdown(report)
-        written = []
+        written: list[str] = []
         if markdown_path:
             written.append(write_file(markdown_path, markdown, overwrite))
         if svg_path:

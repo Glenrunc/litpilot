@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from litpilot.adapters.http import Throttle, get
+from litpilot.domain.json_values import string, strings
 from litpilot.domain.mesh import MeshSuggestion, mesh_query_text
 from litpilot.domain.record import clean
 
@@ -50,12 +51,12 @@ class MeshClient:
         return self._get("esummary.fcgi", {"id": ",".join(ids)})["result"]
 
 
-def _suggestion(summary: dict[str, Any]) -> MeshSuggestion:
-    terms = [t for term in summary.get("ds_meshterms") or [] if (t := clean(term))]
+def _suggestion(summary: dict[str, object]) -> MeshSuggestion:
+    terms = [t for term in strings(summary.get("ds_meshterms")) if (t := clean(term))]
     return MeshSuggestion(
         heading=terms[0],
-        ui=summary.get("ds_meshui") or "",
-        scope_note=clean(summary.get("ds_scopenote")),
+        ui=string(summary.get("ds_meshui")) or "",
+        scope_note=clean(string(summary.get("ds_scopenote"))),
         entry_terms=tuple(terms[1:]),
     )
 

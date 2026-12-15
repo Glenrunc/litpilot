@@ -8,7 +8,7 @@ def make_pdf(pages: list[list[str]]) -> bytes:
         b"",  # pages object, filled below
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
-    kids = []
+    kids: list[int] = []
     for lines in pages:
         text = "".join(
             f"BT /F1 12 Tf 72 {720 - 16 * i} Td ({line}) Tj ET\n" for i, line in enumerate(lines)
@@ -23,7 +23,7 @@ def make_pdf(pages: list[list[str]]) -> bytes:
     refs = " ".join(f"{k} 0 R" for k in kids).encode()
     objects[1] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (refs, len(kids))
     out = bytearray(b"%PDF-1.4\n")
-    offsets = []
+    offsets: list[int] = []
     for number, body in enumerate(objects, 1):
         offsets.append(len(out))
         out += b"%d 0 obj\n%s\nendobj\n" % (number, body)

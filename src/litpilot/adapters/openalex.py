@@ -6,13 +6,14 @@ searches with more than one page of results are refused rather than truncated.
 
 import re
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from typing import cast
 
 import httpx
 
 from litpilot.adapters.http import Throttle, get
 from litpilot.domain.api_queries import OpenAlexQuery
 from litpilot.domain.chasing import BACKWARD, FORWARD, SEED, ChaseResult, Seeds
+from litpilot.domain.json_values import at, integer, items, objects, string, strings
 from litpilot.domain.record import Record, join_pages, normalise_doi, normalise_pmid
 from litpilot.domain.sources import SourceError, SourceResult, TooManyResultsError
 
@@ -33,28 +34,41 @@ def abstract_from_index(index: dict[str, list[int]] | None) -> str | None:
     return " ".join(positions[pos] for pos in sorted(positions))
 
 
-def _record(work: dict[str, Any], source: str = "openalex") -> Record:
-    biblio = work.get("biblio") or {}
-    location = work.get("primary_location") or {}
-    pmid_url = (work.get("ids") or {}).get("pmid") or ""
+def _inverted_index(value: object) -> dict[str, list[int]] | None:
+    """OpenAlex's abstract index, keeping only words whose positions are integers."""
+    if not isinstance(value, dict):
+        return None
+    index = cast(dict[str, object], value)
+    return {
+        word: [n for p in items(places) if (n := integer(p)) is not None]
+        for word, places in index.items()
+    }
+
+
+def _record(work: dict[str, object], source: str = "openalex") -> Record:
+    pmid_url = string(at(work, "ids", "pmid")) or ""
     return Record(
         source=source,
         source_id=_work_id(work),
-        title=work.get("display_name") or "",
+        title=string(work.get("display_name")) or "",
         authors=tuple(
-            a["author"]["display_name"]
-            for a in work.get("authorships") or []
-            if (a.get("author") or {}).get("display_name")
+            name
+            for a in objects(work.get("authorships"))
+            if (name := string(at(a, "author", "display_name")))
         ),
-        year=work.get("publication_year"),
-        journal=(location.get("source") or {}).get("display_name"),
-        volume=biblio.get("volume"),
-        issue=biblio.get("issue"),
-        pages=join_pages(biblio.get("first_page"), biblio.get("last_page")),
-        doi=normalise_doi(work.get("doi")),
+        year=integer(work.get("publication_year")),
+        journal=string(at(work, "primary_location", "source", "display_name")),
+        volume=string(at(work, "biblio", "volume")),
+        issue=string(at(work, "biblio", "issue")),
+        pages=join_pages(
+            string(at(work, "biblio", "first_page")), string(at(work, "biblio", "last_page"))
+        ),
+        doi=normalise_doi(string(work.get("doi"))),
         pmid=normalise_pmid(pmid_url.rsplit("/", 1)[-1]),
-        abstract=abstract_from_index(work.get("abstract_inverted_index")),
-        keywords=tuple(k["display_name"] for k in work.get("keywords") or []),
+        abstract=abstract_from_index(_inverted_index(work.get("abstract_inverted_index"))),
+        keywords=tuple(
+            k for kw in objects(work.get("keywords")) if (k := string(kw.get("display_name")))
+        ),
     )
 
 
@@ -64,14 +78,14 @@ def _fetch(
     throttle: Throttle,
     api_key: str | None,
     max_records: int,
-) -> tuple[int, list[dict[str, Any]]]:
+) -> tuple[int, list[dict[str, object]]]:
     """Follow the cursor through every page; return (reported total, works)."""
     params = {**params, "per_page": str(PER_PAGE), "cursor": "*"}
     if api_key:
         # In a header, never in the URL, so the key cannot end up in request logs. The
         # client must therefore be dedicated to OpenAlex (one is created per search).
         client.headers["Authorization"] = f"Bearer {api_key}"
-    works: list[dict[str, Any]] = []
+    works: list[dict[str, object]] = []
     total = 0
     while True:
         data = get(client, URL, params, throttle, "openalex").json()
@@ -84,9 +98,10 @@ def _fetch(
                     f"openalex: {total} results need a free API key to page past the first "
                     f"{PER_PAGE}; set OPENALEX_API_KEY"
                 )
-        works += data["results"]
-        cursor = data["meta"].get("next_cursor")
-        if not cursor or not data["results"]:
+        results = objects(at(data, "results"))
+        works += results
+        cursor = string(at(data, "meta", "next_cursor"))
+        if not cursor or not results:
             break
         params["cursor"] = cursor
     return total, works
@@ -167,8 +182,8 @@ FILTER_BATCH = 100  # OpenAlex accepts up to 100 OR'd values in one filter
 _FILTER_UNSAFE = re.compile(r"[,|]")  # would be read as filter / OR separators
 
 
-def _work_id(work: dict[str, Any]) -> str:
-    return work["id"].rsplit("/", 1)[-1]
+def _work_id(work: dict[str, object]) -> str:
+    return str(work["id"]).rsplit("/", 1)[-1]
 
 
 def _batches(values: Sequence[str]) -> Iterator[Sequence[str]]:
@@ -187,9 +202,9 @@ class _Chaser:
 
     def works(
         self, field: str, values: Sequence[str], select: str = SELECT
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, object]]:
         """Works matching any value, de-duplicated by OpenAlex ID, in first-seen order."""
-        found: dict[str, dict[str, Any]] = {}
+        found: dict[str, dict[str, object]] = {}
         for batch in _batches(values):
             params = {"filter": f"{field}:{'|'.join(batch)}", "select": select}
             budget = self.max_records - len(found)
@@ -233,7 +248,7 @@ def chase_openalex(
         dict.fromkeys(
             ref.rsplit("/", 1)[-1]
             for work in by_id.values()
-            for ref in work.get("referenced_works") or []
+            for ref in strings(work.get("referenced_works"))
             if ref.rsplit("/", 1)[-1] not in by_id
         )
     )

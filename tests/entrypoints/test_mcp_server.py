@@ -107,6 +107,10 @@ def _chaser(seeds: Seeds) -> ChaseResult:
     return ChaseResult((seed,), seeds.unrecognised, (), forward, ("chase note",))
 
 
+def _no_run(self: MCPServer, transport: str = "stdio", **_: object) -> None:
+    """Stands in for MCPServer.run: main() must not start a real stdio server."""
+
+
 def _run_now(job: Callable[[], None]) -> None:
     job()
 
@@ -447,9 +451,11 @@ async def test_check_known_studies() -> None:
 
 def test_main_loads_env_and_runs_stdio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[str] = []
-    monkeypatch.setattr(
-        MCPServer, "run", lambda self, transport="stdio", **_: runs.append(transport)
-    )
+
+    def run(self: MCPServer, transport: str = "stdio", **_: object) -> None:
+        runs.append(transport)
+
+    monkeypatch.setattr(MCPServer, "run", run)
     monkeypatch.delenv("LITPILOT_MCP_TEST", raising=False)
     env = tmp_path / ".env"
     env.write_text("LITPILOT_MCP_TEST=loaded\n")
@@ -462,7 +468,7 @@ def test_main_keeps_http_request_logs_quiet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # httpx logs full URLs at INFO, and NCBI only accepts its API key in the URL.
-    monkeypatch.setattr(MCPServer, "run", lambda self, transport="stdio", **_: None)
+    monkeypatch.setattr(MCPServer, "run", _no_run)
     logging.getLogger("httpx").setLevel(logging.NOTSET)
     mcp_server.main(tmp_path / "absent.env")
     assert logging.getLogger("httpx").level == logging.WARNING
@@ -639,7 +645,11 @@ async def test_main_wires_a_working_store_and_the_production_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     servers: list[MCPServer] = []
-    monkeypatch.setattr(MCPServer, "run", lambda self, transport="stdio", **_: servers.append(self))
+
+    def run(self: MCPServer, transport: str = "stdio", **_: object) -> None:
+        servers.append(self)
+
+    monkeypatch.setattr(MCPServer, "run", run)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     mcp_server.main(tmp_path / "absent.env")
     async with Client(servers[0]) as client:
@@ -659,7 +669,7 @@ async def test_main_wires_a_working_store_and_the_production_sources(
 def test_main_keeps_existing_environment_over_env_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(MCPServer, "run", lambda self, transport="stdio", **_: None)
+    monkeypatch.setattr(MCPServer, "run", _no_run)
     monkeypatch.setenv("LITPILOT_MCP_TEST", "from-environment")
     env = tmp_path / ".env"
     env.write_text("LITPILOT_MCP_TEST=from-file\n")
@@ -717,7 +727,11 @@ async def test_main_uses_the_production_chaser(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     servers: list[MCPServer] = []
-    monkeypatch.setattr(MCPServer, "run", lambda self, transport="stdio", **_: servers.append(self))
+
+    def run(self: MCPServer, transport: str = "stdio", **_: object) -> None:
+        servers.append(self)
+
+    monkeypatch.setattr(MCPServer, "run", run)
     real = mcp_server.production_sources()
     monkeypatch.setattr(
         mcp_server, "production_sources", lambda: Sources(real.searchers, _chaser, real.suggester)
@@ -1786,7 +1800,7 @@ class _ChartingJudge(_Judge):
         if "correct" not in schema["properties"]["sample"]["properties"]:
             outcome = {"values": ["HbA1c"], "quote": "interval training lowered HbA1c"}
             return _Answer({"sample": sample, "outcome": outcome}, self.model, 0.5)
-        ok = {"correct": True, "values": [], "quote": "", "note": ""}
+        ok: dict[str, object] = {"correct": True, "values": [], "quote": "", "note": ""}
         fixed = {
             "correct": False,
             "values": ["HbA1c fell by 0.6%"],
@@ -2905,3 +2919,97 @@ async def test_create_review_shows_how_europe_pmc_searches_a_truncated_phrase() 
             "title or abstract has the words in this order (any ending where '*' is)"
         ],
     }
+
+
+def test_every_step_that_changes_the_review_names_itself_in_the_output_folder(
+    tmp_path: Path,
+) -> None:
+    out, pdfs = tmp_path / "out", tmp_path / "pdfs"
+    out.mkdir()
+    pdfs.mkdir()
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources(
+        {"pubmed": _pubmed},
+        _chaser,
+        _suggest,
+        author_searcher=_author_search,
+        finder=_Finder(),
+    )
+    tools = mcp_server.Tools.build(ToolContext(store, sources, now=lambda: NOON, submit=_run_now))
+
+    def step() -> str | None:
+        review = store.get("r1")
+        assert review is not None
+        assert review.output_folder is not None
+        return review.output_folder.step
+
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    tools.output.set_output_folder("r1", str(out))
+    tools.search.search_sources("r1")
+    steps: list[str | None] = []
+    export = tmp_path / "embase.ris"
+    export.write_text("TY  - JOUR\nTI  - An imported study title, long enough\nER  - \n")
+    tools.search.import_export("r1", str(export), "embase")
+    steps.append(step())
+    tools.search.search_authors("r1", ["0000-0002-1825-0097"])
+    steps.append(step())
+    tools.citations.chase_citations("r1", identifiers=["10.1/a"])
+    steps.append(step())
+    tools.citations.drop_last_citation_round("r1")
+    steps.append(step())
+    for reviewer in ("first", "second"):
+        batch = tools.screening.screening_batch("r1", reviewer, size=100)["records"]
+        decisions: list[ScreeningInput] = [
+            {"record_id": r["record_id"], "decision": "include", "reason": "Fits"} for r in batch
+        ]
+        tools.screening.record_screening("r1", reviewer, decisions)
+    tools.citations.chase_next_round("r1", from_stage="title_abstract")
+    steps.append(step())
+    tools.screening.screening_audit("r1", size=1)
+    steps.append(step())
+    tools.extraction.set_extraction_form("r1", FORM)
+    steps.append(step())
+    tools.full_text.add_full_text_folder("r1", str(pdfs))
+    steps.append(step())
+    (pdfs / "a.pdf").write_bytes(make_pdf([["Supervised interval training lowered HbA1c"]]))
+    tools.full_text.add_full_text("r1", "pubmed:1", str(pdfs / "a.pdf"))
+    steps.append(step())
+    included = tmp_path / "included.ris"
+    included.write_text(f"TY  - JOUR\nTI  - {TITLE}\nDO  - 10.1/a\nER  - \n")
+    tools.screening.import_included("r1", str(included), "Rayyan", stage="full_text")
+    steps.append(step())
+    assert steps == [
+        "import_export",
+        "search_authors",
+        "chase_citations",
+        "drop_last_citation_round",
+        "chase_next_round",
+        "screening_audit",
+        "set_extraction_form",
+        "add_full_text_folder",
+        "add_full_text",
+        "import_included",
+    ]
+
+
+def test_direct_retrieval_does_not_retry_by_default() -> None:
+    finder = _FlakyFinder()
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, finder=finder)
+    tools = mcp_server.Tools.build(ToolContext(store, sources, now=lambda: NOON, submit=_run_now))
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    tools.search.search_sources("r1")
+    for reviewer in ("first", "second"):
+        decision: ScreeningInput = {
+            "record_id": "pubmed:1",
+            "decision": "include",
+            "reason": "Fits",
+        }
+        tools.screening.record_screening("r1", reviewer, [decision])
+    tools.full_text.retrieve_full_texts("r1")
+    again = tools.full_text.retrieve_full_texts("r1")
+    assert (again["retried"], finder.asked) == ([], ["pubmed:1"])

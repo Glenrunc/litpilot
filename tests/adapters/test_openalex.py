@@ -107,7 +107,7 @@ def test_maps_real_work_to_record() -> None:
 
 
 def test_sparse_work_maps_missing_fields_to_none() -> None:
-    work = {"id": "https://openalex.org/W1", "authorships": [{"author": {}}, {}]}
+    work: dict[str, Any] = {"id": "https://openalex.org/W1", "authorships": [{"author": {}}, {}]}
     client, _ = _serve(_page(1, [work], None))
     [record] = search_openalex(QUERY, client, _throttle()).records
     assert record == Record(source="openalex", source_id="W1", title="")

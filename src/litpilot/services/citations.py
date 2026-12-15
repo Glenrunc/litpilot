@@ -96,7 +96,7 @@ def chase_seeds(
         )
     left_out = set(exclude)
     kept = [m for m in chosen if not left_out & set(m.members)]
-    chased = _already_chased(review, kept) if new_only else set()
+    chased = _already_chased(review, kept) if new_only else set[str]()
     seeds = seeds_from_records(m.record for m in kept if _record_id(m) not in chased)
     return ChaseSeeds(seeds, tuple(_record_id(m) for m in kept if _record_id(m) in chased))
 
