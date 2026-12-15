@@ -53,8 +53,11 @@ jobs:
           ./gitleaks git . --redact --no-banner
 
   mutation:
-    # Slow: weekly or on demand (Actions tab > CI > Run workflow), not on every push.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # About 10 minutes: on pull requests, weekly and on demand (Actions tab > CI > Run
+    # workflow), not on pushes to master (the pull request already ran it). Surviving
+    # mutants do not fail the job, since some are equivalent: they are listed in the
+    # job summary for the review.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -66,4 +69,11 @@ jobs:
         run: uv run mutmut run --max-children 4
       - name: Results
         if: always()
-        run: uv run mutmut results
+        run: |
+          uv run mutmut results | tee mutmut-results.txt
+          {
+            echo "## Surviving mutants ($(grep -c ': survived' mutmut-results.txt || true))"
+            echo '```'
+            cat mutmut-results.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
