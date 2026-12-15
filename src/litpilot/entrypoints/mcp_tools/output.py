@@ -68,9 +68,14 @@ class OutputTools:
         files, rewritten under fixed names at the end of every step that changes the
         review: STATUS.md (the review's figures), search.csv, citations.csv,
         included_title_abstract.csv, included_full_text.csv, extraction.csv (once a
-        charting form exists), prisma.md and prisma_flow.svg. The files are written at
-        once; other files in the folder are never touched, and git is never run. A
-        failed refresh never fails the step: screening_status shows it (output_folder)."""
+        charting form exists), prisma.md, prisma_flow.svg, and the full text of each
+        study included on full text as fulltext/<record id>.txt (':' and other
+        characters unsafe in a file name become '_'). MANIFEST.json gives the folder's
+        format_version, each CSV's columns and which file holds which record's text.
+        The files are written at once; litpilot removes the texts it no longer lists from
+        fulltext/, never touches other files, and never runs git. Full texts are
+        copyrighted: keep the folder out of any public repository. A failed refresh
+        never fails the step: screening_status shows it (output_folder)."""
         review = self.context.review(review_id)
         if folder is None:
             review.output_folder = None

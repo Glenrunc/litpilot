@@ -13,7 +13,7 @@ from litpilot import __version__
 from litpilot.adapters.output_folder import AtomicFolderWriter
 from litpilot.adapters.review_files import ReviewFileError
 from litpilot.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
-from litpilot.services.output_folder import refresh_output
+from litpilot.services.output_folder import Refresher
 from litpilot.services.review import Clock, Review, ReviewStore, Sources, Submit, utc_now
 
 POLL_SECONDS = 1.0
@@ -55,7 +55,7 @@ class ToolContext:
         has one: a failed refresh is recorded on the review, never raised."""
         self.store.save(review)
         if review.output_folder is not None:
-            refresh_output(review, self.writer, self.now, __version__, step)
+            Refresher(self.writer, self.now, __version__, self.store).refresh(review, step)
             self.store.save(review)
 
     def wait_while(self, busy: Callable[[], bool], wait_seconds: int) -> None:

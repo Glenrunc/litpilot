@@ -104,3 +104,12 @@ def first_page(pages: str | None) -> str | None:
     if digits is None:
         return None
     return digits.group(1).lstrip("0") or "0"
+
+
+_UNSAFE_IN_FILE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+def text_file_name(key: str) -> str:
+    """The file name of a record's full text: its key with every character other than
+    letters, digits, '_', '.' and '-' replaced by '_', plus ".txt"."""
+    return f"{_UNSAFE_IN_FILE_NAME.sub('_', key)}.txt"

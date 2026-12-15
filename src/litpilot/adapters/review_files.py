@@ -19,7 +19,7 @@ from typing import Any
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
 from litpilot.domain.protocol import Protocol, ProtocolError
-from litpilot.domain.record import Record, normalise_doi
+from litpilot.domain.record import Record, normalise_doi, text_file_name
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
@@ -40,7 +40,6 @@ REVIEW_FILE = "review.json"
 PROTOCOL_FILE = "protocol.json"
 INTERRUPTED = "interrupted: the server stopped before this search finished; search again"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
-_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")  # in a record key used as a file name
 FULL_TEXT_FOLDER = "fulltext"
 
 
@@ -399,7 +398,7 @@ class ReviewFiles:
             raise ReviewFileError(f"{path} is not a readable review") from exc
 
     def _text_path(self, review_id: str, key: str) -> Path:
-        return self._folder(review_id) / FULL_TEXT_FOLDER / f"{_UNSAFE.sub('_', key)}.txt"
+        return self._folder(review_id) / FULL_TEXT_FOLDER / text_file_name(key)
 
     def save_text(self, review_id: str, key: str, text: str) -> None:
         """Store a record's extracted full text next to the review."""

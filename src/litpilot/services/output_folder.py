@@ -7,7 +7,11 @@ with the review's figures. A refresh that fails is recorded on the review and ne
 fails the step that triggered it.
 """
 
+import csv
+import io
+import json
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol as Port
@@ -15,6 +19,7 @@ from typing import Protocol as Port
 from litpilot.domain.export import to_csv
 from litpilot.domain.extraction import charting_csv
 from litpilot.domain.prisma import flow_svg, to_markdown
+from litpilot.domain.record import text_file_name
 from litpilot.services.citations import (
     RoundFlow,
     citation_records,
@@ -27,6 +32,7 @@ from litpilot.services.review import Review
 from litpilot.services.screening import (
     ScreeningStatus,
     Stage,
+    TextStore,
     included,
     screening_status,
 )
@@ -40,14 +46,22 @@ FILE_NAMES = (
     "included_full_text.csv",
     "prisma.md",
     "prisma_flow.svg",
+    "MANIFEST.json",
 )
 EXTRACTION_FILE = "extraction.csv"
+MANIFEST = "MANIFEST.json"
+FULL_TEXT_FOLDER = "fulltext"  # litpilot's: files it no longer lists are removed
+# The layout of the folder: file names, CSV columns and MANIFEST.json's keys. Raised
+# when a reader of the folder must change: a file or column removed or renamed, or a
+# meaning changed. Adding a file, a column at the end or a manifest key keeps it.
+OUTPUT_FORMAT_VERSION = 1
 
 
 class FolderWriter(Port):
     """Writes named text files into a folder, each atomically (port)."""
 
     def write(self, folder: Path, files: Mapping[str, str]) -> None: ...
+    def prune(self, folder: Path, subfolder: str, keep: set[str]) -> None: ...
 
 
 def citation_export(review: Review) -> tuple[list[str], str]:
@@ -56,8 +70,12 @@ def citation_export(review: Review) -> tuple[list[str], str]:
     return [m.members[0] for m in records], to_csv(records, rounds)
 
 
-def output_files(review: Review, now: datetime, version: str, step: str) -> dict[str, str]:
-    """Every output file's content; a file with nothing to list yet has its header only."""
+def output_files(
+    review: Review, now: datetime, version: str, step: str, texts: TextStore | None = None
+) -> dict[str, str]:
+    """Every output file's content; a file with nothing to list yet has its header only.
+    The full texts of the studies included on full text go to fulltext/ (from texts),
+    and MANIFEST.json describes the whole folder."""
     report = build_report(review, now.date(), version)
     files = {
         "STATUS.md": status_markdown(review, now, version, step),
@@ -70,25 +88,76 @@ def output_files(review: Review, now: datetime, version: str, step: str) -> dict
     }
     if review.extraction_form:
         files[EXTRACTION_FILE] = charting_csv(review.extraction_form, charting_rows(review))
+    written, missing = _full_texts(review, texts)
+    files |= {path: text for path, (_, text) in written.items()}
+    manifest = {
+        "format_version": OUTPUT_FORMAT_VERSION,
+        "litpilot_version": version,
+        "review_id": review.id,
+        "refreshed_at": now.isoformat(),
+        "step": step,
+        "files": {
+            name: {"columns": _columns(text)} if name.endswith(".csv") else {}
+            for name, text in files.items()
+            if not name.startswith(f"{FULL_TEXT_FOLDER}/")
+        },
+        "full_texts": {key: path for path, (key, _) in written.items()},
+        "full_texts_missing": missing,
+    }
+    files[MANIFEST] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     return files
 
 
-def refresh_output(
-    review: Review, writer: FolderWriter, now: Callable[[], datetime], version: str, step: str
-) -> None:
-    """Rewrite the review's output folder, if it has one. A failure (folder gone,
-    permission, disk full) is recorded on the review instead of raised."""
-    output = review.output_folder
-    if output is None:
-        return
-    output.step = step
-    moment = now()
-    try:
-        writer.write(Path(output.path), output_files(review, moment, version, step))
-    except OSError as exc:
-        output.error = str(exc)
-        return
-    output.refreshed_at, output.error = moment, None
+def _columns(csv_text: str) -> list[str]:
+    return next(csv.reader(io.StringIO(csv_text)), list[str]())
+
+
+def _full_texts(
+    review: Review, texts: TextStore | None
+) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """{fulltext/<file>: (record key, text)} for the studies included on full text whose
+    text is stored, and the keys of those whose text is not."""
+    written: dict[str, tuple[str, str]] = {}
+    missing: list[str] = []
+    for merged in included(review, Stage.FULL_TEXT):
+        key = merged.members[0]
+        text = texts.load_text(review.id, key) if texts is not None else None
+        if text is None:
+            missing.append(key)
+        else:
+            written[f"{FULL_TEXT_FOLDER}/{text_file_name(key)}"] = (key, text)
+    return written, missing
+
+
+@dataclass(frozen=True)
+class Refresher:
+    """Rewrites a review's output folder with the server's writer, clock and version."""
+
+    writer: FolderWriter
+    now: Callable[[], datetime]
+    version: str
+    texts: TextStore | None = None  # where the full texts are kept
+
+    def refresh(self, review: Review, step: str) -> None:
+        """Rewrite the review's output folder, if it has one, and remove the full texts
+        it no longer lists. A failure (folder gone, permission, disk full) is recorded
+        on the review instead of raised."""
+        output = review.output_folder
+        if output is None:
+            return
+        output.step = step
+        moment = self.now()
+        folder = Path(output.path)
+        files = output_files(review, moment, self.version, step, self.texts)
+        prefix = f"{FULL_TEXT_FOLDER}/"
+        keep = {name.removeprefix(prefix) for name in files if name.startswith(prefix)}
+        try:
+            self.writer.write(folder, files)
+            self.writer.prune(folder, FULL_TEXT_FOLDER, keep)
+        except OSError as exc:
+            output.error = str(exc)
+            return
+        output.refreshed_at, output.error = moment, None
 
 
 # ------------------------------------------------------------------------ STATUS.md

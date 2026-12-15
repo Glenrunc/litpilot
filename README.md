@@ -135,7 +135,12 @@ full record lists are written to the files you name (absolute paths). Exports ar
 `set_output_folder` instead keeps a folder of your choice up to date: `STATUS.md` (the
 review's figures), the search, citation and included records, the charting table and the
 PRISMA report are rewritten under fixed names after every step that changes the review,
-each atomically, and nothing else in the folder is touched. The server runs on
+each atomically, with the full text of each study included on full text in `fulltext/`
+(copyrighted: keep the folder out of any public repository). `MANIFEST.json` gives the
+folder's format version, each CSV's columns and which file holds which study's text; the
+version only changes when a file or column is removed, renamed or changes meaning.
+litpilot removes the texts it no longer lists from `fulltext/` and touches nothing else
+in the folder. The server runs on
 each user's own computer with their own keys, read from the environment or the project's
 `.env`, and never appear in request URLs or logs (OpenAlex gets its
 key in a header; HTTP request logging is off because NCBI only accepts its key in the URL).

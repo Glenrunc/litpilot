@@ -63,3 +63,31 @@ def test_a_read_only_folder_gives_a_permission_error_and_leaves_nothing(tmp_path
     finally:
         tmp_path.chmod(0o700)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_file_in_a_subfolder_gets_the_subfolder_created(tmp_path: Path) -> None:
+    AtomicFolderWriter().write(tmp_path, {"fulltext/db_1.txt": "Text.", "a.csv": "x\n"})
+    assert (tmp_path / "fulltext" / "db_1.txt").read_text(encoding="utf-8") == "Text."
+    assert sorted(p.name for p in (tmp_path / "fulltext").iterdir()) == ["db_1.txt"]
+
+
+def test_prune_removes_only_the_unlisted_files_of_the_subfolder(tmp_path: Path) -> None:
+    (tmp_path / "fulltext").mkdir()
+    for name in ("keep.txt", "old.txt"):
+        (tmp_path / "fulltext" / name).write_text("x", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("mine", encoding="utf-8")
+    AtomicFolderWriter().prune(tmp_path, "fulltext", {"keep.txt"})
+    assert sorted(p.name for p in (tmp_path / "fulltext").iterdir()) == ["keep.txt"]
+    assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "mine"
+
+
+def test_prune_of_a_missing_subfolder_does_nothing(tmp_path: Path) -> None:
+    AtomicFolderWriter().prune(tmp_path, "fulltext", set())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_second_write_into_an_existing_subfolder_works(tmp_path: Path) -> None:
+    writer = AtomicFolderWriter()
+    writer.write(tmp_path, {"fulltext/a.txt": "A"})
+    writer.write(tmp_path, {"fulltext/b.txt": "B"})
+    assert sorted(p.name for p in (tmp_path / "fulltext").iterdir()) == ["a.txt", "b.txt"]
