@@ -55,14 +55,14 @@ class TopicResult:
     title: str
     included: int
     gold_resolved: int
-    hits: dict[str, int | None] = field(default_factory=dict)
-    errors: dict[str, str] = field(default_factory=dict)
-    recall_by_source: dict[str, float | None] = field(default_factory=dict)
+    hits: dict[str, int | None] = field(default_factory=dict[str, Any])
+    errors: dict[str, str] = field(default_factory=dict[str, Any])
+    recall_by_source: dict[str, float | None] = field(default_factory=dict[str, Any])
     recall_search: float | None = None
     to_screen: int = 0
     recall_with_citations: float | None = None
     citation_new_records: int = 0
-    missing_after_all: list[str] = field(default_factory=list)
+    missing_after_all: list[str] = field(default_factory=list[str])
 
 
 def _ncbi(client: httpx.Client) -> PubMedClient:

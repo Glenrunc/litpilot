@@ -191,7 +191,7 @@ def parse_nbib(text: str, source: str = "pubmed") -> list[Record]:
 
 def parse_wos(text: str, source: str = "wos") -> list[Record]:
     reader = csv.reader(io.StringIO(_strip_bom(text)), delimiter="\t", quoting=csv.QUOTE_NONE)
-    header = [h.strip() for h in next(reader, [])]
+    header = [h.strip() for h in next(reader, ())]
     if "TI" not in header:
         raise ImportFormatError("Web of Science export has no TI (title) column")
     records: list[Record] = []
@@ -373,7 +373,7 @@ def detect_format(text: str) -> str:
         return "nbib"
     if {"PT", "TI"} <= {cell.strip() for cell in first_line.split("\t")}:
         return "wos"
-    columns = {cell.strip() for cell in next(csv.reader([first_line]), [])}
+    columns = {cell.strip() for cell in next(csv.reader([first_line]), ())}
     if {"Title", "EID"} <= columns:
         return "scopus_csv"
     if set(CSV_COLUMNS) - {"record_id"} <= columns:  # exports made before record_id too

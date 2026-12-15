@@ -1,10 +1,13 @@
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any, cast
 
 import pytest
 
 from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict, audit_sample
@@ -26,7 +29,6 @@ from litpilot.services.review import (
 )
 from litpilot.services.screening import (
     MergedAway,
-    PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
@@ -44,6 +46,7 @@ from litpilot.services.screening import (
     stage_records,
     version_links,
 )
+from litpilot.services.screening_pass import PassRunner
 
 PROTOCOL = Protocol(
     title="t",
@@ -70,7 +73,7 @@ def _review(count: int = 6) -> Review:
     )
 
 
-def _keys(records: list) -> list[str]:
+def _keys(records: Sequence[MergedRecord]) -> list[str]:
     return [m.members[0] for m in records]
 
 
@@ -452,7 +455,7 @@ class FakeJudge:
         self.replies = replies
         self.fail_on = fail_on
 
-    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer:
         self.prompts.append(prompt)
         if self.fail_on == len(self.prompts):
             raise RuntimeError("claude: no answer within 600 s")
@@ -607,7 +610,7 @@ class RecordingJudge(FakeJudge):
         self.systems: list[str] = []
         self.cost = cost
 
-    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer:
         self.systems.append(system_prompt)
         answer = super().judge(system_prompt, prompt, schema)
         return JudgeAnswer(answer.structured, None, self.cost)
@@ -695,7 +698,7 @@ class QuotingJudge:
         self.wrong_first = wrong_first  # made-up quotes before the right one
         self.cost = cost
 
-    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer:
         self.prompts.append(prompt)
         self.systems.append(system_prompt)
         [record_id] = schema["properties"]["decisions"]["items"]["properties"]["record_id"]["enum"]
@@ -861,11 +864,11 @@ class ForgetfulJudge(FakeJudge):
         super().__init__()
         self.forget = forget
 
-    def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer:
         answer = super().judge(system_prompt, prompt, schema)
         structured = answer.structured
         assert isinstance(structured, dict)
-        rows = structured["decisions"]
+        rows: list[dict[str, Any]] = cast(dict[str, Any], structured)["decisions"]
         if self.forget and any(r["record_id"] == "db:2" for r in rows):
             self.forget -= 1
             rows = [r for r in rows if r["record_id"] != "db:2"]

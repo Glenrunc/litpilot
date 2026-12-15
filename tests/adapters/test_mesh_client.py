@@ -135,7 +135,7 @@ def test_records_without_terms_or_not_descriptors_are_skipped() -> None:
         _esummary(
             **{
                 "1": {"ds_recordtype": "supplemental-record", "ds_meshterms": ["Supp"]},
-                "2": {"ds_recordtype": "descriptor", "ds_meshterms": []},
+                "2": {"ds_recordtype": "descriptor", "ds_meshterms": list[str]()},
                 "4": {"ds_recordtype": "descriptor", "ds_meshterms": ["Kept", "Other"]},
             }
         ),

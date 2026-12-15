@@ -210,7 +210,7 @@ _SYNTAX: dict[Database, _Syntax] = {
 def _dropped_heading_notes(concepts: tuple[Concept, ...], syntax: _Syntax, db: str) -> list[str]:
     notes: list[str] = []
     for c in concepts:
-        dropped = []
+        dropped: list[str] = []
         if c.mesh and not syntax.uses_mesh:
             dropped.append("MeSH")
         if c.emtree and not syntax.uses_emtree:

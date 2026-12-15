@@ -8,6 +8,7 @@ from litpilot.domain.query import Database, build_search
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Agreement, Verdict
 from litpilot.domain.sources import SourceResult
+from litpilot.services.outside_screening import IncludedFile, import_included
 from litpilot.services.report import build_report
 from litpilot.services.review import (
     CitationSearch,
@@ -18,14 +19,7 @@ from litpilot.services.review import (
     SearchStatus,
     SourceSearch,
 )
-from litpilot.services.screening import (
-    IncludedFile,
-    Reviewer,
-    Stage,
-    draw_audit,
-    import_included,
-    record_decisions,
-)
+from litpilot.services.screening import Reviewer, Stage, draw_audit, record_decisions
 
 PROTOCOL = Protocol(
     title="HIIT in T2D",

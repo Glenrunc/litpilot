@@ -39,7 +39,8 @@ from litpilot.services.review import (
     ScreeningRun,
     SearchStatus,
 )
-from litpilot.services.screening import METHOD, Stage, TextStore, included
+from litpilot.services.screening import Stage, TextStore, included
+from litpilot.services.screening_pass import METHOD
 
 
 class Role(StrEnum):

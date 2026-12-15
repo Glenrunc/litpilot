@@ -23,7 +23,6 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Any
 from urllib.parse import urljoin
 from xml.etree.ElementTree import Element
 
@@ -33,6 +32,7 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from litpilot.adapters.http import USER_AGENT, Throttle, get
+from litpilot.domain.json_values import at, items, objects, string
 from litpilot.domain.record import Record, normalise_doi
 from litpilot.domain.sources import SourceError
 
@@ -131,7 +131,8 @@ def pdf_dois(data: bytes) -> frozenset[str]:
     normalised; references further on are not read."""
     try:
         reader = PdfReader(io.BytesIO(data))
-        texts = [str(value) for value in (reader.metadata or {}).values()]
+        metadata = reader.metadata
+        texts = [str(value) for value in metadata.values()] if metadata else []
         if reader.pages:
             texts.append(reader.pages[0].extract_text() or "")
     except (PdfReadError, ValueError, KeyError, TypeError) as exc:
@@ -160,11 +161,14 @@ def openalex_id(record: Record) -> str | None:
     return None
 
 
-def _pdf_links(work: dict[str, Any] | None, doi: str | None) -> list[str]:
+def _pdf_links(work: object, doi: str | None) -> list[str]:
+    """Open-access PDF links of an OpenAlex work (None: unknown to OpenAlex)."""
     links: list[str] = []
     if work is not None:
-        locations = [work.get("best_oa_location") or {}, *(work.get("locations") or [])]
-        links += [loc["pdf_url"] for loc in locations if loc.get("is_oa") and loc.get("pdf_url")]
+        locations = [at(work, "best_oa_location"), *items(at(work, "locations"))]
+        links += [
+            url for loc in locations if at(loc, "is_oa") and (url := string(at(loc, "pdf_url")))
+        ]
     if doi is not None and doi.startswith(ARXIV_PREFIX):
         links.append(ARXIV_PDF.format(arxiv_id=doi.removeprefix(ARXIV_PREFIX)))
     return list(dict.fromkeys(links))
@@ -178,7 +182,7 @@ class FullTextFetcher:
     api_key: str | None = None
     europepmc: httpx.Client | None = None  # None: the Europe PMC route is not tried
 
-    def _work(self, work: str) -> dict[str, Any] | None:
+    def _work(self, work: str) -> object:
         if self.api_key:
             self.openalex.headers["Authorization"] = f"Bearer {self.api_key}"
         params = {"select": "best_oa_location,locations"}
@@ -248,9 +252,10 @@ class FullTextFetcher:
         params = {"query": query, "format": "json", "resultType": "lite"}
         try:
             found = get(client, EUROPE_PMC_SEARCH, params, self.throttle, "Europe PMC").json()
-            results = (found.get("resultList") or {}).get("result") or []
+            results = objects(at(found, "resultList", "result"))
             pmcid = next(
-                (r["pmcid"] for r in results if r.get("pmcid") and r.get("inEPMC") == "Y"), None
+                (p for r in results if (p := string(r.get("pmcid"))) and r.get("inEPMC") == "Y"),
+                None,
             )
             if pmcid is None:
                 raise FullTextError("not in Europe PMC")

@@ -5,12 +5,11 @@ refused (HTTP 429) at busy times; a free key allows 1 request per second. The ke
 in the x-api-key header, never in the URL.
 """
 
-from typing import Any
-
 import httpx
 
 from litpilot.adapters.http import Throttle, get
 from litpilot.domain.api_queries import SemanticScholarQuery
+from litpilot.domain.json_values import at, integer, objects, string
 from litpilot.domain.record import Record, clean, normalise_doi, normalise_pmid
 from litpilot.domain.sources import SourceError, SourceResult, TooManyResultsError
 
@@ -18,28 +17,25 @@ URL = "https://api.semanticscholar.org/graph/v1/paper/search/bulk"
 FIELDS = "title,abstract,authors,year,venue,journal,externalIds"
 
 
-def _record(paper: dict[str, Any]) -> Record:
-    journal = paper.get("journal") or {}
-    ids = paper.get("externalIds") or {}
-    year = paper.get("year")
+def _record(paper: dict[str, object]) -> Record:
     return Record(
         source="semanticscholar",
-        source_id=paper["paperId"],
-        title=clean(paper.get("title")) or "",
-        authors=tuple(name for a in paper.get("authors") or [] if (name := clean(a.get("name")))),
-        year=year if isinstance(year, int) else None,
-        journal=clean(journal.get("name")) or clean(paper.get("venue")),
-        volume=clean(journal.get("volume")),
-        pages=clean(journal.get("pages")),
-        doi=normalise_doi(ids.get("DOI")),
-        pmid=normalise_pmid(ids.get("PubMed")),
-        abstract=clean(paper.get("abstract")),
+        source_id=str(paper["paperId"]),
+        title=clean(string(paper.get("title"))) or "",
+        authors=tuple(
+            name for a in objects(paper.get("authors")) if (name := clean(string(a.get("name"))))
+        ),
+        year=integer(paper.get("year")),
+        journal=clean(string(at(paper, "journal", "name"))) or clean(string(paper.get("venue"))),
+        volume=clean(string(at(paper, "journal", "volume"))),
+        pages=clean(string(at(paper, "journal", "pages"))),
+        doi=normalise_doi(string(at(paper, "externalIds", "DOI"))),
+        pmid=normalise_pmid(string(at(paper, "externalIds", "PubMed"))),
+        abstract=clean(string(paper.get("abstract"))),
     )
 
 
-def _page(
-    client: httpx.Client, params: dict[str, str], throttle: Throttle, keyed: bool
-) -> dict[str, Any]:
+def _page(client: httpx.Client, params: dict[str, str], throttle: Throttle, keyed: bool) -> object:
     try:
         return get(client, URL, params, throttle, "semanticscholar").json()
     except SourceError as exc:
@@ -65,13 +61,13 @@ def search_semantic_scholar(
     if query.year:
         params["year"] = query.year
     data = _page(client, params, throttle, bool(api_key))
-    total = int(data.get("total") or 0)
+    total = integer(at(data, "total")) or 0
     if total > max_records:
         raise TooManyResultsError("semanticscholar", total, max_records)
-    papers: list[dict[str, Any]] = list(data.get("data") or [])
-    while token := data.get("token"):
+    papers = objects(at(data, "data"))
+    while token := string(at(data, "token")):
         data = _page(client, {**params, "token": token}, throttle, bool(api_key))
-        papers += data.get("data") or []
+        papers += objects(at(data, "data"))
     shown = query.query + (f" | year={query.year}" if query.year else "")
     return SourceResult(
         "semanticscholar", shown, total, tuple(_record(p) for p in papers), query.notes

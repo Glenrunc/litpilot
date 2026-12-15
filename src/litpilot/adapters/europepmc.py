@@ -5,12 +5,12 @@ records whose title or abstract has the phrases as written; a note gives both co
 """
 
 import re
-from typing import Any
 
 import httpx
 
 from litpilot.adapters.http import Throttle, get
 from litpilot.domain.api_queries import EuropePmcQuery
+from litpilot.domain.json_values import at, objects, string, strings
 from litpilot.domain.phrases import passes_checks
 from litpilot.domain.record import Record, clean, normalise_doi, normalise_pmid, parse_year
 from litpilot.domain.sources import SourceResult, TooManyResultsError
@@ -24,24 +24,27 @@ def _strip_tags(text: str | None) -> str | None:
     return clean(_TAG.sub(" ", text)) if text else None
 
 
-def _record(result: dict[str, Any]) -> Record:
-    journal_info = result.get("journalInfo") or {}
-    authors = (result.get("authorList") or {}).get("author") or []
-    keywords = (result.get("keywordList") or {}).get("keyword") or []
+def _record(result: dict[str, object]) -> Record:
     return Record(
         source="europepmc",
         source_id=f"{result['source']}:{result['id']}",
-        title=_strip_tags(result.get("title")) or "",
-        authors=tuple(name for a in authors if (name := clean(a.get("fullName")))),
-        year=parse_year(result.get("pubYear")),
-        journal=clean((journal_info.get("journal") or {}).get("title")),
-        volume=clean(journal_info.get("volume")),
-        issue=clean(journal_info.get("issue")),
-        pages=clean(result.get("pageInfo")),
-        doi=normalise_doi(result.get("doi")),
-        pmid=normalise_pmid(result.get("pmid")),
-        abstract=_strip_tags(result.get("abstractText")),
-        keywords=tuple(k for kw in keywords if (k := clean(kw))),
+        title=_strip_tags(string(result.get("title"))) or "",
+        authors=tuple(
+            name
+            for a in objects(at(result, "authorList", "author"))
+            if (name := clean(string(a.get("fullName"))))
+        ),
+        year=parse_year(string(result.get("pubYear"))),
+        journal=clean(string(at(result, "journalInfo", "journal", "title"))),
+        volume=clean(string(at(result, "journalInfo", "volume"))),
+        issue=clean(string(at(result, "journalInfo", "issue"))),
+        pages=clean(string(result.get("pageInfo"))),
+        doi=normalise_doi(string(result.get("doi"))),
+        pmid=normalise_pmid(string(result.get("pmid"))),
+        abstract=_strip_tags(string(result.get("abstractText"))),
+        keywords=tuple(
+            k for kw in strings(at(result, "keywordList", "keyword")) if (k := clean(kw))
+        ),
     )
 
 
@@ -66,9 +69,9 @@ def search_europepmc(
             total = int(data["hitCount"])
             if total > max_records:
                 raise TooManyResultsError("europepmc", total, max_records)
-        results = (data.get("resultList") or {}).get("result") or []
+        results = objects(at(data, "resultList", "result"))
         records += [_record(r) for r in results]
-        cursor = data.get("nextCursorMark")
+        cursor = string(at(data, "nextCursorMark"))
         if not results or not cursor or cursor == params["cursorMark"]:
             break
         params["cursorMark"] = cursor

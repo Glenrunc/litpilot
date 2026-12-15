@@ -234,7 +234,8 @@ def test_unreported_field_drops_any_stray_quote() -> None:
         ("text", "Reply is not a JSON object"),
         ({"approach": {"values": [], "quote": ""}}, "No value for metrics"),
         (
-            _reply({"values": [], "quote": ""}, {"values": [], "quote": ""}) | {"x": {}},
+            _reply({"values": [], "quote": ""}, {"values": [], "quote": ""})
+            | {"x": dict[str, object]()},
             "Unexpected field x",
         ),
         (_reply("redaction", {"values": [], "quote": ""}), "Field approach is not an object"),

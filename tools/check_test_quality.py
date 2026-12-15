@@ -94,7 +94,7 @@ def check_file(path: Path) -> list[Issue]:
 
     for func in (f for f in funcs if f.name.startswith("test")):
         match = IGNORE_RE.search(lines[func.lineno - 1])
-        ignored = set(re.split(r",\s*", match.group(1))) if match else set()
+        ignored = set(re.split(r",\s*", match.group(1))) if match else set[str]()
 
         def report(node: ast.AST, code: str, message: str, ignored: set[str] = ignored) -> None:
             if code not in ignored:
