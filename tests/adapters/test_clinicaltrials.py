@@ -38,7 +38,7 @@ def _throttle() -> Throttle:
 
 def test_real_pages_are_followed_and_mapped() -> None:
     page2 = _load("clinicaltrials_page2.json")
-    last = {"studies": []}
+    last: dict[str, Any] = {"studies": []}
     client, seen = _serve(_load("clinicaltrials_page1.json"), page2, last)
     result = search_clinicaltrials(QUERY, client, _throttle())
     assert [r.source_id for r in result.records] == [

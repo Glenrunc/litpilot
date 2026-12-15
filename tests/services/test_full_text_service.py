@@ -81,7 +81,8 @@ def _review(included: tuple[str, ...]) -> Review:
 
 def test_full_texts_are_sought_for_included_records_only_and_stored() -> None:
     review = _review(("db:1", "db:2"))
-    finder, store, saves = FakeFinder(), MemoryStore(), []
+    finder, store = FakeFinder(), MemoryStore()
+    saves: list[Review] = []
     retrieve_full_texts(review, finder, store, lambda: NOON, saves.append)
     assert finder.asked == ["1", "2"]
     assert review.full_texts == {
@@ -117,7 +118,8 @@ def test_counts_for_prisma() -> None:
 def test_a_record_already_sought_does_not_stop_the_others_and_the_review_is_saved() -> None:
     review = _review(("db:1", "db:2"))
     review.full_texts["db:1"] = FullTextInfo(False, NOON, reason="tried earlier")
-    finder, saves = FakeFinder(), []
+    finder = FakeFinder()
+    saves: list[Review] = []
     retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, saves.append)
     assert finder.asked == ["2"]
     assert saves == [review]

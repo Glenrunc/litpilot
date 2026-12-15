@@ -2,6 +2,7 @@ import dataclasses
 import hashlib
 import io
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
@@ -128,7 +129,7 @@ def test_every_failure_is_reported_with_its_link() -> None:
         ({"best_oa_location": None, "locations": []}, "10.1/a", "no open-access PDF found"),
     ],
 )
-def test_nothing_to_download(work: dict, doi: str | None, message: str) -> None:
+def test_nothing_to_download(work: dict[str, Any], doi: str | None, message: str) -> None:
     fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=work), _pdf)
     with pytest.raises(FullTextError, match=f"^{message}$"):
         fetcher.fetch(_record(doi))
@@ -357,7 +358,7 @@ def test_europe_pmc_is_not_asked_when_an_openalex_pdf_works() -> None:
         ({"resultList": {"result": [{"inEPMC": "Y"}]}}, "not in Europe PMC"),
     ],
 )
-def test_both_routes_failing_are_both_reported(hit: dict, reason: str) -> None:
+def test_both_routes_failing_are_both_reported(hit: dict[str, Any], reason: str) -> None:
     fetcher, _ = _with_epmc(lambda _: httpx.Response(200, json=hit))
     with pytest.raises(FullTextError, match=f"^no open-access PDF found; Europe PMC: {reason}$"):
         fetcher.fetch(_record())

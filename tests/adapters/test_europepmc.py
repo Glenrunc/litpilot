@@ -36,7 +36,7 @@ def _throttle() -> Throttle:
 
 def test_real_pages_are_followed_until_empty_page() -> None:
     page1, page2 = _load("europepmc_page1.json"), _load("europepmc_page2.json")
-    last = {"hitCount": 1615, "nextCursorMark": "END", "resultList": {"result": []}}
+    last: dict[str, Any] = {"hitCount": 1615, "nextCursorMark": "END", "resultList": {"result": []}}
     client, seen = _serve(page1, page2, last)
     result = search_europepmc(QUERY, client, _throttle())
     assert [r.source_id for r in result.records] == [
@@ -81,7 +81,7 @@ def test_real_pages_are_followed_until_empty_page() -> None:
 
 @pytest.mark.parametrize("next_cursor", [None, "*"])
 def test_stops_without_new_cursor(next_cursor: str | None) -> None:
-    page = {"hitCount": 1, "resultList": {"result": [{"id": "1", "source": "PPR"}]}}
+    page: dict[str, Any] = {"hitCount": 1, "resultList": {"result": [{"id": "1", "source": "PPR"}]}}
     if next_cursor is not None:
         page["nextCursorMark"] = next_cursor
     client, seen = _serve(page)
@@ -90,7 +90,7 @@ def test_stops_without_new_cursor(next_cursor: str | None) -> None:
 
 
 def test_strips_html_and_maps_keywords_and_issue() -> None:
-    result_json = {
+    result_json: dict[str, Any] = {
         "id": "9",
         "source": "MED",
         "title": "A <i>title</i>",

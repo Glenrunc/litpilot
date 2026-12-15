@@ -1,6 +1,7 @@
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -118,19 +119,19 @@ class ChartingJudge:
         self.calls: list[tuple[str, str]] = []
         self.invent_on = invent_on
 
-    def judge(self, system_prompt: str, prompt: str, schema: dict) -> Answer:
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> Answer:
         self.calls.append((system_prompt, prompt))
         second = "Secrets are redacted" in prompt
         if system_prompt == EXTRACTOR_PROMPT:
             quote = REDACTS if second else MASKS
             if self.invent_on == len(self.calls):
                 quote = "a sentence the article never says"
-            reply: dict = {
+            reply: dict[str, Any] = {
                 "technique": {"values": ["masking"], "quote": quote},
                 "metric": {"values": [], "quote": ""},
             }
         else:
-            ok = {"correct": True, "values": [], "quote": "", "note": ""}
+            ok: dict[str, object] = {"correct": True, "values": [], "quote": "", "note": ""}
             fixed = {
                 "correct": False,
                 "values": ["redaction"],
@@ -161,7 +162,8 @@ def test_default_models() -> None:
 
 
 def test_extractor_charts_each_included_study_with_a_text_and_saves_after_each() -> None:
-    review, judge, saves = _review(), ChartingJudge(), []
+    review, judge = _review(), ChartingJudge()
+    saves: list[int] = []
     set_form(review, FORM)
     runner = _runner(judge, saves)
     runner.begin(review, Role.EXTRACTOR)
@@ -253,7 +255,7 @@ def test_rows_skip_a_study_not_charted_and_show_a_missing_doi_as_empty() -> None
 
 
 class FreeJudge(ChartingJudge):
-    def judge(self, system_prompt: str, prompt: str, schema: dict) -> Answer:
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> Answer:
         answer = super().judge(system_prompt, prompt, schema)
         return Answer(answer.structured, None, None)
 
