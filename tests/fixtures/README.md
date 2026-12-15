@@ -14,3 +14,5 @@
 
 The hand-written files must be replaced by, or checked against, real exports before
 the importers are relied on.
+
+Which real exports to download, and how to trim them: [REAL_EXPORTS.md](REAL_EXPORTS.md).
