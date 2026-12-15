@@ -12,6 +12,7 @@ class SourceResult:
     total: int  # hits reported by the source
     records: tuple[Record, ...]
     notes: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()  # parts of the query the source could not search
 
 
 class SourceError(RuntimeError):

@@ -16,9 +16,15 @@ _RANGE = re.compile(r"^\((.*)\) AND (\d+):(\d+)\[dp\]$")
 class FakeNcbi:
     """Serves ESearch counts from a per-year table and one MEDLINE record per EFetch."""
 
-    def __init__(self, per_year: dict[int, int], total: int | None = None) -> None:
+    def __init__(
+        self,
+        per_year: dict[int, int],
+        total: int | None = None,
+        warnings: dict[str, list[str]] | None = None,
+    ) -> None:
         self.per_year = per_year
         self.total = total if total is not None else sum(per_year.values())
+        self.warnings = warnings  # warninglist of the whole (undated) query
         self.requests: list[httpx.Request] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -32,8 +38,10 @@ class FakeNcbi:
                 env = f"{start}-{end}"
             else:
                 count, env = self.total, "whole"
-            body = {"esearchresult": {"count": str(count), "webenv": env, "querykey": "1"}}
-            return httpx.Response(200, json=body)
+            result: dict[str, object] = {"count": str(count), "webenv": env, "querykey": "1"}
+            if env == "whole" and self.warnings is not None:
+                result["warninglist"] = self.warnings
+            return httpx.Response(200, json={"esearchresult": result})
         pmid = f"{params['WebEnv']}/{params['retstart']}"
         return httpx.Response(200, text=f"PMID- {len(self.requests)}\nTI  - {pmid}\n")
 
@@ -246,3 +254,66 @@ def test_http_errors_name_pubmed(failing: str) -> None:
     with pytest.raises(SourceError) as exc_info:
         search_pubmed("T", client, current_year=2026)
     assert str(exc_info.value) == "pubmed: HTTP 400: bad"
+
+
+def _client_answering(esearch: dict[str, object]) -> PubMedClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("esearch.fcgi"):
+            return httpx.Response(200, json=esearch)
+        return httpx.Response(200, text="PMID- 1\nTI  - A record\n")
+
+    transport = httpx.MockTransport(handler)
+    return PubMedClient(httpx.Client(transport=transport), Throttle(0, sleep=lambda _: None))
+
+
+def test_a_term_pubmed_does_not_recognise_is_reported_in_the_notes() -> None:
+    # Real reply: PubMed drops an unknown MeSH heading from the search without an error.
+    reply = json.loads((API / "pubmed_esearch_warnings.json").read_text(encoding="utf-8"))
+    result = search_pubmed("TERM", _client_answering(reply), current_year=2026)
+    assert (result.total, result.notes) == (696, ())
+    assert result.warnings == (
+        'PubMed did not recognise "Protective Gloves"[Mesh] and searched without it: '
+        "check the term (a MeSH heading must be written as in the MeSH Browser)",
+    )
+
+
+def test_every_kind_of_pubmed_warning_becomes_a_note() -> None:
+    reply: dict[str, object] = {
+        "esearchresult": {
+            "count": "1",
+            "webenv": "W",
+            "querykey": "1",
+            "errorlist": {"phrasesnotfound": ["zzyzx"], "fieldsnotfound": ["[xyz]"]},
+            "warninglist": {
+                "phrasesignored": ["and"],
+                "quotedphrasesnotfound": ['"a b"', '"c d"'],
+                "outputmessages": ["No items found."],
+            },
+        }
+    }
+    result = search_pubmed("T", _client_answering(reply), current_year=2026)
+    assert result.warnings == (
+        "PubMed found no record with zzyzx and searched without it",
+        "PubMed does not know the field [xyz] and searched without it",
+        "PubMed ignored and (a word it does not search)",
+        'PubMed did not recognise "a b" and searched without it: check the term '
+        "(a MeSH heading must be written as in the MeSH Browser)",
+        'PubMed did not recognise "c d" and searched without it: check the term '
+        "(a MeSH heading must be written as in the MeSH Browser)",
+    )
+
+
+def test_a_split_search_keeps_the_warnings_apart_from_its_notes() -> None:
+    fake = FakeNcbi({2020: 6000, 2021: 6000}, warnings={"quotedphrasesnotfound": ['"x"[Mesh]']})
+    result = search_pubmed("T", fake.client(), current_year=2026)
+    assert result.warnings == (
+        'PubMed did not recognise "x"[Mesh] and searched without it: check the term '
+        "(a MeSH heading must be written as in the MeSH Browser)",
+    )
+    assert result.notes[0].startswith("Split by publication date")
+
+
+def test_a_search_without_warnings_has_no_notes() -> None:
+    client, _ = _real_client()
+    result = search_pubmed("TERM", client, current_year=2026)
+    assert (result.notes, result.warnings) == ((), ())

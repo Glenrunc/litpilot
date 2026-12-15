@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import UTC, date, datetime
 
 from litpilot.domain.api_queries import build_clinicaltrials, build_europepmc, build_openalex
@@ -460,3 +461,13 @@ def test_citation_rounds_are_summed_and_each_reported_when_there_are_several() -
         (1, 1),
         (0, 0),
     ]
+
+
+def test_a_source_warning_reaches_the_report_entry() -> None:
+    review = _review()
+    search = review.searches["pubmed"]
+    assert search.result is not None
+    warned = dataclasses.replace(search.result, warnings=("PubMed ignored x",))
+    review.searches["pubmed"] = dataclasses.replace(search, result=warned)
+    pubmed = build_report(review, TODAY, "9.9.9").sources[0]
+    assert (pubmed.warnings, pubmed.notes) == (("PubMed ignored x",), ("split",))

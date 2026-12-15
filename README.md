@@ -36,6 +36,9 @@ Each step is separate, so a review uses only what it needs:
    (preprints in physics, computer science, quantitative biology and related fields) and
    the ClinicalTrials.gov trial registry (unpublished trials, PRISMA-S item 3).
    PubMed searches beyond NCBI's 9,999-record limit are split by publication date.
+   When PubMed cannot use part of a query (a MeSH heading it does not know, an ignored
+   word), it searches without it and says nothing in the results; litpilot reports each
+   such part as a warning of the search.
    Europe PMC cannot search a truncated phrase such as `spontaneous thought*`: it is asked
    for all the words, then each record is kept only if its title or abstract has the words
    in that order, with any ending where `*` is; a note gives both counts.

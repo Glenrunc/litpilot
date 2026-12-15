@@ -74,7 +74,10 @@ class SearchTools:
 
     def search_status(self, review_id: str, wait_seconds: int = 60) -> dict[str, Any]:
         """Wait up to wait_seconds (at most 120) for the running search to finish, then
-        report each source's status, hits and errors, and the PRISMA counts so far.
+        report each source's status, hits and errors, the PRISMA counts so far, and
+        warnings: per source, the parts of the query it could not search (e.g. a MeSH
+        heading PubMed does not know, which it leaves out without an error); tell the
+        user and fix the protocol.
         How each source adapted the search is in prisma_report (item 8)."""
         return self._search_report(self.context.review(review_id), wait_seconds)
 
@@ -89,7 +92,17 @@ class SearchTools:
             }
             for name, search in review.searches.items()
         }
-        return {"searching": review.searching, "sources": results, **self._counts(review)}
+        warnings = {
+            name: list(search.result.warnings)
+            for name, search in review.searches.items()
+            if search.result is not None and search.result.warnings
+        }
+        return {
+            "searching": review.searching,
+            "sources": results,
+            "warnings": warnings,
+            **self._counts(review),
+        }
 
     def _counts(self, review: Review) -> dict[str, Any]:
         dedup = review.deduplicate()

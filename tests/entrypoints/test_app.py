@@ -680,3 +680,14 @@ def test_blank_key_falls_back_to_the_server_settings(store: ReviewStore) -> None
 def test_script_remembers_the_key_in_this_browser_only(client: TestClient) -> None:
     script = client.get("/static/app.js").text
     assert "localStorage.setItem(name, field.value.trim())" in script
+
+
+def test_search_shows_a_source_warning(store: ReviewStore) -> None:
+    def warned(_: Protocol) -> SourceResult:
+        record = Record("pubmed", "1", TITLE, doi="10.1/1")
+        return SourceResult("pubmed", "q", 1, (record,), (), ("PubMed ignored x",))
+
+    sources = Sources({"pubmed": warned}, _chaser, _suggest)
+    with TestClient(create_app(store, _fixed(sources), _run_now)) as test_client:
+        fragment = test_client.post(f"{_create(test_client)}/search").text
+    assert '<div class="warning-text">Warning: PubMed ignored x</div>' in fragment

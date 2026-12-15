@@ -12,6 +12,7 @@
           <td class="num">{{ s.result.records | length if s.result else "" }}</td>
           <td>
             {% if s.error %}<span class="error-text">{{ s.error }}</span>{% endif %}
+            {% if s.result %}{% for w in s.result.warnings %}<div class="warning-text">Warning: {{ w }}</div>{% endfor %}{% endif %}
             {% if s.result %}{% for n in s.result.notes %}<div class="muted">{{ n }}</div>{% endfor %}{% endif %}
           </td>
         </tr>

@@ -3013,3 +3013,16 @@ def test_direct_retrieval_does_not_retry_by_default() -> None:
     tools.full_text.retrieve_full_texts("r1")
     again = tools.full_text.retrieve_full_texts("r1")
     assert (again["retried"], finder.asked) == ([], ["pubmed:1"])
+
+
+@pytest.mark.anyio
+async def test_search_status_lists_the_warnings_of_each_source() -> None:
+    def warned(_: Protocol) -> SourceResult:
+        return SourceResult("pubmed", "q", 1, (), (), ("PubMed ignored x",))
+
+    sources = Sources({"pubmed": warned, "openalex": _openalex}, _chaser, _suggest)
+    server = create_server(ReviewStore(new_id=lambda: "r1"), sources, submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        searched = await _call(client, "search_sources", review_id="r1")
+    assert searched["warnings"] == {"pubmed": ["PubMed ignored x"]}
