@@ -10,6 +10,7 @@ import json
 import os
 import re
 import threading
+from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,16 +61,22 @@ def _parse_time(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
 
 
+def _merged(data: Mapping[str, Any], **changes: object) -> dict[str, Any]:
+    """A saved object's fields with some of them converted back (times, tuples)."""
+    merged: dict[str, Any] = {**data, **changes}
+    return merged
+
+
 def _record(data: dict[str, Any]) -> Record:
     # The DOI is normalised again: reviews saved before normalise_doi kept only the
     # first DOI can hold a DOI repeated by the source.
     return Record(
-        **{
-            **data,
-            "authors": tuple(data["authors"]),
-            "keywords": tuple(data["keywords"]),
-            "doi": normalise_doi(data["doi"]),
-        }
+        **_merged(
+            data,
+            authors=tuple(data["authors"]),
+            keywords=tuple(data["keywords"]),
+            doi=normalise_doi(data["doi"]),
+        )
     )
 
 
@@ -150,7 +157,7 @@ def _output_to_dict(output: OutputFolder | None) -> dict[str, Any] | None:
 def _output(data: dict[str, Any] | None) -> OutputFolder | None:
     if data is None:
         return None
-    return OutputFolder(**{**data, "refreshed_at": _parse_time(data["refreshed_at"])})
+    return OutputFolder(**_merged(data, refreshed_at=_parse_time(data["refreshed_at"])))
 
 
 def _to_dict(review: Review) -> dict[str, Any]:
@@ -311,7 +318,7 @@ def _from_dict(data: dict[str, Any]) -> Review:
         },
         full_texts={
             key: FullTextInfo(
-                **{**info, "retrieved_at": datetime.fromisoformat(info["retrieved_at"])}
+                **_merged(info, retrieved_at=datetime.fromisoformat(info["retrieved_at"]))
             )
             for key, info in data.get("full_texts", {}).items()
         },

@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 import pytest
 
@@ -81,7 +82,7 @@ def test_reply_schema_restricts_ids_and_decisions() -> None:
     assert schema["required"] == ["decisions"]
 
 
-def _reply(*rows: tuple[str, str, str]) -> dict:
+def _reply(*rows: tuple[str, str, str]) -> dict[str, Any]:
     return {"decisions": [{"record_id": i, "decision": d, "reason": r} for i, d, r in rows]}
 
 
@@ -196,7 +197,7 @@ def test_full_text_schema_requires_a_quote() -> None:
     assert item["properties"]["record_id"]["enum"] == ["a:1"]
 
 
-def _ft_reply(quote: object) -> dict:
+def _ft_reply(quote: object) -> dict[str, Any]:
     return {
         "decisions": [
             {"record_id": "a:1", "decision": "include", "reason": "Fits: proxy", "quote": quote}

@@ -15,8 +15,9 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+from litpilot.domain.json_values import items
 from litpilot.domain.screening_prompt import (
     MIN_QUOTE_CHARS,
     RecordText,
@@ -207,28 +208,31 @@ def verification_schema(form: Sequence[FormField]) -> dict[str, Any]:
 # ---------------------------------------------------------------------- replies
 
 
-def _items(reply: object, form: Sequence[FormField]) -> dict[str, dict[str, Any]]:
+def _items(reply: object, form: Sequence[FormField]) -> dict[str, dict[str, object]]:
     if not isinstance(reply, dict):
         raise ExtractionError("Reply is not a JSON object")
+    fields = cast(dict[str, object], reply)
     names = [f.name for f in form]
-    if unexpected := next((k for k in reply if k not in names), None):
+    if unexpected := next((k for k in fields if k not in names), None):
         raise ExtractionError(f"Unexpected field {unexpected}")
-    items: dict[str, dict[str, Any]] = {}
+    found: dict[str, dict[str, object]] = {}
     for name in names:
-        if name not in reply:
+        if name not in fields:
             raise ExtractionError(f"No value for {name}")
-        item = reply[name]
+        item = fields[name]
         if not isinstance(item, dict):
             raise ExtractionError(f"Field {name} is not an object")
-        items[name] = item
-    return items
+        found[name] = cast(dict[str, object], item)
+    return found
 
 
-def _field_value(field: FormField, item: Mapping[str, Any], text: str) -> FieldValue:
+def _field_value(field: FormField, item: Mapping[str, object], text: str) -> FieldValue:
     values = item.get("values")
-    if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+    given = items(values)
+    texts = [v.strip() for v in given if isinstance(v, str) and v.strip()]
+    if not isinstance(values, list) or len(texts) != len(given):
         raise ExtractionError(f"Values of {field.name} are not a list of texts")
-    cleaned = tuple(v.strip() for v in values)
+    cleaned = tuple(texts)
     if field.values and (other := next((v for v in cleaned if v not in field.values), None)):
         raise ExtractionError(f"{other!r} is not an allowed value of {field.name}")
     if repeated := next((v for v in cleaned if cleaned.count(v) > 1), None):

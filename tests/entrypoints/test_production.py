@@ -195,8 +195,14 @@ def test_suggester_is_wired_with_ncbi_identity_and_rate(
 def test_production_sources_bundle_the_searchers_chaser_and_suggester(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(main, "suggest_mesh", lambda text, mesh: [text])
-    monkeypatch.setattr(main, "chase_openalex", lambda *args, **kwargs: "chased")
+    def suggest(text: str, mesh: object) -> list[str]:
+        return [text]
+
+    def chase(*args: object, **kwargs: object) -> str:
+        return "chased"
+
+    monkeypatch.setattr(main, "suggest_mesh", suggest)
+    monkeypatch.setattr(main, "chase_openalex", chase)
     sources = main.production_sources()
     assert list(sources.searchers) == SIX_SOURCES
     assert sources.chaser(Seeds(dois=("10.1/a",))) == "chased"
@@ -207,7 +213,11 @@ def test_a_user_key_overrides_the_server_key(
     monkeypatch: pytest.MonkeyPatch, calls: dict[str, dict[str, Any]]
 ) -> None:
     chased: list[object] = []
-    monkeypatch.setattr(main, "chase_openalex", lambda *a, **kw: chased.append(kw["api_key"]))
+
+    def chase(*args: object, **kwargs: object) -> None:
+        chased.append(kwargs["api_key"])
+
+    monkeypatch.setattr(main, "chase_openalex", chase)
     monkeypatch.setenv("OPENALEX_API_KEY", "server-key")
     user = main.production_sources(ApiKeys(openalex="user-key"))
     user.searchers["openalex"](PROTOCOL)

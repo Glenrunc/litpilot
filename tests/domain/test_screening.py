@@ -11,7 +11,9 @@ from litpilot.domain.screening import (
 IN, OUT = Verdict.INCLUDE, Verdict.EXCLUDE
 
 
-def _pairs(both_in: int, first_only: int, second_only: int, both_out: int) -> list:
+def _pairs(
+    both_in: int, first_only: int, second_only: int, both_out: int
+) -> list[tuple[Verdict, Verdict]]:
     return (
         [(IN, IN)] * both_in
         + [(IN, OUT)] * first_only
@@ -45,7 +47,9 @@ def test_kappa_asymmetric_margins() -> None:
 
 
 @pytest.mark.parametrize("pairs", [[], [(OUT, OUT)] * 4, [(IN, IN)] * 4])
-def test_kappa_is_undefined_without_items_or_with_a_single_label(pairs: list) -> None:
+def test_kappa_is_undefined_without_items_or_with_a_single_label(
+    pairs: list[tuple[Verdict, Verdict]],
+) -> None:
     assert cohen_kappa(pairs) is None
 
 

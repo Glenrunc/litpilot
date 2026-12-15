@@ -20,6 +20,7 @@ from litpilot.services.review import (
     ReviewStore,
     ReviewSummary,
     ScreeningDecision,
+    Searcher,
     SearchStatus,
     SourceSearch,
     drop_last_round,
@@ -176,7 +177,10 @@ def test_search_status_is_running_while_the_searcher_works() -> None:
 def test_each_source_is_its_own_job_so_sources_run_in_parallel() -> None:
     jobs: list[Callable[[], None]] = []
     review = _review()
-    searchers = {"a": lambda _: _result("a", "1"), "b": lambda _: _result("b", "2")}
+    searchers: dict[str, Searcher] = {
+        "a": lambda _: _result("a", "1"),
+        "b": lambda _: _result("b", "2"),
+    }
     start_search(review, searchers, jobs.append)
     assert len(jobs) == 2
     jobs[1]()
@@ -423,7 +427,10 @@ def test_running_chase_is_not_restarted() -> None:
 def test_search_records_when_each_source_finished() -> None:
     times = iter([datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)])
     review = _review()
-    searchers = {"a": lambda _: _result("a", "1"), "b": lambda _: _result("b", "2")}
+    searchers: dict[str, Searcher] = {
+        "a": lambda _: _result("a", "1"),
+        "b": lambda _: _result("b", "2"),
+    }
     start_search(review, searchers, _run_now, now=lambda: next(times))
     assert [s.finished_at for s in review.searches.values()] == [
         datetime(2026, 1, 1, tzinfo=UTC),

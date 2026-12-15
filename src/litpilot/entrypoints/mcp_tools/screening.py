@@ -18,16 +18,13 @@ from litpilot.entrypoints.mcp_views import (
 )
 from litpilot.services.citations import citation_rounds
 from litpilot.services.full_text import full_text_counts
+from litpilot.services.outside_screening import IncludedFile, import_included
 from litpilot.services.review import SearchStatus
 from litpilot.services.screening import (
-    DEFAULT_MODELS,
-    IncludedFile,
-    PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
     draw_audit,
-    import_included,
     merged_away,
     pass_decisions,
     pending,
@@ -35,6 +32,7 @@ from litpilot.services.screening import (
     record_decisions,
     screening_status,
 )
+from litpilot.services.screening_pass import DEFAULT_MODELS, PassRunner
 
 
 class ScreeningInput(TypedDict):
@@ -84,7 +82,7 @@ class ScreeningTools:
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
         shown = todo[: max(1, min(size, 100))]
-        records = []
+        records: list[dict[str, Any]] = []
         for merged in shown:
             entry = screening_record(merged)
             if reviewer == "resolver":

@@ -1,11 +1,15 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
+from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
+from litpilot.services.outside_screening import IncludedFile, import_included
 from litpilot.services.review import (
     JudgeAnswer,
     OutsideScreening,
@@ -14,19 +18,17 @@ from litpilot.services.review import (
     SourceSearch,
 )
 from litpilot.services.screening import (
-    IncludedFile,
-    PassRunner,
     Reviewer,
     ScreeningError,
     Stage,
     draw_audit,
     exclusion_reasons,
-    import_included,
     included,
     pending,
     record_decisions,
     screening_status,
 )
+from litpilot.services.screening_pass import PassRunner
 
 NOON = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 TA, FT = Stage.TITLE_ABSTRACT, Stage.FULL_TEXT
@@ -54,7 +56,7 @@ def _review() -> Review:
     )
 
 
-def _keys(records: list) -> list[str]:
+def _keys(records: Sequence[MergedRecord]) -> list[str]:
     return [m.members[0] for m in records]
 
 
@@ -173,7 +175,7 @@ def test_an_automated_pass_on_an_imported_stage_fails_with_the_reason() -> None:
     _import(review, TA, Record("included", "db:1", "x"))
 
     class NoJudge:
-        def judge(self, system_prompt: str, prompt: str, schema: dict) -> JudgeAnswer:
+        def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer:
             raise AssertionError("the model must not be called")
 
     runner = PassRunner(NoJudge(), lambda: NOON, lambda _: None)

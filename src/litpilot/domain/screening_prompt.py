@@ -10,8 +10,9 @@ import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
+from litpilot.domain.json_values import at
 from litpilot.domain.screening import Verdict
 
 PROMPT_VERSION = "screening-v1"
@@ -140,15 +141,16 @@ def reply_schema(record_ids: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def _decisions(reply: object) -> list[dict[str, Any]]:
-    if not isinstance(reply, dict) or not isinstance(reply.get("decisions"), list):
+def _decisions(reply: object) -> list[dict[str, object]]:
+    decisions = at(reply, "decisions")
+    if not isinstance(decisions, list):
         raise ReplyError(_MISSING)
-    items: list[dict[str, Any]] = []
-    for position, item in enumerate(reply["decisions"], 1):
+    found: list[dict[str, object]] = []
+    for position, item in enumerate(cast(list[object], decisions), 1):
         if not isinstance(item, dict):
             raise ReplyError(f"Decision {position} is not an object")
-        items.append(item)
-    return items
+        found.append(cast(dict[str, object], item))
+    return found
 
 
 def parse_reply(reply: object, record_ids: Sequence[str]) -> list[tuple[str, Verdict, str]]:

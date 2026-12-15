@@ -231,23 +231,38 @@ def _same(a: tuple[object, ...], b: tuple[object, ...]) -> bool:
 class Review:
     id: str
     protocol: Protocol
-    searches: dict[str, SourceSearch] = field(default_factory=dict)
-    imports: list[ImportedFile] = field(default_factory=list)
-    imported_records: list[Record] = field(default_factory=list)
-    chases: list[CitationSearch] = field(default_factory=list)  # citation rounds, 1 first
+    searches: dict[str, SourceSearch] = field(default_factory=dict[str, SourceSearch])
+    imports: list[ImportedFile] = field(default_factory=list[ImportedFile])
+    imported_records: list[Record] = field(default_factory=list[Record])
+    chases: list[CitationSearch] = field(default_factory=list[CitationSearch])  # round 1 first
     # stage -> reviewer -> record key -> decision (see services.screening)
-    screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(default_factory=dict)
+    screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(
+        default_factory=dict[str, dict[str, dict[str, ScreeningDecision]]]
+    )
     # stage -> audit rounds, each the record keys drawn for it (round 1 first)
-    audit: dict[str, list[list[str]]] = field(default_factory=dict)
-    screening_criteria: dict[str, str] = field(default_factory=dict)  # stage -> criteria
-    screening_runs: dict[str, dict[str, ScreeningRun]] = field(default_factory=dict)
-    full_texts: dict[str, FullTextInfo] = field(default_factory=dict)  # record key -> outcome
-    outside_screening: dict[str, OutsideScreening] = field(default_factory=dict)  # by stage
+    audit: dict[str, list[list[str]]] = field(default_factory=dict[str, list[list[str]]])
+    # stage -> criteria
+    screening_criteria: dict[str, str] = field(default_factory=dict[str, str])
+    screening_runs: dict[str, dict[str, ScreeningRun]] = field(
+        default_factory=dict[str, dict[str, ScreeningRun]]
+    )
+    # record key -> full-text outcome
+    full_texts: dict[str, FullTextInfo] = field(default_factory=dict[str, FullTextInfo])
+    # stage -> a screening done in another tool
+    outside_screening: dict[str, OutsideScreening] = field(
+        default_factory=dict[str, OutsideScreening]
+    )
     # Data charting of the included studies (see services.extraction)
     extraction_form: tuple[FormField, ...] = ()
-    extractions: dict[str, dict[str, FieldValue]] = field(default_factory=dict)  # key -> field
-    verifications: dict[str, dict[str, FieldCheck]] = field(default_factory=dict)
-    extraction_runs: dict[str, ScreeningRun] = field(default_factory=dict)  # role -> run
+    # record key -> field name -> value
+    extractions: dict[str, dict[str, FieldValue]] = field(
+        default_factory=dict[str, dict[str, FieldValue]]
+    )
+    verifications: dict[str, dict[str, FieldCheck]] = field(
+        default_factory=dict[str, dict[str, FieldCheck]]
+    )
+    # role -> run
+    extraction_runs: dict[str, ScreeningRun] = field(default_factory=dict[str, ScreeningRun])
     output_folder: OutputFolder | None = None
     # Derived results, never saved or compared: see Memo.
     memo: Memo = field(default_factory=Memo, init=False, repr=False, compare=False)
