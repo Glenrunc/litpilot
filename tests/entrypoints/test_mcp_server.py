@@ -2919,3 +2919,97 @@ async def test_create_review_shows_how_europe_pmc_searches_a_truncated_phrase() 
             "title or abstract has the words in this order (any ending where '*' is)"
         ],
     }
+
+
+def test_every_step_that_changes_the_review_names_itself_in_the_output_folder(
+    tmp_path: Path,
+) -> None:
+    out, pdfs = tmp_path / "out", tmp_path / "pdfs"
+    out.mkdir()
+    pdfs.mkdir()
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources(
+        {"pubmed": _pubmed},
+        _chaser,
+        _suggest,
+        author_searcher=_author_search,
+        finder=_Finder(),
+    )
+    tools = mcp_server.Tools.build(ToolContext(store, sources, now=lambda: NOON, submit=_run_now))
+
+    def step() -> str | None:
+        review = store.get("r1")
+        assert review is not None
+        assert review.output_folder is not None
+        return review.output_folder.step
+
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    tools.output.set_output_folder("r1", str(out))
+    tools.search.search_sources("r1")
+    steps: list[str | None] = []
+    export = tmp_path / "embase.ris"
+    export.write_text("TY  - JOUR\nTI  - An imported study title, long enough\nER  - \n")
+    tools.search.import_export("r1", str(export), "embase")
+    steps.append(step())
+    tools.search.search_authors("r1", ["0000-0002-1825-0097"])
+    steps.append(step())
+    tools.citations.chase_citations("r1", identifiers=["10.1/a"])
+    steps.append(step())
+    tools.citations.drop_last_citation_round("r1")
+    steps.append(step())
+    for reviewer in ("first", "second"):
+        batch = tools.screening.screening_batch("r1", reviewer, size=100)["records"]
+        decisions: list[ScreeningInput] = [
+            {"record_id": r["record_id"], "decision": "include", "reason": "Fits"} for r in batch
+        ]
+        tools.screening.record_screening("r1", reviewer, decisions)
+    tools.citations.chase_next_round("r1", from_stage="title_abstract")
+    steps.append(step())
+    tools.screening.screening_audit("r1", size=1)
+    steps.append(step())
+    tools.extraction.set_extraction_form("r1", FORM)
+    steps.append(step())
+    tools.full_text.add_full_text_folder("r1", str(pdfs))
+    steps.append(step())
+    (pdfs / "a.pdf").write_bytes(make_pdf([["Supervised interval training lowered HbA1c"]]))
+    tools.full_text.add_full_text("r1", "pubmed:1", str(pdfs / "a.pdf"))
+    steps.append(step())
+    included = tmp_path / "included.ris"
+    included.write_text(f"TY  - JOUR\nTI  - {TITLE}\nDO  - 10.1/a\nER  - \n")
+    tools.screening.import_included("r1", str(included), "Rayyan", stage="full_text")
+    steps.append(step())
+    assert steps == [
+        "import_export",
+        "search_authors",
+        "chase_citations",
+        "drop_last_citation_round",
+        "chase_next_round",
+        "screening_audit",
+        "set_extraction_form",
+        "add_full_text_folder",
+        "add_full_text",
+        "import_included",
+    ]
+
+
+def test_direct_retrieval_does_not_retry_by_default() -> None:
+    finder = _FlakyFinder()
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, finder=finder)
+    tools = mcp_server.Tools.build(ToolContext(store, sources, now=lambda: NOON, submit=_run_now))
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    tools.search.search_sources("r1")
+    for reviewer in ("first", "second"):
+        decision: ScreeningInput = {
+            "record_id": "pubmed:1",
+            "decision": "include",
+            "reason": "Fits",
+        }
+        tools.screening.record_screening("r1", reviewer, [decision])
+    tools.full_text.retrieve_full_texts("r1")
+    again = tools.full_text.retrieve_full_texts("r1")
+    assert (again["retried"], finder.asked) == ([], ["pubmed:1"])
