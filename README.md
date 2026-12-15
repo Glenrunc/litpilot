@@ -237,7 +237,7 @@ To keep a project's reviews inside the project, in a folder git ignores (add it 
 the project's `.gitignore`), register the server for that project only, from its folder:
 
 ```bash
-claude mcp add -s local -e LITPILOT_REVIEWS_DIR=/absolute/path/to/project/.litpilot litpilot -- uv --directory /absolute/path/to/litpilot run litpilot-mcp
+claude mcp add -s local litpilot -e LITPILOT_REVIEWS_DIR=/absolute/path/to/project/.litpilot -- uv --directory /absolute/path/to/litpilot run litpilot-mcp
 ```
 
 **Claude Desktop:** add to `claude_desktop_config.json` (use the absolute path of `uv`
