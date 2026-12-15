@@ -10,6 +10,7 @@ from litpilot.domain.record import (
     normalise_doi,
     normalise_pmid,
     parse_year,
+    text_file_name,
 )
 
 
@@ -143,3 +144,16 @@ def test_first_author_surname(authors: tuple[str, ...], expected: str | None) ->
 )
 def test_first_page(pages: str | None, expected: str | None) -> None:
     assert first_page(pages) == expected
+
+
+@pytest.mark.parametrize(
+    ("key", "name"),
+    [
+        ("pubmed:123", "pubmed_123.txt"),
+        ("europepmc:MED:1", "europepmc_MED_1.txt"),
+        ("arxiv:hep-th/9901001", "arxiv_hep-th_9901001.txt"),
+        ("openalex:W1.v2", "openalex_W1.v2.txt"),
+    ],
+)
+def test_a_record_key_gives_a_safe_text_file_name(key: str, name: str) -> None:
+    assert text_file_name(key) == name

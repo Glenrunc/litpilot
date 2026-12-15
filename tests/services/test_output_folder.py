@@ -1,16 +1,19 @@
 import csv
 import io
+import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from litpilot.domain.chasing import ChaseResult, Seeds
+from litpilot.domain.export import CSV_COLUMNS
 from litpilot.domain.extraction import FormField
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
-from litpilot.services.output_folder import FILE_NAMES, output_files, refresh_output
+from litpilot.services.output_folder import FILE_NAMES, Refresher, output_files
 from litpilot.services.review import (
     CitationSearch,
     OutputFolder,
@@ -63,6 +66,7 @@ def test_a_new_review_gets_every_file_with_headers_only_where_nothing_exists_yet
             "included_full_text.csv",
             "prisma.md",
             "prisma_flow.svg",
+            "MANIFEST.json",
         ]
     )
     assert [row[1] for row in _rows(files["search.csv"])] == ["record_id", "db:1", "db:2", "db:3"]
@@ -155,6 +159,7 @@ class Recorder:
     def __init__(self, fail: str | None = None) -> None:
         self.calls: list[tuple[Path, list[str]]] = []
         self.files: dict[str, str] = {}
+        self.pruned: list[tuple[Path, str, set[str]]] = []
         self.fail = fail
 
     def write(self, folder: Path, files: Mapping[str, str]) -> None:
@@ -163,12 +168,15 @@ class Recorder:
         self.calls.append((folder, sorted(files)))
         self.files = dict(files)
 
+    def prune(self, folder: Path, subfolder: str, keep: set[str]) -> None:
+        self.pruned.append((folder, subfolder, keep))
+
 
 def test_a_refresh_writes_into_the_folder_and_records_when() -> None:
     review = _review()
     review.output_folder = OutputFolder("/data/out")
     writer = Recorder()
-    refresh_output(review, writer, lambda: NOON, "1.2.3", "import_export")
+    Refresher(writer, lambda: NOON, "1.2.3").refresh(review, "import_export")
     assert writer.calls == [(Path("/data/out"), sorted(FILE_NAMES))]
     assert review.output_folder == OutputFolder("/data/out", NOON, "import_export", None)
 
@@ -177,7 +185,7 @@ def test_a_failed_refresh_is_recorded_and_keeps_the_last_success() -> None:
     review = _review()
     earlier = datetime(2026, 12, 9, tzinfo=UTC)
     review.output_folder = OutputFolder("/data/out", earlier, "import_export")
-    refresh_output(review, Recorder(fail="disk full"), lambda: NOON, "1", "record_screening")
+    Refresher(Recorder(fail="disk full"), lambda: NOON, "1").refresh(review, "record_screening")
     assert review.output_folder == OutputFolder(
         "/data/out", earlier, "record_screening", "disk full"
     )
@@ -186,7 +194,7 @@ def test_a_failed_refresh_is_recorded_and_keeps_the_last_success() -> None:
 def test_without_an_output_folder_nothing_is_written() -> None:
     writer = Recorder()
     review = _review()
-    refresh_output(review, writer, lambda: NOON, "1", "record_screening")
+    Refresher(writer, lambda: NOON, "1").refresh(review, "record_screening")
     assert (writer.calls, review.output_folder) == ([], None)
 
 
@@ -194,7 +202,7 @@ def test_the_refresh_names_the_litpilot_version_in_status_and_prisma() -> None:
     review = _review()
     review.output_folder = OutputFolder("/data/out")
     writer = Recorder()
-    refresh_output(review, writer, lambda: NOON, "9.8.7", "import_export")
+    Refresher(writer, lambda: NOON, "9.8.7").refresh(review, "import_export")
     assert "- litpilot 9.8.7\n" in writer.files["STATUS.md"]
     assert "9.8.7" in writer.files["prisma.md"]
 
@@ -202,3 +210,87 @@ def test_the_refresh_names_the_litpilot_version_in_status_and_prisma() -> None:
 def test_an_undefined_kappa_is_said_so() -> None:
     status = output_files(_review(), NOON, "1", "set_output_folder")["STATUS.md"]
     assert "| Cohen's kappa (first vs second pass) | not defined | not defined |" in status
+
+
+class MemoryTexts:
+    def __init__(self, texts: Mapping[str, str]) -> None:
+        self.texts = dict(texts)
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        self.texts[key] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        return self.texts.get(key)
+
+
+def _manifest(files: Mapping[str, str]) -> dict[str, Any]:
+    return json.loads(files["MANIFEST.json"])
+
+
+def test_the_manifest_gives_the_format_version_and_each_file_s_columns() -> None:
+    review = _review()
+    review.extraction_form = (FormField("sample", "Participants studied"),)
+    files = output_files(review, NOON, "1.2.3", "set_extraction_form")
+    manifest = _manifest(files)
+    assert {k: manifest[k] for k in ("format_version", "litpilot_version", "review_id")} == {
+        "format_version": 1,
+        "litpilot_version": "1.2.3",
+        "review_id": "r1",
+    }
+    assert (manifest["refreshed_at"], manifest["step"]) == (
+        "2026-12-10T12:00:00+00:00",
+        "set_extraction_form",
+    )
+    columns = {name: entry.get("columns") for name, entry in manifest["files"].items()}
+    assert columns["search.csv"] == list(CSV_COLUMNS)
+    assert columns["included_full_text.csv"] == list(CSV_COLUMNS)
+    assert columns["citations.csv"] == [*CSV_COLUMNS, "round"]
+    assert columns["extraction.csv"] == _rows(files["extraction.csv"])[0]
+    assert (columns["STATUS.md"], columns["prisma.md"], columns["prisma_flow.svg"]) == (
+        None,
+        None,
+        None,
+    )
+    assert set(manifest["files"]) == set(files) - {"MANIFEST.json"}
+
+
+def test_the_full_texts_of_the_studies_included_on_full_text_are_written() -> None:
+    review = _review()
+    _decide(review, Stage.TITLE_ABSTRACT, {"db:1": IN, "db:2": IN, "db:3": IN})
+    _decide(review, Stage.FULL_TEXT, {"db:1": IN, "db:2": OUT, "db:3": IN})
+    texts = MemoryTexts({"db:1": "Full text one.", "db:2": "Excluded text."})
+    files = output_files(review, NOON, "1", "record_screening", texts)
+    assert {name: text for name, text in files.items() if name.startswith("fulltext/")} == {
+        "fulltext/db_1.txt": "Full text one."
+    }
+    manifest = _manifest(files)
+    assert manifest["full_texts"] == {"db:1": "fulltext/db_1.txt"}
+    assert manifest["full_texts_missing"] == ["db:3"]  # included, but no stored text
+
+
+def test_without_a_text_store_no_full_text_is_written() -> None:
+    review = _review()
+    _decide(review, Stage.TITLE_ABSTRACT, {"db:1": IN})
+    _decide(review, Stage.FULL_TEXT, {"db:1": IN})
+    files = output_files(review, NOON, "1", "record_screening")
+    assert not any(name.startswith("fulltext/") for name in files)
+    assert (_manifest(files)["full_texts"], _manifest(files)["full_texts_missing"]) == (
+        {},
+        ["db:1"],
+    )
+
+
+def test_a_refresh_removes_the_full_texts_of_studies_no_longer_included() -> None:
+    review = _review()
+    _decide(review, Stage.TITLE_ABSTRACT, {"db:1": IN})
+    _decide(review, Stage.FULL_TEXT, {"db:1": IN})
+    review.output_folder = OutputFolder("/data/out")
+    writer = Recorder()
+    Refresher(writer, lambda: NOON, "1", MemoryTexts({"db:1": "T"})).refresh(review, "x")
+    assert writer.pruned == [(Path("/data/out"), "fulltext", {"db_1.txt"})]
+
+
+def test_the_manifest_is_indented_json_ending_with_a_newline() -> None:
+    manifest = output_files(_review(), NOON, "1.2.3", "set_output_folder")["MANIFEST.json"]
+    assert manifest.startswith('{\n  "format_version": 1,\n  "litpilot_version": "1.2.3",\n')
+    assert manifest.endswith("\n}\n")

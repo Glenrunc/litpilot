@@ -1,6 +1,7 @@
 """End-to-end tests through a real MCP client connected in memory to the server."""
 
 import csv
+import json
 import logging
 import os
 import threading
@@ -2719,6 +2720,7 @@ async def test_output_folder_is_written_at_once_and_after_each_step(tmp_path: Pa
         "included_full_text.csv",
         "prisma.md",
         "prisma_flow.svg",
+        "MANIFEST.json",
     ]
     assert sorted(p.name for p in out.iterdir()) == sorted(set_["written"])
     assert before.count("\n") == 1  # header only before any decision
@@ -3067,3 +3069,34 @@ async def test_the_output_folder_may_sit_next_to_a_project_reviews_folder(
         )
     assert inside.endswith("is inside litpilot's own data folder: choose another folder")
     assert beside["output_folder"]["path"] == str(project / "screening")
+
+
+@pytest.mark.anyio
+async def test_the_output_folder_holds_the_included_full_texts(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    async with Client(_full_text_server(_Finder())) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        await _call(client, "retrieve_full_texts", review_id="r1")
+        included = ""
+        for verdict in ("include", "exclude"):  # included first, excluded later
+            for reviewer in ("first", "second"):
+                decision = {"record_id": "pubmed:1", "decision": verdict, "reason": "x: y"}
+                await _call(
+                    client,
+                    "record_screening",
+                    review_id="r1",
+                    reviewer=reviewer,
+                    decisions=[decision],
+                    stage="full_text",
+                )
+            if verdict == "include":
+                included = (out / "fulltext" / "pubmed_1.txt").read_text(encoding="utf-8")
+    assert included.startswith("In 40 adults, high-intensity interval training")
+    manifest = json.loads((out / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert (manifest["format_version"], manifest["full_texts"]) == (1, {})
+    assert list((out / "fulltext").iterdir()) == []  # excluded since: removed
