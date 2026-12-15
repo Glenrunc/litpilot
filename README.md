@@ -63,7 +63,7 @@ Each step is separate, so a review uses only what it needs:
 |---|---|
 | Review protocol (PICO / PCC / SPIDER, limits, JSON) | Done |
 | MeSH heading and synonym suggestions (NLM) | Done |
-| Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane, IEEE Xplore | Done, live validation pending |
+| Search strings: PubMed, Embase, Scopus, Web of Science, Cochrane, IEEE Xplore | Done; PubMed checked against PubMed, licensed databases pending ([protocol](benchmarks/search_strings/README.md)) |
 | Import of database exports (RIS, BibTeX, PubMed MEDLINE, WoS, Scopus CSV, litpilot's own RIS/CSV) | Done, real-export validation pending |
 | Deduplication with merge log | Done |
 | Versions of one work (preprint, paper, deposits) linked and counted once | Done |
