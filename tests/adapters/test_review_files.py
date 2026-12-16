@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import json
 import os
 from datetime import UTC, datetime
@@ -15,6 +16,8 @@ from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
     CitationSearch,
+    CriteriaVersion,
+    EarlierRun,
     FullTextInfo,
     ImportedFile,
     JobError,
@@ -412,7 +415,7 @@ def test_output_folder_loads_back_and_is_none_in_older_reviews(tmp_path: Path) -
 def test_a_saved_review_states_its_format_version(tmp_path: Path) -> None:
     ReviewFiles(tmp_path).save(_review())
     data = json.loads((tmp_path / "abc123def456" / "review.json").read_text(encoding="utf-8"))
-    assert data["format_version"] == FORMAT_VERSION == 1
+    assert data["format_version"] == FORMAT_VERSION == 2
 
 
 def test_a_review_saved_before_format_versions_loads_as_version_1(tmp_path: Path) -> None:
@@ -430,12 +433,12 @@ def test_a_review_from_a_newer_litpilot_is_refused_with_a_clear_message(tmp_path
     files.save(_review())
     path = tmp_path / "abc123def456" / "review.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["format_version"] = 2
+    data["format_version"] = 3
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ReviewFileError) as exc_info:
         files.load("abc123def456")
     assert str(exc_info.value) == (
-        f"{path} was saved by a newer litpilot (review format 2; this one reads up to 1): "
+        f"{path} was saved by a newer litpilot (review format 3; this one reads up to 2): "
         "update litpilot to open it"
     )
 
@@ -491,3 +494,118 @@ def test_job_errors_are_saved_and_older_reviews_load_without_them(tmp_path: Path
     old = files.load("r1")
     assert old is not None
     assert old.job_errors == {}
+
+
+def test_criteria_versions_history_and_earlier_runs_are_saved(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    v1, v2 = "Include A.", "Include A with patients."
+    review.screening_criteria = {"full_text": v2}
+    review.criteria_versions = {
+        "full_text": [
+            CriteriaVersion(1, v1, "a" * 64, DAY),
+            CriteriaVersion(2, v2, "b" * 64, DAY, "Narrower population", ("db:1", "db:2")),
+        ]
+    }
+    review.screening = {
+        "full_text": {"first": {"db:1": ScreeningDecision(Verdict.EXCLUDE, "Wrong: x", DAY, 2)}}
+    }
+    review.screening_history = {  # a version 2 decision replaced under a version 3
+        "full_text": {"first": {"db:1": [ScreeningDecision(Verdict.INCLUDE, "Fits", DAY, 2)]}}
+    }
+    old_run = ScreeningRun("claude -p", "screening-v1", "a" * 64, DAY)
+    review.screening_runs = {
+        "full_text": {
+            "first": ScreeningRun(
+                "claude -p", "v", "b" * 64, DAY, status=SearchStatus.DONE, criteria_version=2
+            )
+        }
+    }
+    review.earlier_runs = [EarlierRun("full_text", "first", old_run)]
+    files.save(review)
+    data = json.loads((tmp_path / "r1" / "review.json").read_text(encoding="utf-8"))
+    assert data["format_version"] == 2
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.criteria_versions == review.criteria_versions
+    assert loaded.screening == review.screening
+    assert loaded.screening_history == review.screening_history
+    assert loaded.screening_runs == review.screening_runs
+    [earlier] = loaded.earlier_runs
+    assert (earlier.stage, earlier.reviewer, earlier.run.criteria_sha256) == (
+        "full_text",
+        "first",
+        "a" * 64,
+    )
+
+
+def test_a_review_saved_before_criteria_versions_loads_its_criteria_as_version_1(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.screening = {
+        "full_text": {"first": {"db:1": ScreeningDecision(Verdict.INCLUDE, "Fits", DAY)}}
+    }
+    later = datetime(2026, 12, 3, tzinfo=UTC)
+    review.screening_runs = {
+        "full_text": {
+            "second": ScreeningRun("m", "v", "h", later, status=SearchStatus.DONE),
+            "first": ScreeningRun("m", "v", "h", DAY, status=SearchStatus.DONE),
+        }
+    }
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    # As written by format 1: no versions, no history, decisions and runs without version
+    data["format_version"] = 1
+    data["screening_criteria"] = {"full_text": "Include A."}
+    for name in ("criteria_versions", "screening_history", "earlier_runs"):
+        del data[name]
+    del data["screening"]["full_text"]["first"]["db:1"]["criteria_version"]
+    for run in data["screening_runs"]["full_text"].values():
+        del run["criteria_version"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r1")
+    assert loaded is not None
+    sha = hashlib.sha256(b"Include A.").hexdigest()
+    # adopted when the stage's first pass started
+    assert loaded.criteria_versions == {"full_text": [CriteriaVersion(1, "Include A.", sha, DAY)]}
+    assert loaded.screening["full_text"]["first"]["db:1"].criteria_version == 1
+    assert {r.criteria_version for r in loaded.screening_runs["full_text"].values()} == {1}
+    assert (loaded.screening_history, loaded.earlier_runs) == ({}, [])
+
+
+def test_criteria_of_a_stage_without_any_pass_load_as_version_1_with_no_date(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(Review(id="r1", protocol=PROTOCOL))
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["format_version"] = 1
+    data["screening_criteria"] = {"title_abstract": "Include B."}
+    del data["criteria_versions"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r1")
+    assert loaded is not None
+    sha = hashlib.sha256(b"Include B.").hexdigest()
+    assert loaded.criteria_versions == {
+        "title_abstract": [CriteriaVersion(1, "Include B.", sha, None)]
+    }
+
+
+def test_a_format_1_review_saved_before_screening_existed_has_no_criteria(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(Review(id="r1", protocol=PROTOCOL))
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["format_version"] = 1
+    for name in ("criteria_versions", "screening_criteria"):
+        del data[name]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.criteria_versions == {}
