@@ -143,6 +143,30 @@ class ScreeningDecision:
     verdict: Verdict
     reason: str
     decided_at: datetime
+    criteria_version: int = 1  # the version of the stage's criteria it applied
+
+
+@dataclass(frozen=True)
+class CriteriaVersion:
+    """One version of a stage's eligibility criteria. A version after the first is a
+    protocol amendment: the records the stage included under the previous version are
+    judged again under it (rescreen); the others keep their verdict."""
+
+    number: int  # 1 for the original criteria
+    text: str
+    sha256: str
+    adopted_at: datetime | None  # None for criteria saved before versions were kept
+    reason: str = ""  # why the criteria were amended; empty for version 1
+    rescreen: tuple[str, ...] = ()  # source keys of the records to judge again
+
+
+@dataclass(frozen=True)
+class EarlierRun:
+    """A screening pass replaced by a pass under a later version of the criteria."""
+
+    stage: str
+    reviewer: str
+    run: "ScreeningRun"
 
 
 @dataclass(frozen=True)
@@ -206,6 +230,7 @@ class ScreeningRun:
     # What the calls would cost at API prices, as the CLI reports it; with a Claude
     # subscription nothing is billed, the calls count against the plan's usage limits.
     api_equivalent_usd: float = 0.0
+    criteria_version: int = 1  # the version of the stage's criteria the pass applied
 
 
 class Memo:
@@ -250,8 +275,17 @@ class Review:
     )
     # stage -> audit rounds, each the record keys drawn for it (round 1 first)
     audit: dict[str, list[list[str]]] = field(default_factory=dict[str, list[list[str]]])
-    # stage -> criteria
+    # stage -> the criteria in force (the text of the latest version)
     screening_criteria: dict[str, str] = field(default_factory=dict[str, str])
+    # stage -> every version of its criteria, the first first (see CriteriaVersion)
+    criteria_versions: dict[str, list[CriteriaVersion]] = field(
+        default_factory=dict[str, list[CriteriaVersion]]
+    )
+    # stage -> reviewer -> record key -> decisions replaced under a later version
+    screening_history: dict[str, dict[str, dict[str, list[ScreeningDecision]]]] = field(
+        default_factory=dict[str, dict[str, dict[str, list[ScreeningDecision]]]]
+    )
+    earlier_runs: list[EarlierRun] = field(default_factory=list[EarlierRun])
     screening_runs: dict[str, dict[str, ScreeningRun]] = field(
         default_factory=dict[str, dict[str, ScreeningRun]]
     )

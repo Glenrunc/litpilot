@@ -668,7 +668,8 @@ def test_refusal_messages_in_full() -> None:
         runner.begin(review, TA, SECOND, "Other")
     assert str(changed.value) == (
         "These criteria differ from those already used at this stage: both passes and the "
-        "resolver must apply the same criteria"
+        "resolver must apply the same criteria (to change them, amend them with "
+        "amend_criteria)"
     )
 
 

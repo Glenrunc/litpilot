@@ -1,6 +1,5 @@
 """Automated screening passes: each batch judged by a fresh, isolated model session."""
 
-import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -19,12 +18,21 @@ from litpilot.domain.screening_prompt import (
     parse_partial_reply,
     reply_schema,
 )
-from litpilot.services.review import Clock, Judge, JudgeAnswer, Review, ScreeningRun, SearchStatus
+from litpilot.services.review import (
+    Clock,
+    EarlierRun,
+    Judge,
+    JudgeAnswer,
+    Review,
+    ScreeningRun,
+    SearchStatus,
+)
 from litpilot.services.screening import (
     Reviewer,
     ScreeningError,
     Stage,
     TextStore,
+    adopt_criteria,
     inconsistent_works,
     pass_decisions,
     pending,
@@ -75,21 +83,18 @@ class PassRunner:
                 "Automated full-text screening needs the full texts: retrieve them first "
                 "(retrieve_full_texts)"
             )
-        text = criteria.strip()
-        if not text:
-            raise ScreeningError("Give the eligibility criteria the pass must apply")
-        if review.screening_criteria.get(stage, text) != text:
-            raise ScreeningError(
-                "These criteria differ from those already used at this stage: both passes "
-                "and the resolver must apply the same criteria"
-            )
-        review.screening_criteria[stage] = text
-        review.screening_runs.setdefault(stage, {})[reviewer] = ScreeningRun(
+        version = adopt_criteria(review, stage, criteria, self.now)
+        runs = review.screening_runs.setdefault(stage, {})
+        earlier = runs.get(reviewer)
+        if earlier is not None and earlier.criteria_version < version.number:
+            review.earlier_runs.append(EarlierRun(stage, reviewer, earlier))
+        runs[reviewer] = ScreeningRun(
             method=METHOD,
             prompt_version=PROMPT_VERSION,
-            criteria_sha256=hashlib.sha256(text.encode()).hexdigest(),
+            criteria_sha256=version.sha256,
             started_at=self.now(),
             model=self.model,
+            criteria_version=version.number,
         )
         self.save(review)
 
