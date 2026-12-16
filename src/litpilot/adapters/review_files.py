@@ -366,8 +366,12 @@ class ReviewFiles:
 
     def _write_text(self, path: Path, text: str) -> None:
         temporary = path.with_suffix(".tmp")
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, path)
+        try:
+            temporary.write_text(text, encoding="utf-8")
+            os.replace(temporary, path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)  # a failed write leaves nothing behind
+            raise
 
     def save(self, review: Review) -> None:
         folder = self._folder(review.id)

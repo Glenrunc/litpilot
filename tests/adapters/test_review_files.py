@@ -465,3 +465,11 @@ def test_source_warnings_are_saved_and_older_results_load_without_them(tmp_path:
     old = files.load("r1")
     assert old is not None
     assert old.searches["pubmed"].result == dataclasses.replace(warned, warnings=())
+
+
+def test_a_text_that_cannot_be_written_leaves_no_temporary_file(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    with pytest.raises(UnicodeEncodeError):
+        files.save_text("r1", "db:1", "lone half " + chr(0xD835))
+    assert sorted(p.name for p in (tmp_path / "r1" / "fulltext").iterdir()) == []
+    assert files.load_text("r1", "db:1") is None
