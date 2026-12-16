@@ -10,6 +10,7 @@ from pdf_maker import make_pdf
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic._font import HAS_FONTTOOLS
 
+from litpilot.adapters import full_text
 from litpilot.adapters.full_text import (
     MAX_PDF_BYTES,
     FullText,
@@ -513,3 +514,32 @@ def test_europe_pmc_search_failure_is_reported_once_named() -> None:
     with pytest.raises(FullTextError) as exc_info:
         fetcher.fetch(_record())
     assert str(exc_info.value) == "no open-access PDF found; Europe PMC: HTTP 400: bad query"
+
+
+HIGH, LOW = chr(0xD835), chr(0xDC59)  # the UTF-16 halves of U+1D459, italic l
+
+
+class _PageWithSurrogates:
+    """What pypdf returned for arXiv 2607.27267: mathematical letters as UTF-16 surrogate
+    pairs, some of them broken into lone halves."""
+
+    def extract_text(self) -> str:
+        return f"Let {HIGH} = ({HIGH}{LOW}, x) end"
+
+
+class _ReaderWithSurrogates:
+    def __init__(self, stream: object) -> None:
+        self.pages = [_PageWithSurrogates()]
+
+
+def test_extracted_text_is_made_encodable(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A text with lone surrogates cannot be written as UTF-8, which stopped a whole
+    # retrieval run. Pairs become their character, lone halves the replacement character.
+    monkeypatch.setattr(full_text, "PdfReader", _ReaderWithSurrogates)
+    text, pages = extract_text(b"%PDF-1.4")
+    assert (text, pages) == (f"Let {chr(0xFFFD)} = ({chr(0x1D459)}, x) end", 1)
+    assert text.encode("utf-8")  # writable
+
+
+def test_text_without_surrogates_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert extract_text(PDF)[0] == "Redacting customer data\nbefore prompting.\n\nSecond page."

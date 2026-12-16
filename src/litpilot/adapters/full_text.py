@@ -61,11 +61,19 @@ class FullText:
     text: str
 
 
+def encodable(text: str) -> str:
+    """The text with every UTF-16 surrogate pair joined into its character and every lone
+    surrogate replaced by U+FFFD. pypdf can return such halves (e.g. for mathematical
+    letters), and a text holding one cannot be written as UTF-8. Screening and charting
+    read the stored text, so quotes are checked against this same text."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def extract_text(data: bytes) -> tuple[str, int]:
     """(text, page count); pages are separated by a blank line."""
     try:
         reader = PdfReader(io.BytesIO(data))
-        pages = [(page.extract_text() or "").strip() for page in reader.pages]
+        pages = [encodable(page.extract_text() or "").strip() for page in reader.pages]
     except (PdfReadError, ValueError, KeyError, TypeError) as exc:
         raise FullTextError(f"unreadable PDF: {exc}") from exc
     text = "\n\n".join(p for p in pages if p)
