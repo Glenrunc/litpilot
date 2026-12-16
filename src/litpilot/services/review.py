@@ -178,6 +178,15 @@ class OutputFolder:
     error: str | None = None  # why the last refresh failed; None when it succeeded
 
 
+@dataclass(frozen=True)
+class JobError:
+    """An error that escaped a background job: shown by the status tools until the same
+    step runs again."""
+
+    at: datetime
+    error: str  # "<exception type>: <message>"
+
+
 @dataclass
 class ScreeningRun:
     """How an automated screening pass was run, for the methods section."""
@@ -264,6 +273,8 @@ class Review:
     # role -> run
     extraction_runs: dict[str, ScreeningRun] = field(default_factory=dict[str, ScreeningRun])
     output_folder: OutputFolder | None = None
+    # step (e.g. "retrieve_full_texts") -> the error its last background job raised
+    job_errors: dict[str, JobError] = field(default_factory=dict[str, JobError])
     # Derived results, never saved or compared: see Memo.
     memo: Memo = field(default_factory=Memo, init=False, repr=False, compare=False)
 

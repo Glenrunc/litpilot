@@ -12,7 +12,7 @@ from litpilot.domain.record import Record
 from litpilot.domain.sources import SourceError
 from litpilot.domain.validation import check_known_studies
 from litpilot.entrypoints.mcp_tools.common import ToolContext, read_export
-from litpilot.entrypoints.mcp_views import record_summary
+from litpilot.entrypoints.mcp_views import job_errors_summary, record_summary
 from litpilot.services.review import Review, add_author_search, import_export, start_search
 
 
@@ -61,7 +61,7 @@ class SearchTools:
                 else:
                     self.context.step_done(review, "search_sources")
 
-            self.context.submit(run)
+            self.context.background(review, "search_sources", run)
 
         start_search(
             review,
@@ -101,6 +101,7 @@ class SearchTools:
             "searching": review.searching,
             "sources": results,
             "warnings": warnings,
+            "job_errors": job_errors_summary(review),
             **self._counts(review),
         }
 

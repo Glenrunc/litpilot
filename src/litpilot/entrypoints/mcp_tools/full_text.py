@@ -16,6 +16,8 @@ from litpilot.services.full_text import (
 )
 from litpilot.services.screening import ScreeningError, Stage, included
 
+STEP = "retrieve_full_texts"
+
 
 class FullTextTools:
     """Each name in NAMES is one MCP tool."""
@@ -47,23 +49,23 @@ class FullTextTools:
         if review.id not in self._retrieving:
             self._retrieving.add(review.id)
 
+            def retrieve() -> None:
+                store = self.context.store
+                retrieve_full_texts(review, finder, store, self.context.now, store.save)
+                self.context.step_done(review, STEP)
+
             def job() -> None:
-                try:
-                    retrieve_full_texts(
-                        review,
-                        finder,
-                        self.context.store,
-                        self.context.now,
-                        self.context.store.save,
-                    )
-                finally:
-                    self._retrieving.discard(review.id)
-                    self.context.step_done(review, "retrieve_full_texts")
+                # The error is recorded before the run counts as finished, so a caller
+                # waiting for it sees the error with "running": false.
+                self.context.guarded(review, STEP, retrieve)
+                self._retrieving.discard(review.id)
 
             self.context.submit(job)
         self.context.wait_while(lambda: review.id in self._retrieving, wait_seconds)
+        error = review.job_errors.get(STEP)
         return {
             "running": review.id in self._retrieving,
+            "error": error.error if error is not None else None,
             "retried": retried,
             "full_texts": full_text_counts(review)._asdict(),
             "not_retrieved": {

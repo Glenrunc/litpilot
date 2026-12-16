@@ -6,7 +6,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from litpilot.domain.extraction import ExtractionError, FormField, charting_csv
 from litpilot.entrypoints.mcp_tools.common import ToolContext, write_file
-from litpilot.entrypoints.mcp_views import run_summary
+from litpilot.entrypoints.mcp_views import job_errors_summary, run_summary
 from litpilot.services.extraction import (
     DEFAULT_EXTRACTION_MODELS,
     ExtractionRunner,
@@ -99,7 +99,7 @@ class ExtractionTools:
             runner.run(review, Role(role), limit)
             self.context.step_done(review, "run_extraction")
 
-        self.context.submit(run_extraction)
+        self.context.background(review, "run_extraction", run_extraction)
         return {"role": role, "started": True}
 
     def extraction_status(self, review_id: str) -> dict[str, Any]:
@@ -116,6 +116,7 @@ class ExtractionTools:
             "verified": status.verified,
             "corrected_fields": status.corrected_fields,
             "runs": {role: run_summary(run) for role, run in review.extraction_runs.items()},
+            "job_errors": job_errors_summary(review),
         }
 
     def export_extraction(

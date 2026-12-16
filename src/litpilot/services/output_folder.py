@@ -154,8 +154,11 @@ class Refresher:
         try:
             self.writer.write(folder, files)
             self.writer.prune(folder, FULL_TEXT_FOLDER, keep)
-        except OSError as exc:
+        except OSError as exc:  # folder gone, permission, disk full
             output.error = str(exc)
+            return
+        except Exception as exc:  # anything else: still never fails the step
+            output.error = f"{type(exc).__name__}: {exc}"
             return
         output.refreshed_at, output.error = moment, None
 
