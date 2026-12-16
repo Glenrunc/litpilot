@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from mcp import Client
@@ -144,7 +144,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_twenty_nine_tools_with_instructions() -> None:
+async def test_lists_the_thirty_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -167,6 +167,7 @@ async def test_lists_the_twenty_nine_tools_with_instructions() -> None:
         "screening_status",
         "screening_audit",
         "run_screening_pass",
+        "amend_criteria",
         "retrieve_full_texts",
         "add_full_text",
         "add_full_text_folder",
@@ -1286,6 +1287,8 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
         "job_errors": {},
         "runs": {},
+        "criteria": [],
+        "amendments": [],
     }
 
 
@@ -1452,6 +1455,7 @@ async def test_automated_passes_screen_every_record_with_a_trace() -> None:
             "requoted": 0,
             "api_equivalent_usd": 0.25,
             "error": None,
+            "criteria_version": 1,
         },
         "second": {
             "status": "done",
@@ -1463,6 +1467,7 @@ async def test_automated_passes_screen_every_record_with_a_trace() -> None:
             "requoted": 0,
             "api_equivalent_usd": 0.25,
             "error": None,
+            "criteria_version": 1,
         },
     }
 
@@ -3218,3 +3223,105 @@ def test_a_guarded_job_error_that_cannot_be_saved_stays_in_memory_and_is_logged(
         "run_extraction failed for review r1",
         "the error of run_extraction could not be saved",
     ]
+
+
+STRICTER = "Include: trials of HIIT in adults over 60 with type 2 diabetes."
+
+
+class _StricterJudge(_Judge):
+    """As _Judge, but under the stricter criteria it excludes every record."""
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> _Answer:
+        answer = super().judge(system_prompt, prompt, schema)
+        if "over 60" not in prompt:
+            return answer
+        structured = cast(dict[str, Any], answer.structured)
+        for row in structured["decisions"]:
+            row["decision"], row["reason"] = "exclude", "Wrong population: under 60"
+        return answer
+
+
+@pytest.mark.anyio
+async def test_amended_criteria_re_screen_the_full_text_includes(tmp_path: Path) -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex}
+    sources = Sources(
+        searchers, _chaser, _suggest, judge=lambda m: _StricterJudge(m, []), finder=_Finder()
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+
+    async def full_text_pass(reviewer: str, criteria: str) -> None:
+        await _call(
+            client,
+            "run_screening_pass",
+            review_id="r1",
+            reviewer=reviewer,
+            criteria=criteria,
+            stage="full_text",
+        )
+
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        await _call(client, "retrieve_full_texts", review_id="r1")
+        for reviewer in ("first", "second"):
+            await full_text_pass(reviewer, CRITERIA)
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        amended = await _call(
+            client,
+            "amend_criteria",
+            review_id="r1",
+            stage="full_text",
+            criteria=STRICTER,
+            reason="Protocol amendment: older adults only",
+        )
+        step = (await _call(client, "screening_status", review_id="r1"))["output_folder"]["step"]
+        refused = await _error(
+            client,
+            "run_screening_pass",
+            review_id="r1",
+            reviewer="first",
+            criteria=CRITERIA,
+            stage="full_text",
+        )
+        waiting = await _call(client, "screening_status", review_id="r1", stage="full_text")
+        again = await _error(
+            client,
+            "amend_criteria",
+            review_id="r1",
+            stage="full_text",
+            criteria=STRICTER,
+            reason="Again",
+        )
+        for reviewer in ("first", "second"):
+            await full_text_pass(reviewer, STRICTER)
+        status = await _call(client, "screening_status", review_id="r1", stage="full_text")
+        report = (await _call(client, "prisma_report", review_id="r1"))["markdown"]
+    assert amended == {"stage": "full_text", "version": 2, "rescreen": 1}
+    assert again == (
+        "Error executing tool amend_criteria: These are already the criteria in force (version 2)"
+    )
+    assert step == "amend_criteria"
+    assert "criteria version 2" in report
+    assert refused.endswith("(to change them, amend them with amend_criteria)")
+    assert (waiting["included"], waiting["undecided"]) == (0, 2)
+    assert [(c["version"], c["reason"], c["rescreen"]) for c in status["criteria"]] == [
+        (1, "", 0),
+        (2, "Protocol amendment: older adults only", 1),
+    ]
+    [amendment] = status["amendments"]
+    assert amendment["decided"] == {"first": 1, "second": 1, "resolver": 0}
+    assert (amendment["excluded"], amendment["reasons"]) == (1, [["Wrong population", 1]])
+    assert amendment["agreement"]["compared"] == 1
+    assert (status["included"], status["excluded"]) == (0, 1)
+    assert status["runs"]["first"]["criteria_version"] == 2
+    status_md = (out / "STATUS.md").read_text(encoding="utf-8")
+    assert (
+        "| full text | 2 | 2026-12-01 | Protocol amendment: older adults only | 1 | 1 | 1 |\n"
+        in status_md
+    )
+    assert "Excluded after the criteria amendment (version 2): 1" in report

@@ -73,6 +73,21 @@ class PassMethod:
     criteria_sha256: str
     finished_on: date | None
     status: str  # done, failed, running
+    criteria_version: int = 1
+
+
+@dataclass(frozen=True)
+class CriteriaAmendment:
+    """A stage's eligibility criteria amended after screening (a protocol deviation)."""
+
+    stage: str  # "full text"
+    version: int  # 2 for the first amendment
+    adopted_on: date | None
+    reason: str
+    rescreen: int  # records the stage included before, judged again
+    excluded: int  # of them, excluded under the amended criteria
+    reasons: tuple[tuple[str, int], ...]  # their exclusion reasons by category
+    agreement: Agreement  # first versus second pass on the records judged again
 
 
 @dataclass(frozen=True)
@@ -95,6 +110,7 @@ class ScreeningCounts:
     outside: tuple[tuple[str, str], ...] = ()
     # Included studies reported in several records (VERSION_RULE), as their record keys
     versions: tuple[tuple[str, ...], ...] = ()
+    amendments: tuple[CriteriaAmendment, ...] = ()  # criteria amended after screening
 
     @property
     def included_reports(self) -> int:
@@ -378,8 +394,21 @@ def _selection_text(s: ScreeningCounts) -> str:
         + f"{s.assessed} reports assessed, {excluded_full_text} excluded"
         + (f" ({reasons})" if reasons else "")
         + f"; agreement {_stage_agreement(s, _STAGES[1], s.agreement_full_text)}. "
-        f"Studies included: {s.included}{_versions_text(s)}.{audit} "
+        f"Studies included: {s.included}{_versions_text(s)}.{audit}"
+        f"{''.join(_amendment_text(a) for a in s.amendments)} "
         f"{_who_screened(s.passes, retrieval_known=s.sought is not None)}"
+    )
+
+
+def _amendment_text(a: CriteriaAmendment) -> str:
+    adopted = f" on {a.adopted_on.isoformat()}" if a.adopted_on else ""
+    reasons = "; ".join(f"{reason}: {n}" for reason, n in a.reasons)
+    return (
+        f" Protocol amendment: the {a.stage} eligibility criteria were amended{adopted} "
+        f"(version {a.version}; reason: {a.reason}), and the {a.rescreen} records included "
+        f"before were judged again; agreement between the passes "
+        f"{_agreement_text(a.agreement)}. Excluded after the criteria amendment (version "
+        f"{a.version}): {a.excluded}" + (f" ({reasons})" if reasons else "") + "."
     )
 
 
@@ -399,9 +428,10 @@ def _pass_text(p: PassMethod) -> str:
         if p.status == "done" and p.finished_on is not None
         else f"not finished ({p.status})"
     )
+    version = f", criteria version {p.criteria_version}" if p.criteria_version > 1 else ""
     return (
         f"{p.stage}, {p.reviewer} pass: {p.method}, model {p.model or 'not reported'}, "
-        f"prompt {p.prompt_version}, {when}"
+        f"prompt {p.prompt_version}{version}, {when}"
     )
 
 
@@ -561,7 +591,15 @@ def _selection(
         (
             None,
             [f"Reports assessed for eligibility (n = {s.assessed})"],
-            [f"Reports excluded (n = {s.assessed - s.included_reports})", *_reason_lines(s)],
+            [
+                f"Reports excluded (n = {s.assessed - s.included_reports})",
+                *_reason_lines(s),
+                *(
+                    f"  after the criteria amendment, v{a.version} (n = {a.excluded})"
+                    for a in s.amendments
+                    if a.stage == _STAGES[1]
+                ),
+            ],
         ),
         (
             "Included",

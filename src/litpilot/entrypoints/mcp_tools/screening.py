@@ -25,6 +25,7 @@ from litpilot.services.screening import (
     Reviewer,
     ScreeningError,
     Stage,
+    amendments,
     draw_audit,
     merged_away,
     pass_decisions,
@@ -33,6 +34,7 @@ from litpilot.services.screening import (
     record_decisions,
     screening_status,
 )
+from litpilot.services.screening import amend_criteria as amend
 from litpilot.services.screening_pass import DEFAULT_MODELS, PassRunner
 
 
@@ -51,6 +53,7 @@ class ScreeningTools:
         "screening_status",
         "screening_audit",
         "run_screening_pass",
+        "amend_criteria",
         "import_included",
     )
 
@@ -138,6 +141,7 @@ class ScreeningTools:
         reviewer="resolver" on any of their records)."""
         review = self.context.review(review_id)
         status = screening_status(review, Stage(stage))
+        rescreen = {a.version.number: a.rescreen for a in amendments(review, Stage(stage))}
         return {
             "stage": stage,
             "records": status.records,
@@ -176,9 +180,30 @@ class ScreeningTools:
             "full_texts": full_text_counts(review)._asdict(),
             "job_errors": job_errors_summary(review),
             "runs": {
-                reviewer: run_summary(run)
+                reviewer: {**run_summary(run), "criteria_version": run.criteria_version}
                 for reviewer, run in review.screening_runs.get(stage, {}).items()
             },
+            "criteria": [
+                {
+                    "version": v.number,
+                    "sha256": v.sha256,
+                    "adopted_at": v.adopted_at.isoformat() if v.adopted_at else None,
+                    "reason": v.reason,
+                    "rescreen": rescreen.get(v.number, 0),  # records to judge again
+                }
+                for v in review.criteria_versions.get(stage, [])
+            ],
+            "amendments": [
+                {
+                    "version": a.version.number,
+                    "rescreen": a.rescreen,
+                    "decided": dict(a.decided),
+                    "agreement": agreement_summary(a.agreement),
+                    "excluded": a.excluded,
+                    "reasons": [list(r) for r in a.reasons],
+                }
+                for a in amendments(review, Stage(stage))
+            ],
         }
 
     def screening_audit(
@@ -258,6 +283,29 @@ class ScreeningTools:
 
         self.context.background(review, "run_screening_pass", run_pass)
         return {"stage": stage, "reviewer": reviewer, "started": True}
+
+    def amend_criteria(
+        self,
+        review_id: str,
+        stage: Literal["title_abstract", "full_text"],
+        criteria: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Amend a stage's eligibility criteria (a protocol amendment, reported in
+        PRISMA): the new text becomes the stage's next criteria version, and reason says
+        why. The records the stage includes now are judged again under it, the excluded
+        ones keep their verdict. Then run_screening_pass with the new criteria, for
+        reviewer="first", "second", then "resolver": the passes judge those records and any
+        not decided yet; earlier decisions are kept as history. A record is then included
+        only if included under the new version. Refused while a pass of the stage runs."""
+        review = self.context.review(review_id)
+        try:
+            version = amend(review, Stage(stage), criteria, reason, self.context.now)
+        except ScreeningError as exc:
+            raise ToolError(str(exc)) from exc
+        self.context.step_done(review, "amend_criteria")
+        rescreen = amendments(review, Stage(stage))[-1].rescreen  # records, not source keys
+        return {"stage": stage, "version": version.number, "rescreen": rescreen}
 
     def import_included(
         self,

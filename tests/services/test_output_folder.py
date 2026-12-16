@@ -16,6 +16,7 @@ from litpilot.domain.sources import SourceResult
 from litpilot.services.output_folder import FILE_NAMES, Refresher, output_files
 from litpilot.services.review import (
     CitationSearch,
+    CriteriaVersion,
     OutputFolder,
     Review,
     SearchStatus,
@@ -306,3 +307,32 @@ def test_any_failure_of_a_refresh_is_recorded_not_raised() -> None:
 
     Refresher(Broken(), lambda: NOON, "1").refresh(review, "record_screening")
     assert review.output_folder.error == "ValueError: unexpected"
+
+
+def test_status_lists_the_criteria_amendments_of_each_stage() -> None:
+    review = _review()
+    _decide(review, Stage.TITLE_ABSTRACT, {"db:1": IN, "db:2": IN, "db:3": OUT})
+    review.screening_criteria = {"title_abstract": "A."}
+    review.criteria_versions = {
+        "title_abstract": [
+            CriteriaVersion(1, "A.", "a" * 64, None),
+            CriteriaVersion(2, "B.", "b" * 64, None, "Narrower", ("db:1", "db:2")),
+        ]
+    }
+    _decide(review, Stage.TITLE_ABSTRACT, {"db:1": IN, "db:2": OUT})
+    status = output_files(review, NOON, "1", "record_screening")["STATUS.md"]
+    assert (
+        "## Criteria amendments\n"
+        "\n"
+        "| Stage | Version | Adopted | Reason | Included before, judged again | Judged by both "
+        "passes | Excluded after the amendment |\n"
+        "|---|---:|---|---|---:|---:|---:|\n"
+        "| title and abstract | 2 | unknown | Narrower | 2 | 2 | 1 |\n"
+        "\n"
+        "## Full texts\n"
+    ) in status
+
+
+def test_status_has_no_amendment_section_without_an_amendment() -> None:
+    status = output_files(_review(), NOON, "1", "set_output_folder")["STATUS.md"]
+    assert "Criteria amendments" not in status

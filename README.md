@@ -116,7 +116,7 @@ Claude Desktop does not find it, e.g. from `which uv`):
 | Question and search strings | `suggest_terms`, `create_review`, `list_reviews` |
 | Search | `search_sources`, `search_status`, `search_authors`, `import_export`, `deduplicate`, `check_known_studies` |
 | Citation searching | `chase_citations`, `chase_next_round`, `drop_last_citation_round` |
-| Screening | `screening_batch`, `record_screening`, `run_screening_pass`, `screening_status`, `screening_audit`, `import_included` |
+| Screening | `screening_batch`, `record_screening`, `run_screening_pass`, `screening_status`, `screening_audit`, `amend_criteria`, `import_included` |
 | Full texts | `retrieve_full_texts`, `add_full_text`, `add_full_text_folder` |
 | Data charting | `set_extraction_form`, `run_extraction`, `extraction_status`, `export_extraction` |
 | Outputs | `export_records`, `prisma_report`, `set_output_folder`, `refresh_output_folder` |
@@ -168,6 +168,14 @@ the records it has not decided and never the other pass's decisions, and
 - The same steps run on full text (`stage="full_text"`) for the records included on title
   and abstract. Decisions are saved with the review and follow their records through a
   new deduplication.
+- **Amending the criteria** (a protocol amendment): `amend_criteria` records the stage's
+  new criteria as its next version, with the reason. The three passes, run with the new
+  criteria, judge again the records the stage included (the excluded ones keep their
+  verdict, since stricter criteria cannot bring them back) and any record not decided
+  yet. Earlier decisions and passes are kept; every decision and pass names the version
+  it applied. A record is then included only if included under the new version; those it
+  excludes are reported as "excluded after the criteria amendment", with their reasons,
+  in STATUS.md and the PRISMA report.
 
 ### Automated passes
 
