@@ -294,3 +294,15 @@ def test_the_manifest_is_indented_json_ending_with_a_newline() -> None:
     manifest = output_files(_review(), NOON, "1.2.3", "set_output_folder")["MANIFEST.json"]
     assert manifest.startswith('{\n  "format_version": 1,\n  "litpilot_version": "1.2.3",\n')
     assert manifest.endswith("\n}\n")
+
+
+def test_any_failure_of_a_refresh_is_recorded_not_raised() -> None:
+    review = _review()
+    review.output_folder = OutputFolder("/data/out")
+
+    class Broken(Recorder):
+        def write(self, folder: Path, files: Mapping[str, str]) -> None:
+            raise ValueError("unexpected")
+
+    Refresher(Broken(), lambda: NOON, "1").refresh(review, "record_screening")
+    assert review.output_folder.error == "ValueError: unexpected"
