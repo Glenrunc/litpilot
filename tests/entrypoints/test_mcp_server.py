@@ -36,6 +36,7 @@ from litpilot.entrypoints.mcp_tools.extraction import FieldInput
 from litpilot.entrypoints.mcp_tools.screening import ScreeningInput
 from litpilot.services.review import (
     FullTextInfo,
+    JobError,
     Review,
     ReviewStore,
     ReviewSummary,
@@ -3179,3 +3180,41 @@ async def test_a_screening_pass_whose_review_cannot_be_saved_is_shown(tmp_path: 
         charting = await _call(client, "extraction_status", review_id="r1")
     assert status["job_errors"]["run_screening_pass"]["error"] == "OSError: disk full"
     assert charting["job_errors"] == status["job_errors"]
+
+
+def test_a_guarded_job_error_is_saved_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    archive = _ArchiveFailingAfter(saves=1000)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    context = ToolContext(store, Sources({}, _chaser, _suggest), now=lambda: NOON)
+    review = store.create(Protocol.from_dict(PROTOCOL))
+
+    def job() -> None:
+        raise ValueError("bad text")
+
+    with caplog.at_level(logging.ERROR):
+        context.guarded(review, "retrieve_full_texts", job)
+    assert archive.reviews["r1"].job_errors == {
+        "retrieve_full_texts": JobError(NOON, "ValueError: bad text")
+    }
+    assert caplog.messages == ["retrieve_full_texts failed for review r1"]
+
+
+def test_a_guarded_job_error_that_cannot_be_saved_stays_in_memory_and_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    archive = _ArchiveFailingAfter(saves=1000)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    context = ToolContext(store, Sources({}, _chaser, _suggest), now=lambda: NOON)
+    review = store.create(Protocol.from_dict(PROTOCOL))
+    archive.left = 0
+
+    def job() -> None:
+        raise ValueError("bad text")
+
+    with caplog.at_level(logging.ERROR):
+        context.guarded(review, "run_extraction", job)
+    assert review.job_errors["run_extraction"].error == "ValueError: bad text"
+    assert caplog.messages == [
+        "run_extraction failed for review r1",
+        "the error of run_extraction could not be saved",
+    ]
