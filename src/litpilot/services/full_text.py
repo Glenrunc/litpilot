@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from litpilot.domain.dedup import MergedRecord
 from litpilot.services.review import Clock, FoundText, FullTextFinder, FullTextInfo, Review
 from litpilot.services.screening import ScreeningError, Stage, TextStore, included
 
@@ -29,21 +30,31 @@ def retrieve_full_texts(
     now: Clock,
     save: Callable[[Review], None],
 ) -> None:
-    """Seek the full text of every included record not sought yet, saving after each."""
+    """Seek the full text of every included record not sought yet, saving after each.
+
+    A record's failure (finding, reading or storing its text) becomes its outcome, "not
+    retrieved" with the reason, and the next record is sought. A review that cannot be
+    saved stops the run: its error is raised."""
     for merged in included(review, Stage.TITLE_ABSTRACT):
         key = merged.members[0]
         if key in review.full_texts:
             continue
-        try:
-            found = finder.fetch(merged.record)
-        except Exception as exc:  # any failure is an outcome to report, never a crash
-            review.full_texts[key] = FullTextInfo(False, now(), reason=str(exc))
-        else:
-            store.save_text(review.id, key, found.text)
-            review.full_texts[key] = FullTextInfo(
-                True, now(), found.url, found.sha256, found.pages, len(found.text)
-            )
+        review.full_texts[key] = _retrieve(merged, review.id, finder, store, now)
         save(review)
+
+
+def _retrieve(
+    merged: MergedRecord, review_id: str, finder: FullTextFinder, store: TextStore, now: Clock
+) -> FullTextInfo:
+    try:
+        found = finder.fetch(merged.record)
+    except Exception as exc:  # any failure is an outcome to report, never a crash
+        return FullTextInfo(False, now(), reason=str(exc))
+    try:
+        store.save_text(review_id, merged.members[0], found.text)
+    except Exception as exc:
+        return FullTextInfo(False, now(), reason=f"its text could not be stored: {exc}")
+    return FullTextInfo(True, now(), found.url, found.sha256, found.pages, len(found.text))
 
 
 def forget_failed_retrievals(review: Review) -> list[str]:

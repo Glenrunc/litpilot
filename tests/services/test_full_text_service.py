@@ -271,3 +271,50 @@ def test_folder_reports_every_unknown_doi_and_matches_after_an_ambiguous_record(
     )
     assert result.matched == {"c.pdf": "db:2"}
     assert result.unmatched == {"d.pdf": "no included record has its DOI (10.9999/x, 10.9999/y)"}
+
+
+class AllFound:
+    """Every record has a PDF."""
+
+    def fetch(self, record: Record) -> Found:
+        return Found(f"https://x.test/{record.source_id}.pdf", "cd" * 32, 1, "Text.")
+
+
+class StoreFailingOn(MemoryStore):
+    def __init__(self, key: str) -> None:
+        super().__init__()
+        self.failing = key
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        if key == self.failing:
+            raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+        super().save_text(review_id, key, text)
+
+
+def test_a_record_whose_text_cannot_be_stored_does_not_stop_the_next_ones() -> None:
+    review = _review(("db:1", "db:2", "db:3"))
+    store = StoreFailingOn("db:2")
+    retrieve_full_texts(review, AllFound(), store, lambda: NOON, lambda _: None)
+    assert review.full_texts["db:2"] == FullTextInfo(
+        retrieved=False,
+        retrieved_at=NOON,
+        reason="its text could not be stored: 'utf-8' codec can't encode character "
+        "'\\x78' in position 0: surrogates not allowed",
+    )
+    assert (review.full_texts["db:1"].retrieved, review.full_texts["db:3"].retrieved) == (
+        True,
+        True,
+    )
+    assert sorted(key for _, key in store.texts) == ["db:1", "db:3"]
+
+
+def test_a_review_that_cannot_be_saved_stops_the_run() -> None:
+    review = _review(("db:1", "db:2"))
+    finder = FakeFinder()
+
+    def failing_save(_: Review) -> None:
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match=r"^disk full$"):
+        retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, failing_save)
+    assert finder.asked == ["1"]  # stopped after the first record
