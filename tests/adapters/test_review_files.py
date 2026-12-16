@@ -17,6 +17,7 @@ from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,
+    JobError,
     OutputFolder,
     OutsideScreening,
     Review,
@@ -473,3 +474,20 @@ def test_a_text_that_cannot_be_written_leaves_no_temporary_file(tmp_path: Path) 
         files.save_text("r1", "db:1", "lone half " + chr(0xD835))
     assert sorted(p.name for p in (tmp_path / "r1" / "fulltext").iterdir()) == []
     assert files.load_text("r1", "db:1") is None
+
+
+def test_job_errors_are_saved_and_older_reviews_load_without_them(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.job_errors = {"retrieve_full_texts": JobError(DAY, "OSError: disk full")}
+    files.save(review)
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.job_errors == review.job_errors
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["job_errors"]  # saved before job errors were kept
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = files.load("r1")
+    assert old is not None
+    assert old.job_errors == {}

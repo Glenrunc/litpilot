@@ -1,5 +1,6 @@
 """What every MCP tool group shares: the server's dependencies and the file helpers."""
 
+import logging
 import os
 import threading
 import time
@@ -14,7 +15,17 @@ from litpilot.adapters.output_folder import AtomicFolderWriter
 from litpilot.adapters.review_files import ReviewFileError
 from litpilot.entrypoints.web.forms import MAX_UPLOAD_BYTES, decode_upload
 from litpilot.services.output_folder import Refresher
-from litpilot.services.review import Clock, Review, ReviewStore, Sources, Submit, utc_now
+from litpilot.services.review import (
+    Clock,
+    JobError,
+    Review,
+    ReviewStore,
+    Sources,
+    Submit,
+    utc_now,
+)
+
+_log = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.0
 MAX_WAIT_SECONDS = 120
@@ -57,6 +68,24 @@ class ToolContext:
         if review.output_folder is not None:
             Refresher(self.writer, self.now, __version__, self.store).refresh(review, step)
             self.store.save(review)
+
+    def guarded(self, review: Review, step: str, job: Callable[[], None]) -> None:
+        """Run a step's job; an exception it raises is recorded on the review (shown by
+        the status tools until the step runs again) instead of being lost in a thread."""
+        review.job_errors.pop(step, None)
+        try:
+            job()
+        except Exception as exc:  # a background job has no caller to raise to
+            review.job_errors[step] = JobError(self.now(), f"{type(exc).__name__}: {exc}")
+            _log.exception("%s failed for review %s", step, review.id)
+            try:
+                self.store.save(review)
+            except Exception:  # the error stays in memory, where the status tools read it
+                _log.exception("the error of %s could not be saved", step)
+
+    def background(self, review: Review, step: str, job: Callable[[], None]) -> None:
+        """Run a step's job in the background (submit), guarded."""
+        self.submit(lambda: self.guarded(review, step, job))
 
     def wait_while(self, busy: Callable[[], bool], wait_seconds: int) -> None:
         """Poll until busy() is false or wait_seconds (at most MAX_WAIT_SECONDS) passed."""

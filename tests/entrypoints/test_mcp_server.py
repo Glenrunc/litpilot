@@ -36,7 +36,9 @@ from litpilot.entrypoints.mcp_tools.extraction import FieldInput
 from litpilot.entrypoints.mcp_tools.screening import ScreeningInput
 from litpilot.services.review import (
     FullTextInfo,
+    Review,
     ReviewStore,
+    ReviewSummary,
     SearchStatus,
     Sources,
     SourceSearch,
@@ -1281,6 +1283,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         "output_folder": None,
         "merged_away": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
+        "job_errors": {},
         "runs": {},
     }
 
@@ -1593,6 +1596,7 @@ async def test_full_texts_are_retrieved_then_screened_with_a_checked_quote(
         )
     assert retrieved == {
         "running": False,
+        "error": None,
         "retried": [],
         "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 1, "pending": 0},
         "not_retrieved": {"openalex:W2": "no open-access PDF found"},
@@ -1861,6 +1865,7 @@ async def test_included_studies_are_charted_verified_and_exported(tmp_path: Path
         "extracted": 1,
         "verified": 1,
         "corrected_fields": 1,
+        "job_errors": {},
         "runs": {
             "extractor": {
                 "status": "done",
@@ -3100,3 +3105,77 @@ async def test_the_output_folder_holds_the_included_full_texts(tmp_path: Path) -
     manifest = json.loads((out / "MANIFEST.json").read_text(encoding="utf-8"))
     assert (manifest["format_version"], manifest["full_texts"]) == (1, {})
     assert list((out / "fulltext").iterdir()) == []  # excluded since: removed
+
+
+class _ArchiveFailingAfter:
+    """Saves normally until `saves` saves, then every save raises (a full disk)."""
+
+    def __init__(self, saves: int) -> None:
+        self.left = saves
+        self.reviews: dict[str, Review] = {}
+        self.texts: dict[tuple[str, str], str] = {}
+
+    def save(self, review: Review) -> None:
+        if self.left == 0:
+            raise OSError("disk full")
+        self.left -= 1
+        self.reviews[review.id] = review
+
+    def load(self, review_id: str) -> Review | None:
+        return self.reviews.get(review_id)
+
+    def summaries(self) -> list[ReviewSummary]:
+        return []
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        self.texts[(review_id, key)] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        return self.texts.get((review_id, key))
+
+
+@pytest.mark.anyio
+async def test_a_job_that_fails_is_shown_by_status_and_a_relaunch_resumes() -> None:
+    archive = _ArchiveFailingAfter(saves=0)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    searchers = {"pubmed": _pubmed, "openalex": _openalex}
+    sources = Sources(searchers, _chaser, _suggest, finder=_Finder())
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    async with Client(server) as client:
+        archive.left = 1000
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        archive.left = 0  # the disk fills up: saving after the first record fails
+        failed = await _call(client, "retrieve_full_texts", review_id="r1")
+        status = await _call(client, "screening_status", review_id="r1", stage="full_text")
+        archive.left = 1000  # space freed: a relaunch seeks the record left
+        resumed = await _call(client, "retrieve_full_texts", review_id="r1")
+        after = await _call(client, "screening_status", review_id="r1", stage="full_text")
+    assert (failed["running"], failed["error"]) == (False, "OSError: disk full")
+    assert failed["full_texts"]["pending"] == 1
+    assert status["job_errors"] == {
+        "retrieve_full_texts": {"at": NOON.isoformat(), "error": "OSError: disk full"}
+    }
+    assert (resumed["error"], resumed["full_texts"]["pending"]) == (None, 0)
+    assert after["job_errors"] == {}
+
+
+@pytest.mark.anyio
+async def test_a_screening_pass_whose_review_cannot_be_saved_is_shown(tmp_path: Path) -> None:
+    archive = _ArchiveFailingAfter(saves=1000)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=lambda m: _Judge(m, []))
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        archive.left = 1  # the pass starts, then the disk fills up
+        await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        status = await _call(client, "screening_status", review_id="r1")
+        charting = await _call(client, "extraction_status", review_id="r1")
+    assert status["job_errors"]["run_screening_pass"]["error"] == "OSError: disk full"
+    assert charting["job_errors"] == status["job_errors"]

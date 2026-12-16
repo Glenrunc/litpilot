@@ -37,6 +37,13 @@ def round_summary(flow: RoundFlow) -> dict[str, Any]:
     }
 
 
+def job_errors_summary(review: Review) -> dict[str, dict[str, str]]:
+    """The errors that escaped the review's background jobs, by step."""
+    return {
+        step: {"at": e.at.isoformat(), "error": e.error} for step, e in review.job_errors.items()
+    }
+
+
 def run_summary(run: ScreeningRun) -> dict[str, Any]:
     return {
         "status": run.status.value,

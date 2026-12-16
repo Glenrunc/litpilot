@@ -11,6 +11,7 @@ from litpilot.domain.screening import Verdict
 from litpilot.entrypoints.mcp_tools.common import ToolContext, check_round, read_export
 from litpilot.entrypoints.mcp_views import (
     agreement_summary,
+    job_errors_summary,
     output_summary,
     round_summary,
     run_summary,
@@ -173,6 +174,7 @@ class ScreeningTools:
                 for m in merged_away(review)
             ],
             "full_texts": full_text_counts(review)._asdict(),
+            "job_errors": job_errors_summary(review),
             "runs": {
                 reviewer: run_summary(run)
                 for reviewer, run in review.screening_runs.get(stage, {}).items()
@@ -254,7 +256,7 @@ class ScreeningTools:
             runner.run(review, pass_stage, Reviewer(reviewer))
             self.context.step_done(review, "run_screening_pass")
 
-        self.context.submit(run_pass)
+        self.context.background(review, "run_screening_pass", run_pass)
         return {"stage": stage, "reviewer": reviewer, "started": True}
 
     def import_included(

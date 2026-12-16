@@ -26,6 +26,7 @@ from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,
+    JobError,
     OutputFolder,
     OutsideScreening,
     Review,
@@ -218,6 +219,10 @@ def _to_dict(review: Review) -> dict[str, Any]:
             role: _run_to_dict(run) for role, run in review.extraction_runs.items()
         },
         "output_folder": _output_to_dict(review.output_folder),
+        "job_errors": {
+            step: {"at": e.at.isoformat(), "error": e.error}
+            for step, e in review.job_errors.items()
+        },
     }
 
 
@@ -345,6 +350,10 @@ def _from_dict(data: dict[str, Any]) -> Review:
             for key, fields in data.get("verifications", {}).items()
         },
         extraction_runs={role: _run(run) for role, run in data.get("extraction_runs", {}).items()},
+        job_errors={  # absent before job errors were kept
+            step: JobError(datetime.fromisoformat(e["at"]), e["error"])
+            for step, e in data.get("job_errors", {}).items()
+        },
         output_folder=_output(data.get("output_folder")),  # absent before output folders
     )
 
