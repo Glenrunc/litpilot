@@ -174,9 +174,9 @@ the records it has not decided and never the other pass's decisions, and
   verdict yet (the excluded ones keep their verdict, since stricter criteria cannot bring
   them back), and any record not decided yet. Earlier decisions and passes are kept;
   every decision and pass names the version it applied, and an audit decision on a
-  record judged again no longer counts. A record is then included only if included under the new version; those it
-  excludes are reported as "excluded after the criteria amendment", with their reasons,
-  in STATUS.md and the PRISMA report.
+  record judged again no longer counts. A record is then included only if included
+  under the new version; those it excludes are reported as "excluded after the criteria
+  amendment", with their reasons, in STATUS.md and the PRISMA report.
 
 ### Automated passes
 
