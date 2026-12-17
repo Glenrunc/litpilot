@@ -38,6 +38,7 @@ from litpilot.services.review import (
     ScreeningRun,
     SearchStatus,
     SourceSearch,
+    StoppingRule,
 )
 
 REVIEW_FILE = "review.json"
@@ -181,6 +182,7 @@ def _to_dict(review: Review) -> dict[str, Any]:
         "imports": [{**asdict(f), "imported_at": _time(f.imported_at)} for f in review.imports],
         "imported_records": [asdict(r) for r in review.imported_records],
         "chases": [_chase_to_dict(chase) for chase in review.chases],
+        "stopping_rule": asdict(review.stopping_rule),
         "screening": {
             stage: {
                 reviewer: {
@@ -396,6 +398,7 @@ def _from_dict(data: dict[str, Any]) -> Review:
         ],
         imported_records=list(_records(data["imported_records"])),
         chases=_chases(data),
+        stopping_rule=StoppingRule(**data.get("stopping_rule", {})),  # absent before rules
         screening=_screening(data.get("screening", {})),  # absent before screening existed
         audit={stage: _rounds(keys) for stage, keys in data.get("audit", {}).items()},
         screening_criteria=data.get("screening_criteria", {}),

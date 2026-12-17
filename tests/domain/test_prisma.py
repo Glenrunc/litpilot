@@ -12,6 +12,7 @@ from litpilot.domain.prisma import (
     CitationRound,
     CriteriaAmendment,
     PassMethod,
+    RoundSaturation,
     ScreeningCounts,
     SearchReport,
     SourceEntry,
@@ -735,6 +736,36 @@ def test_several_citation_rounds_are_detailed_in_the_report_not_the_diagram() ->
     texts = [t for _, t in _texts(flow_svg(_report(citations=citations)))]
     assert "Records identified from citation searching (n = 2638)" in texts
     assert not any("round" in t.lower() for t in texts)  # the diagram keeps one box
+
+
+def test_the_report_states_each_round_s_saturation_and_why_chasing_stopped() -> None:
+    citations = dataclasses.replace(
+        CITATIONS,
+        convergence=(RoundSaturation(1, 30, 60), RoundSaturation(2, 0, 0)),
+        stopping="a round that adds fewer than 5 new included studies is the last; at most 3 "
+        "rounds. Stop: round 2 added no new included study, so citation searching converged",
+    )
+    assert (
+        " Convergence (included studies a round reached that were already in the review): "
+        "round 1, 30 of 60 (50%); round 2, none reached. Stopping rule: a round that adds "
+        "fewer than 5 new included studies is the last; at most 3 rounds. Stop: round 2 "
+        "added no new included study, so citation searching converged."
+    ) in to_markdown(_report(citations=citations))
+
+
+def test_a_round_not_fully_screened_has_no_saturation_in_the_report() -> None:
+    citations = dataclasses.replace(
+        CITATIONS,
+        convergence=(RoundSaturation(1, 42, 42, to_judge=1791),),
+        stopping="x. Round 1 is not fully screened: 1791 of its records still to judge",
+    )
+    assert "round 1, not fully screened yet. Stopping rule" in to_markdown(
+        _report(citations=citations)
+    )
+
+
+def test_no_convergence_sentence_without_its_figures() -> None:
+    assert "Convergence" not in to_markdown(_report())
 
 
 def test_one_citation_round_has_no_round_sentence() -> None:

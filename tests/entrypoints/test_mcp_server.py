@@ -144,7 +144,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_thirty_tools_with_instructions() -> None:
+async def test_lists_the_thirty_one_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -162,6 +162,7 @@ async def test_lists_the_thirty_tools_with_instructions() -> None:
         "chase_citations",
         "chase_next_round",
         "drop_last_citation_round",
+        "set_stopping_rule",
         "screening_batch",
         "record_screening",
         "screening_status",
@@ -394,6 +395,12 @@ async def test_chase_citations_and_export_candidates(tmp_path: Path) -> None:
             }
         ],
         "total_new_records": 1,
+        "stopping": {
+            "last_below": 1,
+            "max_rounds": None,
+            "due": None,
+            "verdict": "Round 1 is not fully screened: 1 of its records still to judge",
+        },
     }
     assert exported["records"] == 1
     assert "Give at least one DOI or PMID of an included study" in no_seeds
@@ -1282,6 +1289,13 @@ async def test_screening_batch_and_status_give_every_field() -> None:
         },
         "inconsistent_works": [],
         "citation_rounds": [],
+        "citation_convergence": [],
+        "stopping": {
+            "last_below": 1,
+            "max_rounds": None,
+            "due": None,
+            "verdict": "No citation round yet",
+        },
         "output_folder": None,
         "merged_away": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
@@ -2596,6 +2610,69 @@ async def test_citation_rounds_add_up_and_the_next_round_seeds_only_new_includes
         ("forward:W9", "1"),
         ("backward:W8", "2"),
     ]
+
+
+@pytest.mark.anyio
+async def test_status_reports_each_round_s_convergence_and_the_stopping_rule_s_verdict() -> None:
+    found = ChaseResult(
+        (Record("seed", "W1", TITLE, doi="10.1/a"),),
+        (),
+        (),
+        (Record("forward", "W9", "A citing study title long enough to compare", doi="10.9/9"),),
+    )
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed, "openalex": _openalex}, lambda _: found, _suggest)
+    async with Client(create_server(store, sources, now=lambda: NOON, submit=_run_now)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "exclude"})
+        chased = await _call(client, "chase_citations", review_id="r1", from_stage="title_abstract")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"forward:W9": "include"})
+        waiting = await _call(client, "screening_status", review_id="r1")
+        entries = [{"record_id": "forward:W9", "decision": "include", "reason": "Fits: yes"}]
+        for reviewer in ("first", "second"):
+            await _call(
+                client,
+                "record_screening",
+                review_id="r1",
+                reviewer=reviewer,
+                decisions=entries,
+                stage="full_text",
+            )
+        settled = await _call(client, "screening_status", review_id="r1")
+        ruled = await _call(client, "set_stopping_rule", review_id="r1", last_below=5, max_rounds=3)
+        refused = await _error(client, "set_stopping_rule", review_id="r1", last_below=0)
+    assert chased["stopping"] == {
+        "last_below": 1,
+        "max_rounds": None,
+        "due": None,
+        "verdict": "Round 1 is not fully screened: 1 of its records still to judge",
+    }
+    assert waiting["citation_convergence"] == [
+        {
+            "round": 1,
+            "reached": 1,
+            "already_known": 0,
+            "included": 0,
+            "included_already_known": 0,
+            "new_included": 0,
+            "saturation": None,
+            "to_judge": 1,
+            "without_full_text": 0,
+        }
+    ]
+    assert settled["citation_convergence"][0]["included"] == 1
+    assert settled["stopping"]["verdict"] == "Round 2 is due: round 1 added 1 new included study"
+    assert ruled == {
+        "last_below": 5,
+        "max_rounds": 3,
+        "due": False,
+        "verdict": "Stop: round 1 added 1 new included study, fewer than 5, so it was the last "
+        "round",
+    }
+    assert refused == "Error executing tool set_stopping_rule: last_below must be 1 or more"
 
 
 @pytest.mark.anyio

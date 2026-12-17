@@ -15,6 +15,7 @@ from litpilot.domain.prisma import (
     CitationRound,
     CriteriaAmendment,
     PassMethod,
+    RoundSaturation,
     ScreeningCounts,
     SearchReport,
     SourceEntry,
@@ -22,6 +23,9 @@ from litpilot.domain.prisma import (
 from litpilot.domain.query import DATABASE_LABELS, Database, build_search
 from litpilot.services.citations import (
     citation_rounds,
+    convergence,
+    rule_text,
+    stopping_verdict,
 )
 from litpilot.services.full_text import full_text_counts
 from litpilot.services.review import ImportedFile, Review, ScreeningRun, SearchStatus, SourceSearch
@@ -153,7 +157,16 @@ def _citations(review: Review) -> CitationEntry | None:
         new=sum(r.new for r in rounds),
         searched_on=rounds[-1].searched_on,
         rounds=tuple(rounds) if len(rounds) > 1 else (),
+        convergence=tuple(
+            RoundSaturation(c.number, c.included_known, c.included, c.to_judge)
+            for c in convergence(review)
+        ),
+        stopping=_stopping(review),
     )
+
+
+def _stopping(review: Review) -> str:
+    return f"{rule_text(review.stopping_rule)}. {stopping_verdict(review).text}"
 
 
 def _included_versions(

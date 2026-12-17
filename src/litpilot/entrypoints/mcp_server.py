@@ -72,7 +72,9 @@ Steps:
    export_records with which="citations"). Each call is a new round and earlier rounds
    are kept: for iterative chasing, screen a round, then call chase_next_round, which
    seeds only the included studies never chased before. drop_last_citation_round
-   removes a round nobody has screened yet, to rerun it.
+   removes a round nobody has screened yet, to rerun it. set_stopping_rule records the
+   protocol's stopping rule; screening_status gives each round's convergence (studies
+   reached already known) and the rule's verdict: stop, or the next round is due.
 7. Data charting of the included studies: set_extraction_form with the protocol's
    charting form, run_extraction with role="extractor" (limit=5 for a pilot), then
    role="verifier"; extraction_status follows them and export_extraction writes the
@@ -99,6 +101,7 @@ TOOL_NAMES = (
     "chase_citations",
     "chase_next_round",
     "drop_last_citation_round",
+    "set_stopping_rule",
     "screening_batch",
     "record_screening",
     "screening_status",

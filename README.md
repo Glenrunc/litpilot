@@ -115,7 +115,7 @@ Claude Desktop does not find it, e.g. from `which uv`):
 |---|---|
 | Question and search strings | `suggest_terms`, `create_review`, `list_reviews` |
 | Search | `search_sources`, `search_status`, `search_authors`, `import_export`, `deduplicate`, `check_known_studies` |
-| Citation searching | `chase_citations`, `chase_next_round`, `drop_last_citation_round` |
+| Citation searching | `chase_citations`, `chase_next_round`, `drop_last_citation_round`, `set_stopping_rule` |
 | Screening | `screening_batch`, `record_screening`, `run_screening_pass`, `screening_status`, `screening_audit`, `amend_criteria`, `import_included` |
 | Full texts | `retrieve_full_texts`, `add_full_text`, `add_full_text_folder` |
 | Data charting | `set_extraction_form`, `run_extraction`, `extraction_status`, `export_extraction` |
@@ -258,7 +258,7 @@ written down as a charting table, which the synthesis then works from.
 | arXiv | Matches word stems and cannot truncate reliably, so its notes ask you to add full word forms. |
 | ClinicalTrials.gov | Registered trials, reported as a register (PRISMA-S item 3). |
 | Author search | Every work of given ORCIDs or OpenAlex author ids, with the protocol's year and language limits; deduplicated and screened with the rest, reported in PRISMA-S. |
-| Citation searching | OpenAlex references and citing works of the seeds: the review's included records, DOIs/PMIDs, or an export of the included studies. `chase_next_round` seeds only included studies never chased before; `drop_last_citation_round` removes a round nobody has screened yet. |
+| Citation searching | OpenAlex references and citing works of the seeds: the review's included records, DOIs/PMIDs, or an export of the included studies. `chase_next_round` seeds only included studies never chased before; `drop_last_citation_round` removes a round nobody has screened yet. Each round's convergence (how many of the included studies it reached were already known) and the verdict of the stopping rule (`set_stopping_rule`: fewer than *K* new included studies ends chasing, at most *M* rounds) are in `screening_status`, STATUS.md and the PRISMA report; the verdict never blocks a round. |
 
 ## Web interface
 

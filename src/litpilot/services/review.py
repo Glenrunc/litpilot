@@ -20,8 +20,10 @@ from litpilot.domain.chasing import (
     FORWARD,
     ChaseCandidates,
     ChaseResult,
+    ReachedWork,
     Seeds,
     round_candidates,
+    round_reach,
 )
 from litpilot.domain.dedup import DedupResult, deduplicate
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
@@ -115,6 +117,22 @@ class SourceSearch:
     result: SourceResult | None = None
     error: str | None = None
     finished_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class StoppingRule:
+    """When iterative citation searching stops: after a round that adds fewer than
+    last_below new studies included on full text, or after max_rounds rounds. The
+    default stops at the first round that adds none."""
+
+    last_below: int = 1
+    max_rounds: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.last_below < 1:
+            raise ValueError("last_below must be 1 or more")
+        if self.max_rounds is not None and self.max_rounds < 1:
+            raise ValueError("max_rounds must be 1 or more")
 
 
 @dataclass
@@ -270,6 +288,7 @@ class Review:
     imports: list[ImportedFile] = field(default_factory=list[ImportedFile])
     imported_records: list[Record] = field(default_factory=list[Record])
     chases: list[CitationSearch] = field(default_factory=list[CitationSearch])  # round 1 first
+    stopping_rule: StoppingRule = StoppingRule()
     # stage -> reviewer -> record key -> decision (see services.screening)
     screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(
         default_factory=dict[str, dict[str, dict[str, ScreeningDecision]]]
@@ -331,6 +350,15 @@ class Review:
             "chase_rounds",
             (*self._record_inputs(), _ROUNDS, *results),
             lambda: round_candidates(results, self.records()),
+        )
+
+    def chase_reach(self) -> list[tuple[ReachedWork, ...] | None]:
+        """The works each citation round found, new or already known (None: no result)."""
+        results = [c.result for c in self.chases]
+        return self.memo.get(
+            "chase_reach",
+            (*self._record_inputs(), _ROUNDS, *results),
+            lambda: round_reach(results, self.records()),
         )
 
     def chase_candidates(self) -> ChaseCandidates | None:
