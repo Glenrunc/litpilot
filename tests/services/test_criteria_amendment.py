@@ -31,6 +31,7 @@ from litpilot.services.screening import (
     amendments,
     exclusion_reasons,
     included,
+    pass_decisions,
     pending,
     record_audit,
     record_decisions,
@@ -379,6 +380,32 @@ def test_a_later_amendment_keeps_the_figures_of_the_earlier_one() -> None:
     assert (second.agreement.compared, second.agreement.agreed) == (3, 2)
     assert third.decided == {"first": 1, "second": 1, "resolver": 0}
     assert (third.agreement.compared, third.agreement.agreed) == (1, 1)
+
+
+def test_a_current_decision_counts_even_when_another_version_holds_a_stale_one() -> None:
+    records = (
+        Record("db", "1", "One study about hospital data", doi="10.1/same"),
+        Record("db", "2", "One study about hospital data", doi="10.1/same"),
+    )
+    review = _review()
+    review.searches = {"db": SourceSearch(SearchStatus.DONE, SourceResult("db", "q", 2, records))}
+    stale, current = review.deduplicate().records[0].members  # one record, two versions
+    review.criteria_versions["title_abstract"].append(
+        CriteriaVersion(2, V2, _sha(V2), DAY2, "Narrower population", (stale, current))
+    )
+    review.screening = {
+        "title_abstract": {
+            "first": {
+                stale: ScreeningDecision(IN, "Fits: yes", DAY1, 1),
+                current: ScreeningDecision(OUT, "Wrong population: no", DAY2, 2),
+            }
+        }
+    }
+    [merged] = review.deduplicate().records
+    assert pending(review, TA, FIRST) == []
+    assert pass_decisions(review, TA, merged) == {
+        "first": ScreeningDecision(OUT, "Wrong population: no", DAY2, 2)
+    }
 
 
 def test_audit_decisions_on_records_judged_again_no_longer_count() -> None:

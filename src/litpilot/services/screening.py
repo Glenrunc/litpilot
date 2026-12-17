@@ -81,9 +81,15 @@ def _decision(
     applied the latest criteria version that put the record in question."""
     decisions = review.screening.get(stage, {}).get(reviewer, {})
     required = _required(review, stage)
-    version = max((required.get(k, 1) for k in merged.members), default=1)
-    found = next((decisions[k] for k in merged.members if k in decisions), None)
-    return found if found is not None and found.criteria_version >= version else None
+    version = max(required.get(k, 1) for k in merged.members)  # members never empty
+    return next(
+        (
+            decisions[k]
+            for k in merged.members
+            if k in decisions and decisions[k].criteria_version >= version
+        ),
+        None,
+    )
 
 
 def _verdicts(
