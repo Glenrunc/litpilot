@@ -2,10 +2,12 @@ from litpilot.domain.chasing import (
     BACKWARD,
     FORWARD,
     ChaseResult,
+    ReachedWork,
     Seeds,
     new_candidates,
     parse_seeds,
     round_candidates,
+    round_reach,
     seeds_from_records,
 )
 from litpilot.domain.record import Record
@@ -127,3 +129,58 @@ def test_each_round_only_adds_works_no_earlier_round_found() -> None:
     ]
     assert rounds[3] is not None
     assert rounds[3].identified == {BACKWARD: 1, FORWARD: 0}
+
+
+# ---------------------------------------------------- what each round reached
+
+
+TITLE_A = "Masking customer identifiers before prompting a code assistant"
+TITLE_B = "A survey of developers sharing proprietary code with chatbots"
+TITLE_C = "Local language models for confidential software repositories"
+TITLE_D = "Secret leakage through autonomous coding agents in practice"
+
+
+def test_round_reach_tells_each_reached_work_from_the_records_it_already_matches() -> None:
+    existing = [Record("db", "1", TITLE_A, doi="10.1/1")]
+    rounds = round_reach(
+        [
+            _found(
+                Record(BACKWARD, "W1", TITLE_A, doi="10.1/1"),  # a search record
+                Record(BACKWARD, "W2", TITLE_B, doi="10.9/2"),
+                Record(FORWARD, "W2", TITLE_B, doi="10.9/2"),  # same work, both directions
+                Record(FORWARD, "W3", TITLE_C),
+            ),
+            None,  # a round without a result reached nothing
+            _found(
+                Record(BACKWARD, "W3", "Short"),  # round 1's W3, by its OpenAlex id
+                Record(BACKWARD, "W20", TITLE_B, doi="10.9/2"),  # round 1's W2, by its DOI
+                Record(FORWARD, "W4", TITLE_D, doi="10.9/4"),
+            ),
+        ],
+        existing=existing,
+    )
+    assert rounds == [
+        (
+            ReachedWork(("backward:W1",), ("db:1",)),
+            ReachedWork(("backward:W2", "forward:W2"), ()),
+            ReachedWork(("forward:W3",), ()),
+        ),
+        None,
+        (
+            ReachedWork(("backward:W3",), ("forward:W3",)),
+            ReachedWork(("backward:W20",), ("backward:W2", "forward:W2")),
+            ReachedWork(("forward:W4",), ()),
+        ),
+    ]
+
+
+def test_an_earlier_record_is_matched_by_an_id_holding_a_colon() -> None:
+    first = Record(FORWARD, "oai:x:1", "Short")
+    again = Record(BACKWARD, "oai:x:1", "Tiny")  # too short to compare titles, no DOI
+    assert round_reach([_found(first), _found(again)], existing=[])[1] == (
+        ReachedWork(("backward:oai:x:1",), ("forward:oai:x:1",)),
+    )
+
+
+def test_a_round_that_reached_nothing_has_no_works() -> None:
+    assert round_reach([_found()], existing=[]) == [()]

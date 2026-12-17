@@ -20,8 +20,10 @@ from litpilot.domain.chasing import (
     FORWARD,
     ChaseCandidates,
     ChaseResult,
+    ReachedWork,
     Seeds,
     round_candidates,
+    round_reach,
 )
 from litpilot.domain.dedup import DedupResult, deduplicate
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
@@ -331,6 +333,15 @@ class Review:
             "chase_rounds",
             (*self._record_inputs(), _ROUNDS, *results),
             lambda: round_candidates(results, self.records()),
+        )
+
+    def chase_reach(self) -> list[tuple[ReachedWork, ...] | None]:
+        """The works each citation round found, new or already known (None: no result)."""
+        results = [c.result for c in self.chases]
+        return self.memo.get(
+            "chase_reach",
+            (*self._record_inputs(), _ROUNDS, *results),
+            lambda: round_reach(results, self.records()),
         )
 
     def chase_candidates(self) -> ChaseCandidates | None:
