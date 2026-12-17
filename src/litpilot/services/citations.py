@@ -5,7 +5,8 @@ A review keeps every round (Review.chases); a round's new records are those in n
 the searches nor an earlier round. citation_rounds gives, per round, what screening made
 of its records; chase_seeds picks the included studies to seed a round with, optionally
 only those never used as seeds before (iterative chasing). convergence tells, per round,
-how many of the studies it reached were already known.
+how many of the studies it reached were already known, and stopping_verdict applies the
+review's stopping rule to the last round.
 """
 
 from collections.abc import Mapping, Sequence
@@ -16,7 +17,7 @@ from litpilot.domain.chasing import ChaseCandidates, Seeds, seeds_from_records
 from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
-from litpilot.services.review import CitationSearch, Review
+from litpilot.services.review import CitationSearch, Review, StoppingRule
 from litpilot.services.screening import (
     ScreeningError,
     Stage,
@@ -213,3 +214,73 @@ def convergence(review: Review) -> list[RoundConvergence]:
 def _not_found(review: Review, key: str) -> bool:
     info = review.full_texts.get(key)
     return info is not None and not info.retrieved
+
+
+@dataclass(frozen=True)
+class StopVerdict:
+    """The stopping rule applied to the last round: due is True when another round is
+    due, False when citation searching stops, None when it cannot be told yet."""
+
+    due: bool | None
+    text: str
+
+
+def rule_text(rule: StoppingRule) -> str:
+    """The stopping rule in words, as reported."""
+    stop = (
+        "citation searching stops at the first round that adds no new included study"
+        if rule.last_below == 1
+        else f"a round that adds fewer than {rule.last_below} new included studies is the last"
+    )
+    most = (
+        "no maximum number of rounds"
+        if rule.max_rounds is None
+        else f"at most {rule.max_rounds} rounds"
+    )
+    return f"{stop}; {most}"
+
+
+def _studies(n: int) -> str:
+    return f"{n} new included {'study' if n == 1 else 'studies'}"
+
+
+def stopping_verdict(review: Review) -> StopVerdict:
+    """The review's stopping rule applied to its last citation round."""
+    if not review.chases:
+        return StopVerdict(None, "No citation round yet")
+    number = len(review.chases)
+    rounds = {r.number: r for r in convergence(review)}
+    last = rounds.get(number)
+    if last is None:
+        return StopVerdict(
+            None,
+            f"Round {number} has no result: run it again, or drop it with drop_last_citation_round",
+        )
+    if last.to_judge:
+        return StopVerdict(
+            None,
+            f"Round {number} is not fully screened: {last.to_judge} of its records still to judge",
+        )
+    return _apply(review.stopping_rule, number, last.new_included)
+
+
+def _apply(rule: StoppingRule, number: int, added: int) -> StopVerdict:
+    """The rule's verdict once round `number`, fully screened, added `added` studies."""
+    if added == 0:
+        return StopVerdict(
+            False,
+            f"Stop: round {number} added no new included study, so citation searching converged",
+        )
+    if added < rule.last_below:
+        return StopVerdict(
+            False,
+            f"Stop: round {number} added {_studies(added)}, fewer than {rule.last_below}, so "
+            "it was the last round",
+        )
+    if rule.max_rounds is not None and number >= rule.max_rounds:
+        return StopVerdict(
+            False,
+            f"Stop: the maximum of {rule.max_rounds} rounds is reached without convergence "
+            f"(round {number} added {_studies(added)})",
+        )
+    return StopVerdict(True, f"Round {number + 1} is due: round {number} added {_studies(added)}")

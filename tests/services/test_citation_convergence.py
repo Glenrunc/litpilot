@@ -1,7 +1,10 @@
 """Convergence of iterative citation searching, and the stopping rule's verdict."""
 
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+
+import pytest
 
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.protocol import Concept, Framework, Protocol
@@ -10,13 +13,17 @@ from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.citations import (
     RoundConvergence,
+    StopVerdict,
     convergence,
+    stopping_verdict,
 )
 from litpilot.services.review import (
     CitationSearch,
+    FullTextInfo,
     Review,
     SearchStatus,
     SourceSearch,
+    StoppingRule,
 )
 from litpilot.services.screening import Reviewer, Stage, record_decisions
 
@@ -122,16 +129,138 @@ def test_saturation_is_the_share_of_included_studies_reached_already_known() -> 
     assert (empty.new_included, empty.saturation) == (0, None)
 
 
+def test_a_round_is_not_judged_while_some_of_its_records_wait_for_screening() -> None:
+    assert stopping_verdict(_two_rounds()) == StopVerdict(
+        None, "Round 2 is not fully screened: 1 of its records still to judge"
+    )
+
+
 def _settled(verdict: Verdict) -> Review:
     review = _two_rounds()
     _decide(review, FT, {"forward:W13": verdict})
     return review
 
 
+def test_without_a_rule_a_round_is_due_while_the_last_one_added_an_included_study() -> None:
+    review = _settled(IN)
+    assert convergence(review)[1].new_included == 1
+    assert stopping_verdict(review) == StopVerdict(
+        True, "Round 3 is due: round 2 added 1 new included study"
+    )
+
+
+def test_chasing_converged_when_the_last_round_added_no_included_study() -> None:
+    assert stopping_verdict(_settled(OUT)) == StopVerdict(
+        False, "Stop: round 2 added no new included study, so citation searching converged"
+    )
+
+
+def test_a_round_adding_fewer_than_the_rule_s_minimum_is_the_last() -> None:
+    review = _settled(IN)
+    review.stopping_rule = StoppingRule(last_below=5)
+    assert stopping_verdict(review) == StopVerdict(
+        False, "Stop: round 2 added 1 new included study, fewer than 5, so it was the last round"
+    )
+
+
+def test_the_rule_s_maximum_of_rounds_stops_chasing_without_convergence() -> None:
+    review = _settled(IN)
+    review.stopping_rule = StoppingRule(max_rounds=2)
+    assert stopping_verdict(review) == StopVerdict(
+        False,
+        "Stop: the maximum of 2 rounds is reached without convergence (round 2 added 1 new "
+        "included study)",
+    )
+
+
+def test_a_round_reaching_only_known_studies_converged() -> None:
+    review = _settled(IN)
+    review.chases.append(_round(_cited("forward", 12, doi="10.9/12x")))  # round 1's W12
+    review.stopping_rule = StoppingRule(last_below=1, max_rounds=5)
+    assert convergence(review)[2] == RoundConvergence(
+        number=3, reached=1, known=1, included=0, included_known=0
+    )
+    assert stopping_verdict(review) == StopVerdict(
+        False, "Stop: round 3 added no new included study, so citation searching converged"
+    )
+
+
+def test_the_verdict_counts_the_new_included_studies_of_the_last_round_only() -> None:
+    review = _settled(IN)
+    review.chases.append(_round(_cited("backward", 10), Record("forward", "W30", "x" * 40)))
+    _decide(review, TA, {"forward:W30": IN})
+    _decide(review, FT, {"forward:W30": IN})
+    review.stopping_rule = StoppingRule(last_below=2, max_rounds=5)
+    assert stopping_verdict(review) == StopVerdict(
+        False, "Stop: round 3 added 1 new included study, fewer than 2, so it was the last round"
+    )
+    review.stopping_rule = StoppingRule(last_below=1, max_rounds=5)
+    assert stopping_verdict(review) == StopVerdict(
+        True, "Round 4 is due: round 3 added 1 new included study"
+    )
+
+
+def test_records_whose_full_text_could_not_be_found_do_not_hold_the_verdict() -> None:
+    review = _two_rounds()
+    review.full_texts["forward:W13"] = FullTextInfo(False, NOON, reason="No open-access PDF")
+    second = convergence(review)[1]
+    assert (second.to_judge, second.without_text, second.new_included) == (0, 1, 0)
+    assert stopping_verdict(review) == StopVerdict(
+        False, "Stop: round 2 added no new included study, so citation searching converged"
+    )
+
+
+def test_a_last_round_without_a_result_has_no_verdict() -> None:
+    review = _settled(IN)
+    review.chases.append(CitationSearch(Seeds(dois=("10.9/x",)), SearchStatus.FAILED, error="x"))
+    assert [c.number for c in convergence(review)] == [1, 2]
+    assert stopping_verdict(review) == StopVerdict(
+        None, "Round 3 has no result: run it again, or drop it with drop_last_citation_round"
+    )
+
+
+def test_no_verdict_before_any_round() -> None:
+    review = _two_rounds()
+    review.chases = []
+    assert convergence(review) == []
+    assert stopping_verdict(review) == StopVerdict(None, "No citation round yet")
+
+
+@pytest.mark.parametrize(
+    ("rule", "message"),
+    [
+        ({"last_below": 0}, "last_below must be 1 or more"),
+        ({"max_rounds": 0}, "max_rounds must be 1 or more"),
+    ],
+)
+def test_a_stopping_rule_needs_positive_numbers(rule: dict[str, int], message: str) -> None:
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        StoppingRule(**rule)
+
+
+def test_one_round_at_most_and_one_new_study_are_valid_rules() -> None:
+    assert StoppingRule(last_below=1, max_rounds=1) == StoppingRule(1, 1)
+
+
 def test_a_failed_round_between_two_others_is_left_out_of_the_convergence() -> None:
     review = _settled(IN)
     review.chases.insert(1, CitationSearch(Seeds(dois=("10.9/x",)), SearchStatus.FAILED))
     assert [(c.number, c.reached) for c in convergence(review)] == [(1, 4), (3, 3)]
+
+
+def test_the_verdict_counts_several_new_included_studies_in_the_plural() -> None:
+    review = _two_rounds()
+    review.chases[1] = _round(
+        Record("backward", "W5", TITLES[1], doi="10.1/1"),
+        _cited("backward", 11),
+        _cited("forward", 13),
+        Record("forward", "W40", "y" * 40),
+    )
+    _decide(review, TA, {"forward:W40": IN})
+    _decide(review, FT, {"forward:W40": IN, "forward:W13": IN})
+    assert stopping_verdict(review) == StopVerdict(
+        True, "Round 3 is due: round 2 added 2 new included studies"
+    )
 
 
 def test_no_saturation_while_some_of_a_round_s_records_wait_for_screening() -> None:

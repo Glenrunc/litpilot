@@ -119,6 +119,22 @@ class SourceSearch:
     finished_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class StoppingRule:
+    """When iterative citation searching stops: after a round that adds fewer than
+    last_below new studies included on full text, or after max_rounds rounds. The
+    default stops at the first round that adds none."""
+
+    last_below: int = 1
+    max_rounds: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.last_below < 1:
+            raise ValueError("last_below must be 1 or more")
+        if self.max_rounds is not None and self.max_rounds < 1:
+            raise ValueError("max_rounds must be 1 or more")
+
+
 @dataclass
 class CitationSearch:
     seeds: Seeds
@@ -272,6 +288,7 @@ class Review:
     imports: list[ImportedFile] = field(default_factory=list[ImportedFile])
     imported_records: list[Record] = field(default_factory=list[Record])
     chases: list[CitationSearch] = field(default_factory=list[CitationSearch])  # round 1 first
+    stopping_rule: StoppingRule = StoppingRule()
     # stage -> reviewer -> record key -> decision (see services.screening)
     screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(
         default_factory=dict[str, dict[str, dict[str, ScreeningDecision]]]

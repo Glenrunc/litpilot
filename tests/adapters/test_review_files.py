@@ -29,6 +29,7 @@ from litpilot.services.review import (
     ScreeningRun,
     SearchStatus,
     SourceSearch,
+    StoppingRule,
 )
 
 PROTOCOL = Protocol(
@@ -609,3 +610,21 @@ def test_a_format_1_review_saved_before_screening_existed_has_no_criteria(
     loaded = files.load("r1")
     assert loaded is not None
     assert loaded.criteria_versions == {}
+
+
+def test_the_stopping_rule_is_saved_and_older_reviews_load_the_default(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.stopping_rule = StoppingRule(last_below=5, max_rounds=3)
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["stopping_rule"] == {"last_below": 5, "max_rounds": 3}
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.stopping_rule == StoppingRule(last_below=5, max_rounds=3)
+    del data["stopping_rule"]  # saved before stopping rules were kept
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = files.load("r1")
+    assert old is not None
+    assert old.stopping_rule == StoppingRule(last_below=1, max_rounds=None)
