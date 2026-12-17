@@ -1,6 +1,7 @@
 from litpilot.domain.chasing import (
     BACKWARD,
     FORWARD,
+    ChaseCandidates,
     ChaseResult,
     ReachedWork,
     Seeds,
@@ -179,6 +180,90 @@ def test_an_earlier_record_is_matched_by_an_id_holding_a_colon() -> None:
     again = Record(BACKWARD, "oai:x:1", "Tiny")  # too short to compare titles, no DOI
     assert round_reach([_found(first), _found(again)], existing=[])[1] == (
         ReachedWork(("backward:oai:x:1",), ("forward:oai:x:1",)),
+    )
+
+
+def test_a_work_that_is_one_of_the_round_s_own_seeds_is_already_known() -> None:
+    # A seed given by DOI from outside the review: the round's candidates leave it out too.
+    seed = Record("seed", "W77", TITLE_D, doi="10.7/77")
+    found = ChaseResult((seed,), (), (), (Record(FORWARD, "W78", TITLE_D, doi="10.7/77"),))
+    assert round_reach([found], existing=[]) == [(ReachedWork(("forward:W78",), ("seed:W77",)),)]
+    assert round_candidates([found], existing=[])[0] == ChaseCandidates(
+        identified={BACKWARD: 0, FORWARD: 1}, records=()
+    )
+
+
+def _new_works(reach: tuple[ReachedWork, ...] | None) -> list[tuple[str, ...]]:
+    return [w.found for w in reach or () if not w.known]
+
+
+def _candidates(rounds: list[ChaseCandidates | None]) -> list[list[tuple[str, ...]]]:
+    return [[m.members for m in r.records] if r else [] for r in rounds]
+
+
+def test_a_work_whose_metadata_changed_is_new_exactly_when_round_candidates_says_so() -> None:
+    # OpenAlex gave W5 a DOI after round 1; W6 shares W5's title with another DOI.
+    first = _found(Record(BACKWARD, "W5", TITLE_A, year=2024))
+    second = _found(
+        Record(BACKWARD, "W5", TITLE_A, year=2024, doi="10.2/a"),
+        Record(BACKWARD, "W6", TITLE_A, year=2024, doi="10.2/b"),
+    )
+    reach = round_reach([first, second], existing=[])
+    assert reach[1] == (
+        ReachedWork(("backward:W5",), ("backward:W5",)),
+        ReachedWork(("backward:W6",), ("backward:W5",)),
+    )
+    assert [_new_works(r) for r in reach] == _candidates(
+        round_candidates([first, second], existing=[])
+    )
+
+
+def test_a_record_sharing_the_doi_of_a_known_id_is_new_when_round_candidates_says_so() -> None:
+    # W5's title changed since round 1; W6 has W5's current title and DOI.
+    first = _found(Record(BACKWARD, "W5", "An old placeholder title of the same work", year=2024))
+    second = _found(
+        Record(BACKWARD, "W5", TITLE_A, year=2024, doi="10.2/a"),
+        Record(BACKWARD, "W6", TITLE_A, year=2024, doi="10.2/a"),
+    )
+    reach = round_reach([first, second], existing=[])
+    assert reach[1] == (
+        ReachedWork(("backward:W5",), ("backward:W5",)),
+        ReachedWork(("backward:W6",), ()),
+    )
+    assert [_new_works(r) for r in reach] == _candidates(
+        round_candidates([first, second], existing=[])
+    )
+
+
+def test_a_work_found_again_by_id_points_to_the_review_s_record_it_was() -> None:
+    # Round 1 seeds from the review's db:1 and finds db:2 again; round 2 finds both by id.
+    existing = [Record("db", "1", TITLE_A, doi="10.1/1"), Record("db", "2", TITLE_B, doi="10.1/2")]
+    first = ChaseResult(
+        (Record("seed", "W1", TITLE_A, doi="10.1/1"),),
+        (),
+        (Record(BACKWARD, "W2", TITLE_B, doi="10.1/2"),),
+        (),
+    )
+    second = _found(Record(FORWARD, "W1", "Short"), Record(FORWARD, "W2", "Tiny"))
+    assert round_reach([first, second], existing=existing)[1] == (
+        ReachedWork(("forward:W1",), ("db:1",)),
+        ReachedWork(("forward:W2",), ("db:2",)),
+    )
+
+
+def test_an_outside_seed_found_again_by_id_in_a_later_round_is_known() -> None:
+    first = ChaseResult((Record("seed", "W77", TITLE_D, doi="10.7/77"),), (), (), ())
+    second = _found(Record(BACKWARD, "W77", "Short"))
+    assert round_reach([first, second], existing=[])[1] == (
+        ReachedWork(("backward:W77",), ("seed:W77",)),
+    )
+
+
+def test_an_earlier_record_with_a_colon_in_its_id_is_matched_by_its_doi() -> None:
+    first = _found(Record(FORWARD, "oai:x:1", TITLE_C, doi="10.5/1"))
+    second = _found(Record(BACKWARD, "W51", TITLE_C, doi="10.5/1"))
+    assert round_reach([first, second], existing=[])[1] == (
+        ReachedWork(("backward:W51",), ("forward:oai:x:1",)),
     )
 
 

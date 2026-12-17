@@ -268,3 +268,20 @@ def test_no_saturation_while_some_of_a_round_s_records_wait_for_screening() -> N
     _, second = convergence(_two_rounds())
     assert (second.to_judge, second.included, second.included_known) == (1, 1, 1)
     assert second.saturation is None
+
+
+def test_a_round_reaching_one_of_its_outside_seeds_counts_it_as_known() -> None:
+    review = _settled(IN)
+    outside = "An outside study given only by its DOI to chase from"
+    result = ChaseResult(
+        (Record("seed", "W77", outside, doi="10.7/77"),),
+        (),
+        (),
+        (Record("forward", "W78", outside, doi="10.7/77"),),
+    )
+    review.chases.append(
+        CitationSearch(Seeds(dois=("10.7/77",)), SearchStatus.DONE, result, finished_at=NOON)
+    )
+    assert convergence(review)[2] == RoundConvergence(
+        number=3, reached=1, known=1, included=0, included_known=0
+    )

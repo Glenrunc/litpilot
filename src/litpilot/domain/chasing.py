@@ -153,35 +153,69 @@ def round_reach(
     results: Sequence[ChaseResult | None], existing: Iterable[Record]
 ) -> list[tuple[ReachedWork, ...] | None]:
     """Every work each round found (cited or citing, duplicates between directions
-    merged), in the order found, with the earlier records it matches: by the usual
-    deduplication rules, or by OpenAlex id for an earlier round's records, as in
-    round_candidates. A round without a result reached nothing (None)."""
+    merged), in the order found, with the records already in the review it matches (an
+    earlier round's record stands for the review's record it matched, if any). As in
+    round_candidates, a record whose OpenAlex id an earlier round found is that work
+    again, and the round's other records are deduplicated against the review's records,
+    the earlier rounds' and the round's own seeds: so a work is new (it matches no
+    earlier record) exactly when it is one of the round's candidates. A round without a
+    result reached nothing (None)."""
     base = list(existing)
     earlier: list[Record] = []
+    resolved: dict[str, tuple[str, ...]] = {}  # earlier record key -> the keys it stands for
     reached: list[tuple[ReachedWork, ...] | None] = []
     for result in results:
         if result is None:
             reached.append(None)
             continue
-        found = [*result.backward, *result.forward]
-        by_id: dict[str, list[str]] = {}
-        for record in earlier:
-            by_id.setdefault(record.source_id, []).append(record.key)
-        tagged = [dataclasses.replace(r, source=EARLIER) for r in earlier]
-        order = {r.key: i for i, r in enumerate(found)}
-        works: list[tuple[int, ReachedWork]] = []
-        for merged in deduplicate([*base, *tagged, *found]).records:
-            own = tuple(k for k in merged.members if k in order)
-            if not own:
-                continue
-            prefix = f"{EARLIER}:"
-            known = [k for k in merged.members if k not in order and not k.startswith(prefix)]
-            for key in merged.members:
-                if key.startswith(prefix) or key in own:
-                    known += by_id.get(key.split(":", 1)[1], [])
-            works.append(
-                (min(order[k] for k in own), ReachedWork(own, tuple(dict.fromkeys(known))))
-            )
-        reached.append(tuple(work for _, work in sorted(works, key=lambda w: w[0])))
-        earlier += [*result.seeds, *found]
+        reached.append(_reach(result, base, earlier, resolved))
+        earlier += [*result.seeds, *result.backward, *result.forward]
     return reached
+
+
+def _reach(
+    result: ChaseResult,
+    base: Sequence[Record],
+    earlier: Sequence[Record],
+    resolved: dict[str, tuple[str, ...]],
+) -> tuple[ReachedWork, ...]:
+    """One round's works (see round_reach); records what its records stand for."""
+    found = [*result.backward, *result.forward]
+    order = {r.key: i for i, r in enumerate(found)}
+    by_id: dict[str, list[str]] = {}
+    for record in earlier:
+        by_id.setdefault(record.source_id, []).append(record.key)
+    works: list[ReachedWork] = []
+    again: dict[str, list[str]] = {}  # an earlier round's OpenAlex id -> this round's keys
+    for record in found:
+        if record.source_id in by_id:
+            again.setdefault(record.source_id, []).append(record.key)
+    for source_id, keys in again.items():
+        known = _unique(k for e in by_id[source_id] for k in resolved[e])
+        works.append(ReachedWork(tuple(keys), known))
+        resolved.update(dict.fromkeys(keys, known))
+    seeds = {r.key for r in result.seeds}
+    fresh = [r for r in found if r.source_id not in by_id]
+    tagged = [dataclasses.replace(r, source=EARLIER) for r in earlier]
+    for merged in deduplicate([*base, *tagged, *result.seeds, *fresh]).records:
+        own = tuple(k for k in merged.members if k in order)
+        others = [k for k in merged.members if k not in order and k not in seeds]
+        known = _unique(k for o in others for k in _stands_for(o, by_id, resolved))
+        known = known or tuple(k for k in merged.members if k in seeds)
+        if own:
+            works.append(ReachedWork(own, known))
+        for key in merged.members:
+            if key in order or key in seeds:
+                resolved[key] = known or own
+    return tuple(sorted(works, key=lambda w: min(order[k] for k in w.found)))
+
+
+def _stands_for(
+    key: str, by_id: Mapping[str, list[str]], resolved: Mapping[str, tuple[str, ...]]
+) -> tuple[str, ...]:
+    """The review's records a merged member stands for: itself for a record of the
+    review, and for an earlier round's record (tagged EARLIER) what it stood for."""
+    source, _, source_id = key.partition(":")
+    if source != EARLIER:
+        return (key,)
+    return _unique(k for e in by_id[source_id] for k in resolved[e])
