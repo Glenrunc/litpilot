@@ -149,8 +149,9 @@ class ScreeningDecision:
 @dataclass(frozen=True)
 class CriteriaVersion:
     """One version of a stage's eligibility criteria. A version after the first is a
-    protocol amendment: the records the stage included under the previous version are
-    judged again under it (rescreen); the others keep their verdict."""
+    protocol amendment: the records the stage included under the previous version, or
+    had judged without a final verdict yet, are judged again under it (rescreen); the
+    excluded ones keep their verdict."""
 
     number: int  # 1 for the original criteria
     text: str

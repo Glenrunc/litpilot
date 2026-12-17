@@ -11,9 +11,10 @@ merged record carries the decisions of any of its source records, so decisions s
 new deduplication that regroups records.
 
 A stage's criteria can be amended (amend_criteria): the records it included under the
-previous version are judged again under the new one, the others keep their verdict. A
-decision counts only if it applied the latest version that put its record in question;
-the decisions it replaces are kept in the review's screening history.
+previous version, and those some reviewer had judged without a final verdict yet, are
+judged again under the new one; the excluded records keep their verdict. A decision
+counts only if it applied the latest version that put its record in question (the human
+audit's included); the decisions it replaces are kept in the review's screening history.
 """
 
 import hashlib
@@ -341,8 +342,10 @@ def amend_criteria(
     review: Review, stage: Stage, criteria: str, reason: str, now: Clock
 ) -> CriteriaVersion:
     """Record new criteria for a stage, as its next version. The records the stage
-    includes now are judged again under them; the excluded ones keep their verdict
-    (stricter criteria cannot bring them back). Refused while a pass of the stage runs."""
+    includes now, and those judged by some reviewer but without a final verdict yet, are
+    judged again under them, so no verdict mixes two versions; the excluded ones keep
+    their verdict (stricter criteria cannot bring them back). Refused while a pass of the
+    stage runs."""
     text, why = criteria.strip(), reason.strip()
     current = criteria_in_force(review, stage)
     if current is None:
@@ -364,11 +367,28 @@ def amend_criteria(
                 f"The {reviewer} pass is running at {stage}: amend the criteria once it "
                 "has finished"
             )
-    rescreen = tuple(member for m in included(review, stage) for member in m.members)
+    rescreen = tuple(member for m in _in_question(review, stage) for member in m.members)
     version = CriteriaVersion(current.number + 1, text, _sha256(text), now(), why, rescreen)
     _versions(review, stage).append(version)
     review.screening_criteria[stage] = text
     return version
+
+
+def _in_question(review: Review, stage: Stage) -> list[MergedRecord]:
+    """The records an amendment judges again: included, or judged by some reviewer
+    without a final verdict yet."""
+    pool = _pool(review, stage)
+    final = _final(review, stage, pool)
+    reviewers = (Reviewer.FIRST, Reviewer.SECOND, Reviewer.RESOLVER)
+    return [
+        m
+        for m in pool
+        if final.get(_key(m)) == Verdict.INCLUDE
+        or (
+            _key(m) not in final
+            and any(_decision(review, stage, r, m) is not None for r in reviewers)
+        )
+    ]
 
 
 @dataclass(frozen=True)
@@ -376,10 +396,10 @@ class Amendment:
     """The re-screening under one amended version of a stage's criteria."""
 
     version: CriteriaVersion
-    rescreen: int  # records to judge again, those the stage included under the version before
+    rescreen: int  # records judged again: included, or not settled, under the version before
     decided: Mapping[str, int]  # of them, decided under this version, per reviewer
     agreement: Agreement  # first versus second pass on them, under this version
-    excluded: int  # excluded under this version, though included before it
+    excluded: int  # excluded under this version, though in question before it
     reasons: tuple[tuple[str, int], ...]  # their exclusion reasons by category
 
 

@@ -207,8 +207,8 @@ def _amendment_lines(review: Review) -> list[str]:
     return [
         "## Criteria amendments",
         "",
-        "| Stage | Version | Adopted | Reason | Included before, judged again | Judged by both "
-        "passes | Excluded after the amendment |",
+        "| Stage | Version | Adopted | Reason | Judged again (included or not settled before) "
+        "| Judged by both passes | Excluded after the amendment |",
         "|---|---:|---|---|---:|---:|---:|",
         *rows,
         "",

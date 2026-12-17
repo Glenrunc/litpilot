@@ -293,11 +293,13 @@ class ScreeningTools:
     ) -> dict[str, Any]:
         """Amend a stage's eligibility criteria (a protocol amendment, reported in
         PRISMA): the new text becomes the stage's next criteria version, and reason says
-        why. The records the stage includes now are judged again under it, the excluded
-        ones keep their verdict. Then run_screening_pass with the new criteria, for
-        reviewer="first", "second", then "resolver": the passes judge those records and any
-        not decided yet; earlier decisions are kept as history. A record is then included
-        only if included under the new version. Refused while a pass of the stage runs."""
+        why. The records the stage includes now, or has judged without a final verdict
+        yet, are judged again under it; the excluded ones keep their verdict, and an audit
+        decision on a record judged again no longer counts. Then run_screening_pass with
+        the new criteria, for reviewer="first", "second", then "resolver": the passes
+        judge those records and any not decided yet; earlier decisions are kept as
+        history. A record is then included only if included under the new version.
+        Refused while a pass of the stage runs."""
         review = self.context.review(review_id)
         try:
             version = amend(review, Stage(stage), criteria, reason, self.context.now)

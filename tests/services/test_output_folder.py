@@ -324,8 +324,8 @@ def test_status_lists_the_criteria_amendments_of_each_stage() -> None:
     assert (
         "## Criteria amendments\n"
         "\n"
-        "| Stage | Version | Adopted | Reason | Included before, judged again | Judged by both "
-        "passes | Excluded after the amendment |\n"
+        "| Stage | Version | Adopted | Reason | Judged again (included or not settled before) "
+        "| Judged by both passes | Excluded after the amendment |\n"
         "|---|---:|---|---|---:|---:|---:|\n"
         "| title and abstract | 2 | unknown | Narrower | 2 | 2 | 1 |\n"
         "\n"

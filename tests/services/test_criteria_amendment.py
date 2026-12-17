@@ -32,6 +32,7 @@ from litpilot.services.screening import (
     exclusion_reasons,
     included,
     pending,
+    record_audit,
     record_decisions,
     screening_status,
 )
@@ -335,3 +336,49 @@ def test_a_pass_resumed_under_the_same_version_is_not_archived() -> None:
     _pass(review, FIRST, V1, ListingJudge())
     _pass(review, FIRST, V1, ListingJudge())  # nothing left: the run is simply replaced
     assert review.earlier_runs == []
+
+
+# ------------------------------------------------- records not fully judged when amended
+
+
+def _partly_screened_v1() -> Review:
+    """Under version 1: db:1 included by both passes, db:2 a disagreement not settled yet,
+    db:3 and db:4 decided by the first pass only, db:5 and db:6 not decided at all."""
+    review = _review()
+    _decide(review, FIRST, {"db:1": IN, "db:2": IN, "db:3": IN, "db:4": OUT})
+    _decide(review, SECOND, {"db:1": IN, "db:2": OUT})
+    return review
+
+
+def test_an_amendment_also_judges_again_the_records_only_partly_decided() -> None:
+    review = _partly_screened_v1()
+    version = amend_criteria(review, TA, V2, "Narrower population", lambda: DAY2)
+    assert version.rescreen == ("db:1", "db:2", "db:3", "db:4")
+    every = ["db:1", "db:2", "db:3", "db:4", "db:5", "db:6"]
+    assert _keys(pending(review, TA, FIRST)) == every
+    assert _keys(pending(review, TA, SECOND)) == every
+    assert _keys(pending(review, TA, RESOLVER)) == []  # the version 1 disagreement is void
+
+
+def test_a_record_is_not_included_on_one_pass_of_each_version() -> None:
+    review = _partly_screened_v1()
+    amend_criteria(review, TA, V2, "Narrower population", lambda: DAY2)
+    record_decisions(review, TA, SECOND, [("db:3", IN, "Fits: yes")], lambda: DAY2)
+    assert _keys(included(review, TA)) == []
+    assert screening_status(review, TA).undecided == 6
+
+
+def test_audit_decisions_on_records_judged_again_no_longer_count() -> None:
+    review = _screened_v1()
+    review.audit = {"title_abstract": [["db:1", "db:4"]]}
+    record_audit(
+        review,
+        TA,
+        1,
+        [("db:1", IN, "Fits: yes"), ("db:4", OUT, "Wrong population: no")],
+        lambda: DAY1,
+    )
+    assert screening_status(review, TA).audit_rounds[0].agreement.compared == 2
+    amend_criteria(review, TA, V2, "Narrower population", lambda: DAY2)
+    # db:1 is judged again: the human judged it under version 1, db:4 keeps its verdict
+    assert screening_status(review, TA).audit_rounds[0].agreement.compared == 1

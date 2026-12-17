@@ -170,10 +170,11 @@ the records it has not decided and never the other pass's decisions, and
   new deduplication.
 - **Amending the criteria** (a protocol amendment): `amend_criteria` records the stage's
   new criteria as its next version, with the reason. The three passes, run with the new
-  criteria, judge again the records the stage included (the excluded ones keep their
-  verdict, since stricter criteria cannot bring them back) and any record not decided
-  yet. Earlier decisions and passes are kept; every decision and pass names the version
-  it applied. A record is then included only if included under the new version; those it
+  criteria, judge again the records the stage included or had judged without a final
+  verdict yet (the excluded ones keep their verdict, since stricter criteria cannot bring
+  them back), and any record not decided yet. Earlier decisions and passes are kept;
+  every decision and pass names the version it applied, and an audit decision on a
+  record judged again no longer counts. A record is then included only if included under the new version; those it
   excludes are reported as "excluded after the criteria amendment", with their reasons,
   in STATUS.md and the PRISMA report.
 

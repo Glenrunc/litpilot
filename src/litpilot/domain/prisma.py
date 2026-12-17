@@ -84,7 +84,7 @@ class CriteriaAmendment:
     version: int  # 2 for the first amendment
     adopted_on: date | None
     reason: str
-    rescreen: int  # records the stage included before, judged again
+    rescreen: int  # records included or not settled before, judged again
     excluded: int  # of them, excluded under the amended criteria
     reasons: tuple[tuple[str, int], ...]  # their exclusion reasons by category
     agreement: Agreement  # first versus second pass on the records judged again
@@ -406,7 +406,7 @@ def _amendment_text(a: CriteriaAmendment) -> str:
     return (
         f" Protocol amendment: the {a.stage} eligibility criteria were amended{adopted} "
         f"(version {a.version}; reason: {a.reason}), and the {a.rescreen} records included "
-        f"before were judged again; agreement between the passes "
+        f"or not settled before were judged again; agreement between the passes "
         f"{_agreement_text(a.agreement)}. Excluded after the criteria amendment (version "
         f"{a.version}): {a.excluded}" + (f" ({reasons})" if reasons else "") + "."
     )

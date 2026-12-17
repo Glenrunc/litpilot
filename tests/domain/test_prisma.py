@@ -774,8 +774,8 @@ def test_the_report_states_a_criteria_amendment_and_its_exclusions() -> None:
     text = to_markdown(_report(screening=AMENDED))
     assert (
         " Protocol amendment: the full text eligibility criteria were amended on 2026-12-16 "
-        "(version 2; reason: Narrower population), and the 25 records included before were "
-        "judged again; agreement between the passes 24/25 (96%), Cohen's kappa 0.90. "
+        "(version 2; reason: Narrower population), and the 25 records included or not settled "
+        "before were judged again; agreement between the passes 24/25 (96%), Cohen's kappa 0.90. "
         "Excluded after the criteria amendment (version 2): 5 (Wrong population: 5)."
     ) in text
     assert "full text, first pass: claude -p, model m, prompt screening-v1, not finished" in text
