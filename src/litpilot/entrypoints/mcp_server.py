@@ -64,7 +64,9 @@ Steps:
    the user obtains another way, add_full_text_folder for a folder of them, matched by
    DOI) and
    repeat with stage="full_text"; export_records with
-   which="included_full_text" gives the included studies.
+   which="included_full_text" gives the included studies. To change a stage's criteria
+   afterwards (a protocol amendment), amend_criteria records the new version, then the
+   three passes with the new criteria judge again the records the stage included.
 6. chase_citations(from_stage="full_text") from the included studies (exclude=[...]
    leaves records out); its new records join title/abstract screening (or
    export_records with which="citations"). Each call is a new round and earlier rounds
@@ -102,6 +104,7 @@ TOOL_NAMES = (
     "screening_status",
     "screening_audit",
     "run_screening_pass",
+    "amend_criteria",
     "retrieve_full_texts",
     "add_full_text",
     "add_full_text_folder",

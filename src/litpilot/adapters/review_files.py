@@ -6,6 +6,7 @@ reproducible artefact, also used to list reviews without reading the large file.
 are written to a temporary name and then renamed, so a crash never leaves half a file.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,8 @@ from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
     CitationSearch,
+    CriteriaVersion,
+    EarlierRun,
     FullTextInfo,
     ImportedFile,
     JobError,
@@ -46,7 +49,7 @@ FULL_TEXT_FOLDER = "fulltext"
 
 # The review.json format this code writes. Raise it when a change could make an older
 # litpilot misread a file it writes; files from before versions existed are version 1.
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: criteria versions; format 1 files load as version 1
 
 
 class ReviewFileError(ValueError):
@@ -185,6 +188,7 @@ def _to_dict(review: Review) -> dict[str, Any]:
                         "verdict": d.verdict.value,
                         "reason": d.reason,
                         "decided_at": _time(d.decided_at),
+                        "criteria_version": d.criteria_version,
                     }
                     for key, d in decisions.items()
                 }
@@ -192,6 +196,23 @@ def _to_dict(review: Review) -> dict[str, Any]:
             }
             for stage, reviewers in review.screening.items()
         },
+        "screening_history": {
+            stage: {
+                reviewer: {
+                    key: [_decision_to_dict(d) for d in earlier] for key, earlier in by_key.items()
+                }
+                for reviewer, by_key in reviewers.items()
+            }
+            for stage, reviewers in review.screening_history.items()
+        },
+        "criteria_versions": {
+            stage: [{**asdict(v), "adopted_at": _time(v.adopted_at)} for v in versions]
+            for stage, versions in review.criteria_versions.items()
+        },
+        "earlier_runs": [
+            {"stage": e.stage, "reviewer": e.reviewer, "run": _run_to_dict(e.run)}
+            for e in review.earlier_runs
+        ],
         "audit": review.audit,
         "screening_criteria": review.screening_criteria,
         "screening_runs": {
@@ -241,20 +262,77 @@ def _run(data: dict[str, Any]) -> ScreeningRun:
         decided=data["decided"],
         omitted=data.get("omitted", 0),  # absent before omissions were counted
         requoted=data.get("requoted", 0),  # absent before quotes were asked again
+        criteria_version=data.get("criteria_version", 1),  # absent in format 1
         # Saved before the field was renamed (cost_usd): same value under the old name.
         api_equivalent_usd=data.get("api_equivalent_usd", data.get("cost_usd", 0.0)),
     )
 
 
+def _decision_to_dict(d: ScreeningDecision) -> dict[str, Any]:
+    return {
+        "verdict": d.verdict.value,
+        "reason": d.reason,
+        "decided_at": _time(d.decided_at),
+        "criteria_version": d.criteria_version,
+    }
+
+
+def _decision(d: dict[str, Any]) -> ScreeningDecision:
+    return ScreeningDecision(
+        Verdict(d["verdict"]),
+        d["reason"],
+        datetime.fromisoformat(d["decided_at"]),
+        d.get("criteria_version", 1),  # absent in format 1
+    )
+
+
+def _history(data: dict[str, Any]) -> dict[str, dict[str, dict[str, list[ScreeningDecision]]]]:
+    return {
+        stage: {
+            reviewer: {key: [_decision(d) for d in earlier] for key, earlier in by_key.items()}
+            for reviewer, by_key in reviewers.items()
+        }
+        for stage, reviewers in data.items()
+    }
+
+
+def _criteria_versions(
+    data: dict[str, Any], runs: dict[str, dict[str, ScreeningRun]]
+) -> dict[str, list[CriteriaVersion]]:
+    """The saved versions; in format 1, each stage's criteria become its version 1,
+    adopted when the stage's first pass started."""
+    if "criteria_versions" in data:
+        return {
+            stage: [
+                CriteriaVersion(
+                    v["number"],
+                    v["text"],
+                    v["sha256"],
+                    _parse_time(v["adopted_at"]),
+                    v["reason"],
+                    tuple(v["rescreen"]),
+                )
+                for v in versions
+            ]
+            for stage, versions in data["criteria_versions"].items()
+        }
+    return {
+        stage: [
+            CriteriaVersion(
+                1,
+                text,
+                hashlib.sha256(text.encode()).hexdigest(),
+                min((r.started_at for r in runs.get(stage, {}).values()), default=None),
+            )
+        ]
+        for stage, text in data.get("screening_criteria", {}).items()
+    }
+
+
 def _screening(data: dict[str, Any]) -> dict[str, dict[str, dict[str, ScreeningDecision]]]:
     return {
         stage: {
-            reviewer: {
-                key: ScreeningDecision(
-                    Verdict(d["verdict"]), d["reason"], datetime.fromisoformat(d["decided_at"])
-                )
-                for key, d in decisions.items()
-            }
+            reviewer: {key: _decision(d) for key, d in decisions.items()}
             for reviewer, decisions in reviewers.items()
         }
         for stage, reviewers in data.items()
@@ -298,6 +376,10 @@ def _rounds(saved: list[Any]) -> list[list[str]]:
 
 
 def _from_dict(data: dict[str, Any]) -> Review:
+    runs = {
+        stage: {reviewer: _run(run) for reviewer, run in by_reviewer.items()}
+        for stage, by_reviewer in data.get("screening_runs", {}).items()
+    }
     return Review(
         id=data["id"],
         protocol=Protocol.from_dict(data["protocol"]),
@@ -317,10 +399,13 @@ def _from_dict(data: dict[str, Any]) -> Review:
         screening=_screening(data.get("screening", {})),  # absent before screening existed
         audit={stage: _rounds(keys) for stage, keys in data.get("audit", {}).items()},
         screening_criteria=data.get("screening_criteria", {}),
-        screening_runs={
-            stage: {reviewer: _run(run) for reviewer, run in runs.items()}
-            for stage, runs in data.get("screening_runs", {}).items()
-        },
+        criteria_versions=_criteria_versions(data, runs),
+        screening_history=_history(data.get("screening_history", {})),  # absent in format 1
+        screening_runs=runs,
+        earlier_runs=[  # absent in format 1
+            EarlierRun(e["stage"], e["reviewer"], _run(e["run"]))
+            for e in data.get("earlier_runs", [])
+        ],
         full_texts={
             key: FullTextInfo(
                 **_merged(info, retrieved_at=datetime.fromisoformat(info["retrieved_at"]))

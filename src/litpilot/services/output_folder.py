@@ -33,6 +33,7 @@ from litpilot.services.screening import (
     ScreeningStatus,
     Stage,
     TextStore,
+    amendments,
     included,
     screening_status,
 )
@@ -190,6 +191,30 @@ def _round_row(flow: RoundFlow) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def _amendment_lines(review: Review) -> list[str]:
+    """The criteria amendments of both stages, if any: when, why, and their effect."""
+    rows = [
+        f"| {stage.value.replace('_', ' ').replace('abstract', 'and abstract')} "
+        f"| {a.version.number} "
+        f"| {a.version.adopted_at.date().isoformat() if a.version.adopted_at else 'unknown'} "
+        f"| {a.version.reason} | {a.rescreen} "
+        f"| {min(a.decided['first'], a.decided['second'])} | {a.excluded} |"
+        for stage in Stage
+        for a in amendments(review, stage)
+    ]
+    if not rows:
+        return []
+    return [
+        "## Criteria amendments",
+        "",
+        "| Stage | Version | Adopted | Reason | Judged again (included or not settled before) "
+        "| Judged by both passes | Excluded after the amendment |",
+        "|---|---:|---|---|---:|---:|---:|",
+        *rows,
+        "",
+    ]
+
+
 def status_markdown(review: Review, now: datetime, version: str, step: str) -> str:
     """The review's figures for both stages, its full texts and its citation rounds."""
     ta = screening_status(review, Stage.TITLE_ABSTRACT)
@@ -225,6 +250,7 @@ def status_markdown(review: Review, now: datetime, version: str, step: str) -> s
         "|---|---:|---:|",
         *(f"| {label} | {a} | {b} |" for label, a, b in rows),
         "",
+        *_amendment_lines(review),
         "## Full texts",
         "",
         f"Sought {texts.sought}, retrieved {texts.retrieved}, not retrieved "

@@ -9,8 +9,15 @@ abstract.
 A decision is stored under the key of one source record (e.g. "openalex:W123"), and a
 merged record carries the decisions of any of its source records, so decisions survive a
 new deduplication that regroups records.
+
+A stage's criteria can be amended (amend_criteria): the records it included under the
+previous version, and those some reviewer had judged without a final verdict yet, are
+judged again under the new one; the excluded records keep their verdict. A decision
+counts only if it applied the latest version that put its record in question (the human
+audit's included); the decisions it replaces are kept in the review's screening history.
 """
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,8 +34,10 @@ from litpilot.domain.screening import (
 )
 from litpilot.services.review import (
     Clock,
+    CriteriaVersion,
     Review,
     ScreeningDecision,
+    SearchStatus,
 )
 
 
@@ -55,12 +64,32 @@ def _key(merged: MergedRecord) -> str:
     return merged.members[0]
 
 
+def _required(review: Review, stage: Stage) -> dict[str, int]:
+    """Source key -> the latest criteria version that put its record in question."""
+    versions = review.criteria_versions.get(stage, [])
+    return review.memo.get(
+        f"required:{stage}",
+        tuple(versions),
+        lambda: {key: v.number for v in versions for key in v.rescreen},
+    )
+
+
 def _decision(
     review: Review, stage: Stage, reviewer: Reviewer, merged: MergedRecord
 ) -> ScreeningDecision | None:
-    """The reviewer's decision on any of the merged record's source records."""
+    """The reviewer's decision on any of the merged record's source records, if it
+    applied the latest criteria version that put the record in question."""
     decisions = review.screening.get(stage, {}).get(reviewer, {})
-    return next((decisions[k] for k in merged.members if k in decisions), None)
+    required = _required(review, stage)
+    version = max(required.get(k, 1) for k in merged.members)  # members never empty
+    return next(
+        (
+            decisions[k]
+            for k in merged.members
+            if k in decisions and decisions[k].criteria_version >= version
+        ),
+        None,
+    )
 
 
 def _verdicts(
@@ -263,9 +292,172 @@ def _checked(
 def _store(
     review: Review, stage: Stage, reviewer: Reviewer, entries: Sequence[Entry], now: Clock
 ) -> None:
+    """Store decisions under the criteria in force; a decision made under an earlier
+    version goes to the screening history instead of being overwritten."""
+    version = criteria_in_force(review, stage)
+    number = version.number if version is not None else 1
     decisions = review.screening.setdefault(stage, {}).setdefault(reviewer, {})
     for key, verdict, reason in entries:
-        decisions[key] = ScreeningDecision(verdict, reason, now())
+        earlier = decisions.get(key)
+        if earlier is not None and earlier.criteria_version < number:
+            history = review.screening_history.setdefault(stage, {}).setdefault(reviewer, {})
+            history.setdefault(key, []).append(earlier)
+        decisions[key] = ScreeningDecision(verdict, reason, now(), number)
+
+
+# ------------------------------------------------------------------- criteria versions
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _versions(review: Review, stage: Stage) -> list[CriteriaVersion]:
+    """The stage's criteria versions, the first first (format 1 files load theirs as
+    version 1, see adapters.review_files)."""
+    return review.criteria_versions.setdefault(stage, [])
+
+
+def criteria_in_force(review: Review, stage: Stage) -> CriteriaVersion | None:
+    """The latest version of the stage's criteria; None before any pass fixed them."""
+    versions = _versions(review, stage)
+    return versions[-1] if versions else None
+
+
+def adopt_criteria(review: Review, stage: Stage, criteria: str, now: Clock) -> CriteriaVersion:
+    """The criteria a pass applies: the first pass fixes them (version 1); later passes
+    must apply the version in force, or amend it first (amend_criteria)."""
+    text = criteria.strip()
+    if not text:
+        raise ScreeningError("Give the eligibility criteria the pass must apply")
+    current = criteria_in_force(review, stage)
+    if current is None:
+        current = CriteriaVersion(1, text, _sha256(text), now())
+        review.criteria_versions[stage] = [current]
+        review.screening_criteria[stage] = text
+    elif current.text != text:
+        raise ScreeningError(
+            "These criteria differ from those already used at this stage: both passes "
+            "and the resolver must apply the same criteria (to change them, amend them "
+            "with amend_criteria)"
+        )
+    return current
+
+
+def amend_criteria(
+    review: Review, stage: Stage, criteria: str, reason: str, now: Clock
+) -> CriteriaVersion:
+    """Record new criteria for a stage, as its next version. The records the stage
+    includes now, and those judged by some reviewer but without a final verdict yet, are
+    judged again under them, so no verdict mixes two versions; the excluded ones keep
+    their verdict (stricter criteria cannot bring them back). Refused while a pass of the
+    stage runs."""
+    text, why = criteria.strip(), reason.strip()
+    current = criteria_in_force(review, stage)
+    if current is None:
+        raise ScreeningError(f"No criteria at {stage} yet: the first screening pass fixes them")
+    if not text:
+        raise ScreeningError("Give the amended criteria")
+    if not why:
+        raise ScreeningError("Give the reason for the amendment")
+    if text == current.text:
+        raise ScreeningError(f"These are already the criteria in force (version {current.number})")
+    if (outside := review.outside_screening.get(stage)) is not None:
+        raise ScreeningError(
+            f"{stage} screening was done outside litpilot ({outside.tool}): its criteria "
+            "cannot be amended here"
+        )
+    for reviewer, run in review.screening_runs.get(stage, {}).items():
+        if run.status == SearchStatus.RUNNING:
+            raise ScreeningError(
+                f"The {reviewer} pass is running at {stage}: amend the criteria once it "
+                "has finished"
+            )
+    rescreen = tuple(member for m in _in_question(review, stage) for member in m.members)
+    version = CriteriaVersion(current.number + 1, text, _sha256(text), now(), why, rescreen)
+    _versions(review, stage).append(version)
+    review.screening_criteria[stage] = text
+    return version
+
+
+def _in_question(review: Review, stage: Stage) -> list[MergedRecord]:
+    """The records an amendment judges again: included, or judged by some reviewer
+    without a final verdict yet."""
+    pool = _pool(review, stage)
+    final = _final(review, stage, pool)
+    reviewers = (Reviewer.FIRST, Reviewer.SECOND, Reviewer.RESOLVER)
+    return [
+        m
+        for m in pool
+        if final.get(_key(m)) == Verdict.INCLUDE
+        or (
+            _key(m) not in final
+            and any(_decision(review, stage, r, m) is not None for r in reviewers)
+        )
+    ]
+
+
+def _of_version(
+    review: Review, stage: Stage, reviewer: Reviewer, merged: MergedRecord, number: int
+) -> ScreeningDecision | None:
+    """The reviewer's decision on the record under exactly this criteria version, in
+    force or since replaced (screening history). Only called for records an amendment
+    put in question, so the stage has decisions."""
+    stored = review.screening[stage].get(reviewer, {})
+    history = review.screening_history.get(stage, {}).get(reviewer, {})
+    for key in merged.members:
+        earlier = [stored[key]] if key in stored else []
+        for decision in [*earlier, *history.get(key, [])]:
+            if decision.criteria_version == number:
+                return decision
+    return None
+
+
+@dataclass(frozen=True)
+class Amendment:
+    """The re-screening under one amended version of a stage's criteria."""
+
+    version: CriteriaVersion
+    rescreen: int  # records judged again: included, or not settled, under the version before
+    decided: Mapping[str, int]  # of them, decided under this version, per reviewer
+    agreement: Agreement  # first versus second pass on them, under this version
+    excluded: int  # excluded under this version, though in question before it
+    reasons: tuple[tuple[str, int], ...]  # their exclusion reasons by category
+
+
+def amendments(review: Review, stage: Stage) -> tuple[Amendment, ...]:
+    """Each amendment of the stage's criteria (version 2 on), with its re-screening."""
+    pool = _pool(review, stage)
+    final = _final(review, stage, pool)
+    versions = _versions(review, stage)
+    found: list[Amendment] = []
+    for index, version in enumerate(versions[1:], start=1):
+        keys = set(version.rescreen)
+        later = {key for v in versions[index + 1 :] for key in v.rescreen}
+        records = [m for m in pool if keys & set(m.members)]
+        decided: dict[str, dict[str, Verdict]] = {}
+        for reviewer in (Reviewer.FIRST, Reviewer.SECOND, Reviewer.RESOLVER):
+            decided[reviewer.value] = {
+                _key(m): d.verdict
+                for m in records
+                if (d := _of_version(review, stage, reviewer, m, version.number)) is not None
+            }
+        out = [
+            m
+            for m in records
+            if final.get(_key(m)) == Verdict.EXCLUDE and not later & set(m.members)
+        ]
+        found.append(
+            Amendment(
+                version=version,
+                rescreen=len(records),
+                decided={name: len(v) for name, v in decided.items()},
+                agreement=agreement(decided["first"], decided["second"]),
+                excluded=len(out),
+                reasons=tuple(_reasons(review, stage, out)),
+            )
+        )
+    return tuple(found)
 
 
 @dataclass(frozen=True)
@@ -421,10 +613,15 @@ def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
     if outside is not None:
         excluded = sum(1 for v in final.values() if v == Verdict.EXCLUDE)
         return [(f"Reason not recorded (screened in {outside.tool})", excluded)] if excluded else []
+    return _reasons(review, stage, [m for m in pool if final.get(_key(m)) == Verdict.EXCLUDE])
+
+
+def _reasons(
+    review: Review, stage: Stage, excluded: Sequence[MergedRecord]
+) -> list[tuple[str, int]]:
+    """Exclusion reasons by category, most frequent first."""
     counts: dict[str, int] = {}
-    for merged in pool:
-        if final.get(_key(merged)) != Verdict.EXCLUDE:
-            continue
+    for merged in excluded:
         first = _decision(review, stage, Reviewer.FIRST, merged)
         resolver = _decision(review, stage, Reviewer.RESOLVER, merged)
         # The resolver decided on this record only to settle a disagreement, or a work

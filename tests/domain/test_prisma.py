@@ -10,6 +10,7 @@ from litpilot.domain.prisma import (
     TO_COMPLETE,
     CitationEntry,
     CitationRound,
+    CriteriaAmendment,
     PassMethod,
     ScreeningCounts,
     SearchReport,
@@ -744,3 +745,65 @@ def test_a_source_warning_is_shown_before_its_notes() -> None:
     warned = dataclasses.replace(PUBMED, warnings=("PubMed did not recognise x",))
     markdown = to_markdown(_report(sources=(warned,)))
     assert "- **Warning:** PubMed did not recognise x\n- Split by publication date\n" in markdown
+
+
+AMENDED = dataclasses.replace(
+    SCREENED,
+    amendments=(
+        CriteriaAmendment(
+            stage="full text",
+            version=2,
+            adopted_on=date(2026, 12, 16),
+            reason="Narrower population",
+            rescreen=25,
+            excluded=5,
+            reasons=(("Wrong population", 5),),
+            agreement=Agreement(25, 24, 0.9, ()),
+        ),
+    ),
+    passes=(
+        PassMethod("full text", "first", "claude -p", "m", "screening-v1", "a" * 64, None, "done"),
+        PassMethod(
+            "full text", "first", "claude -p", "m", "screening-v1", "b" * 64, None, "done", 2
+        ),
+    ),
+)
+
+
+def test_the_report_states_a_criteria_amendment_and_its_exclusions() -> None:
+    text = to_markdown(_report(screening=AMENDED))
+    assert (
+        " Protocol amendment: the full text eligibility criteria were amended on 2026-12-16 "
+        "(version 2; reason: Narrower population), and the 25 records included or not settled "
+        "before were judged again; agreement between the passes 24/25 (96%), Cohen's kappa 0.90. "
+        "Excluded after the criteria amendment (version 2): 5 (Wrong population: 5)."
+    ) in text
+    assert "full text, first pass: claude -p, model m, prompt screening-v1, not finished" in text
+    assert "prompt screening-v1, criteria version 2, not finished (done)" in text
+
+
+def test_the_flow_diagram_shows_the_exclusions_after_an_amendment() -> None:
+    texts = [t for _, t in _texts(flow_svg(_report(screening=AMENDED)))]
+    assert "after the criteria amendment, v2 (n = 5)" in texts
+    assert "after the criteria amendment, v2 (n = 5)" not in [
+        t for _, t in _texts(flow_svg(_report(screening=SCREENED)))
+    ]
+
+
+def test_an_amendment_without_a_date_and_with_several_reasons() -> None:
+    [amendment] = AMENDED.amendments
+    undated = dataclasses.replace(
+        amendment,
+        adopted_on=None,
+        reasons=(("Wrong population", 3), ("Wrong design", 2)),
+    )
+    text = to_markdown(_report(screening=dataclasses.replace(AMENDED, amendments=(undated,))))
+    assert "eligibility criteria were amended (version 2; reason: Narrower population)" in text
+    assert "(version 2): 5 (Wrong population: 3; Wrong design: 2)." in text
+
+
+def test_an_amendment_that_excluded_nothing_lists_no_reasons() -> None:
+    [amendment] = AMENDED.amendments
+    kept = dataclasses.replace(amendment, excluded=0, reasons=())
+    text = to_markdown(_report(screening=dataclasses.replace(AMENDED, amendments=(kept,))))
+    assert "Excluded after the criteria amendment (version 2): 0. " in text

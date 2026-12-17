@@ -13,6 +13,7 @@ from litpilot.domain.prisma import (
     REGISTER,
     CitationEntry,
     CitationRound,
+    CriteriaAmendment,
     PassMethod,
     ScreeningCounts,
     SearchReport,
@@ -23,10 +24,11 @@ from litpilot.services.citations import (
     citation_rounds,
 )
 from litpilot.services.full_text import full_text_counts
-from litpilot.services.review import ImportedFile, Review, SearchStatus, SourceSearch
+from litpilot.services.review import ImportedFile, Review, ScreeningRun, SearchStatus, SourceSearch
 from litpilot.services.screening import (
     Reviewer,
     Stage,
+    amendments,
     exclusion_reasons,
     included,
     screening_status,
@@ -183,18 +185,29 @@ def _screening(review: Review) -> ScreeningCounts | None:
         sought=counts.sought if review.full_texts else None,
         not_retrieved=counts.not_retrieved if review.full_texts else None,
         passes=tuple(
-            PassMethod(
-                stage=_STAGE_TEXT[Stage(stage)],
-                reviewer=reviewer,
-                method=run.method,
-                model=run.model,
-                prompt_version=run.prompt_version,
-                criteria_sha256=run.criteria_sha256,
-                finished_on=run.finished_at.date() if run.finished_at else None,
-                status=run.status.value,
+            _pass(stage, reviewer, run)
+            for stage, reviewer, run in [
+                *((e.stage, e.reviewer, e.run) for e in review.earlier_runs),
+                *(
+                    (stage, reviewer, run)
+                    for stage, runs in review.screening_runs.items()
+                    for reviewer, run in runs.items()
+                ),
+            ]
+        ),
+        amendments=tuple(
+            CriteriaAmendment(
+                stage=_STAGE_TEXT[stage],
+                version=a.version.number,
+                adopted_on=a.version.adopted_at.date() if a.version.adopted_at else None,
+                reason=a.version.reason,
+                rescreen=a.rescreen,
+                excluded=a.excluded,
+                reasons=a.reasons,
+                agreement=a.agreement,
             )
-            for stage, runs in review.screening_runs.items()
-            for reviewer, run in runs.items()
+            for stage in Stage
+            for a in amendments(review, stage)
         ),
         outside=tuple(
             (
@@ -208,6 +221,20 @@ def _screening(review: Review) -> ScreeningCounts | None:
 
 
 _STAGE_TEXT = {Stage.TITLE_ABSTRACT: "title and abstract", Stage.FULL_TEXT: "full text"}
+
+
+def _pass(stage: str, reviewer: str, run: ScreeningRun) -> PassMethod:
+    return PassMethod(
+        stage=_STAGE_TEXT[Stage(stage)],
+        reviewer=reviewer,
+        method=run.method,
+        model=run.model,
+        prompt_version=run.prompt_version,
+        criteria_sha256=run.criteria_sha256,
+        finished_on=run.finished_at.date() if run.finished_at else None,
+        status=run.status.value,
+        criteria_version=run.criteria_version,
+    )
 
 
 def build_report(review: Review, today: date, tool_version: str) -> SearchReport:
