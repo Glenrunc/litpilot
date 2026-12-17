@@ -7,12 +7,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 from litpilot.domain.chasing import Seeds, parse_seeds, seeds_from_records
 from litpilot.domain.importers import ImportFormatError, parse_export
 from litpilot.entrypoints.mcp_tools.common import ToolContext, read_export, run_now
-from litpilot.entrypoints.mcp_views import round_summary
+from litpilot.entrypoints.mcp_views import round_summary, stopping_summary
 from litpilot.services.citations import chase_seeds, citation_rounds
 from litpilot.services.review import (
     ChaseRoundError,
     NoSeedsError,
     Review,
+    StoppingRule,
     drop_last_round,
     start_chase,
 )
@@ -22,7 +23,12 @@ from litpilot.services.screening import ScreeningError, Stage
 class CitationTools:
     """Each name in NAMES is one MCP tool."""
 
-    NAMES = ("chase_citations", "chase_next_round", "drop_last_citation_round")
+    NAMES = (
+        "chase_citations",
+        "chase_next_round",
+        "drop_last_citation_round",
+        "set_stopping_rule",
+    )
 
     def __init__(self, context: ToolContext) -> None:
         self.context = context
@@ -116,4 +122,22 @@ class CitationTools:
             "notes": list(result.notes),
             "rounds": [round_summary(flow) for flow in flows],
             "total_new_records": sum(len(f.found.records) for f in flows if f.found),
+            "stopping": stopping_summary(review),
         }
+
+    def set_stopping_rule(
+        self, review_id: str, last_below: int = 1, max_rounds: int | None = None
+    ) -> dict[str, Any]:
+        """Set the protocol's stopping rule for iterative citation searching: a round
+        that adds fewer than last_below new studies included on full text is the last,
+        and there are at most max_rounds rounds (None: no maximum). The default,
+        last_below=1, stops at the first round that adds none. Returns the rule and its
+        verdict on the last round (also in screening_status, STATUS.md and the PRISMA
+        report); the verdict never blocks chase_next_round."""
+        review = self.context.review(review_id)
+        try:
+            review.stopping_rule = StoppingRule(last_below, max_rounds)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        self.context.step_done(review, "set_stopping_rule")
+        return stopping_summary(review)

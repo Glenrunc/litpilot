@@ -3,7 +3,13 @@ from datetime import UTC, date, datetime
 
 from litpilot.domain.api_queries import build_clinicaltrials, build_europepmc, build_openalex
 from litpilot.domain.chasing import ChaseResult, Seeds
-from litpilot.domain.prisma import CitationEntry, PassMethod, ScreeningCounts, SourceEntry
+from litpilot.domain.prisma import (
+    CitationEntry,
+    PassMethod,
+    RoundSaturation,
+    ScreeningCounts,
+    SourceEntry,
+)
 from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
 from litpilot.domain.query import Database, build_search
 from litpilot.domain.record import Record
@@ -175,7 +181,16 @@ def test_citation_searching_entry() -> None:
         CitationSearch(Seeds(dois=("10.1/a", "10.1/b")), SearchStatus.DONE, chase, finished_at=DAY2)
     ]
     assert build_report(review, TODAY, "1").citations == CitationEntry(
-        seeds_given=2, seeds_found=1, backward=1, forward=2, new=2, searched_on=date(2026, 11, 2)
+        seeds_given=2,
+        seeds_found=1,
+        backward=1,
+        forward=2,
+        new=2,
+        searched_on=date(2026, 11, 2),
+        convergence=(RoundSaturation(1, included_known=0, included=0, to_judge=2),),
+        stopping="citation searching stops at the first round that adds no new included "
+        "study; no maximum number of rounds. Round 1 is not fully screened: 2 of its records "
+        "still to judge",
     )
 
 
@@ -438,7 +453,18 @@ def test_citation_rounds_are_summed_and_each_reported_when_there_are_several() -
         Seeds(dois=("10.1/x", "10.1/y")), SearchStatus.DONE, second, finished_at=DAY2
     )
     two = build_report(review, TODAY, "1").citations
-    assert one == CitationEntry(1, 1, 1, 1, 2, date(2026, 11, 1))  # a failed round adds nothing
+    assert one == CitationEntry(  # a failed round adds nothing
+        1,
+        1,
+        1,
+        1,
+        2,
+        date(2026, 11, 1),
+        convergence=(RoundSaturation(1, included_known=0, included=0, to_judge=2),),
+        stopping="citation searching stops at the first round that adds no new included "
+        "study; no maximum number of rounds. Round 2 has no result: run it again, or drop it "
+        "with drop_last_citation_round",
+    )
     assert two is not None
     assert (two.seeds_given, two.seeds_found, two.backward, two.forward, two.new) == (
         3,

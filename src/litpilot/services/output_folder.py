@@ -24,6 +24,9 @@ from litpilot.services.citations import (
     RoundFlow,
     citation_records,
     citation_rounds,
+    convergence,
+    rule_text,
+    stopping_verdict,
 )
 from litpilot.services.extraction import charting_rows
 from litpilot.services.full_text import full_text_counts
@@ -191,6 +194,33 @@ def _round_row(flow: RoundFlow) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def _convergence_lines(review: Review) -> list[str]:
+    """Each round's convergence, then the stopping rule and its verdict."""
+    rows = [
+        f"| {c.number} | {c.reached} | {c.known} | {c.included} | {c.included_known} "
+        f"| {'n/a' if c.saturation is None else f'{c.saturation:.0%}'} | {c.new_included} "
+        f"| {c.to_judge} | {c.without_text} |"
+        for c in convergence(review)
+    ]
+    verdict = stopping_verdict(review)
+    return [
+        "### Convergence",
+        "",
+        "Studies each round reached, and how many were already known; saturation is the "
+        "share of the included studies reached that were already known.",
+        "",
+        "| Round | Studies reached | Already known | Included on full text "
+        "| Of them already known | Saturation | New included | Still to judge "
+        "| Full text not found |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        *rows,
+        "",
+        f"Stopping rule: {rule_text(review.stopping_rule)}.",
+        f"Verdict: {verdict.text}.",
+        "",
+    ]
+
+
 def _amendment_lines(review: Review) -> list[str]:
     """The criteria amendments of both stages, if any: when, why, and their effect."""
     rows = [
@@ -266,4 +296,5 @@ def status_markdown(review: Review, now: datetime, version: str, step: str) -> s
         "| Included, title and abstract | Included, full text |",
         "|---:|---|---|---:|---:|---:|---:|---:|---:|",
     ]
-    return "\n".join([*lines, *header, *(_round_row(f) for f in flows), ""])
+    rounds = [*header, *(_round_row(f) for f in flows), ""]
+    return "\n".join([*lines, *rounds, *_convergence_lines(review)])

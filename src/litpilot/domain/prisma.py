@@ -49,6 +49,16 @@ class CitationRound:
 
 
 @dataclass(frozen=True)
+class RoundSaturation:
+    """How many of the included studies a citation round reached were already known."""
+
+    number: int
+    included_known: int
+    included: int
+    to_judge: int = 0  # new records still to screen: no saturation until there are none
+
+
+@dataclass(frozen=True)
 class CitationEntry:
     """Citation searching, all rounds together (the flow diagram's box)."""
 
@@ -59,6 +69,8 @@ class CitationEntry:
     new: int
     searched_on: date | None  # of the last round
     rounds: tuple[CitationRound, ...] = ()  # given when there were several rounds
+    convergence: tuple[RoundSaturation, ...] = ()  # every round with a result
+    stopping: str | None = None  # the stopping rule, then its verdict on the last round
 
 
 @dataclass(frozen=True)
@@ -195,7 +207,27 @@ def _citation_text(citations: CitationEntry | None) -> str:
         f"Backward and forward citation searching of {c.seeds_given} included studies "
         f"({c.seeds_found} found in OpenAlex), run on {_day(c.searched_on)} through the "
         f"OpenAlex API: {c.backward} cited records and {c.forward} citing records, of which "
-        f"{c.new} were new after deduplication against all other records." + _rounds_text(c.rounds)
+        f"{c.new} were new after deduplication against all other records."
+        + _rounds_text(c.rounds)
+        + _convergence_text(c)
+    )
+
+
+def _saturation_text(r: RoundSaturation) -> str:
+    if r.to_judge:
+        return "not fully screened yet"
+    if not r.included:
+        return "none reached"
+    return f"{r.included_known} of {r.included} ({r.included_known / r.included:.0%})"
+
+
+def _convergence_text(c: CitationEntry) -> str:
+    if c.stopping is None:  # set together with convergence, from the same rounds
+        return ""
+    parts = "; ".join(f"round {r.number}, {_saturation_text(r)}" for r in c.convergence)
+    return (
+        " Convergence (included studies a round reached that were already in the review): "
+        f"{parts}. Stopping rule: {c.stopping}."
     )
 
 

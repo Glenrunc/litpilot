@@ -21,6 +21,7 @@ from litpilot.services.review import (
     Review,
     SearchStatus,
     SourceSearch,
+    StoppingRule,
 )
 from litpilot.services.screening import Reviewer, Stage, record_decisions
 
@@ -145,6 +146,47 @@ def test_status_lists_each_citation_round_and_the_csv_gives_its_round() -> None:
         "|---:|---|---|---:|---:|---:|---:|---:|---:|\n"
         "| 1 | 2026-12-10 | done | 1 | 1 | 1 | 2 | 1 | 0 |\n"
         "| 2 | not finished | failed: HTTP 500 | 1 | 0 | 0 | 0 | 0 | 0 |\n"
+        "\n"
+        "### Convergence\n"
+        "\n"
+        "Studies each round reached, and how many were already known; saturation is the "
+        "share of the included studies reached that were already known.\n"
+        "\n"
+        "| Round | Studies reached | Already known | Included on full text "
+        "| Of them already known | Saturation | New included | Still to judge "
+        "| Full text not found |\n"
+        "|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+        "| 1 | 2 | 0 | 0 | 0 | n/a | 0 | 1 | 0 |\n"
+        "\n"
+        "Stopping rule: citation searching stops at the first round that adds no new "
+        "included study; no maximum number of rounds.\n"
+        "Verdict: Round 2 has no result: run it again, or drop it with "
+        "drop_last_citation_round.\n"
+    )
+
+
+def test_status_gives_the_saturation_and_the_rule_s_verdict_once_a_round_is_settled() -> None:
+    review = _review()
+    found = ChaseResult(
+        (),
+        (),
+        (Record("backward", "W9", "A cited study with a title long enough", doi="10.9/9"),),
+        (Record("forward", "W1", "Distinct study 1", doi="10.1/1"),),  # db:1, already known
+    )
+    review.chases = [
+        CitationSearch(Seeds(dois=("10.1/2",)), SearchStatus.DONE, found, finished_at=NOON)
+    ]
+    review.stopping_rule = StoppingRule(last_below=5, max_rounds=3)
+    _decide(review, Stage.TITLE_ABSTRACT, {"db:1": IN, "backward:W9": IN})
+    _decide(review, Stage.FULL_TEXT, {"db:1": IN, "backward:W9": IN})
+    status = output_files(review, NOON, "1.2.3", "record_screening")["STATUS.md"]
+    assert status.endswith(
+        "| 1 | 2 | 1 | 2 | 1 | 50% | 1 | 0 | 0 |\n"
+        "\n"
+        "Stopping rule: a round that adds fewer than 5 new included studies is the last; at "
+        "most 3 rounds.\n"
+        "Verdict: Stop: round 1 added 1 new included study, fewer than 5, so it was the last "
+        "round.\n"
     )
 
 

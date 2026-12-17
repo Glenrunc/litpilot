@@ -5,8 +5,37 @@ from typing import Any
 from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.export import screening_id
 from litpilot.domain.screening import Agreement
-from litpilot.services.citations import RoundFlow
+from litpilot.services.citations import RoundFlow, convergence, stopping_verdict
 from litpilot.services.review import Review, ScreeningRun
+
+
+def convergence_summary(review: Review) -> list[dict[str, Any]]:
+    """Per citation round, how many of the studies it reached were already known."""
+    return [
+        {
+            "round": c.number,
+            "reached": c.reached,
+            "already_known": c.known,
+            "included": c.included,
+            "included_already_known": c.included_known,
+            "new_included": c.new_included,
+            "saturation": c.saturation,
+            "to_judge": c.to_judge,
+            "without_full_text": c.without_text,
+        }
+        for c in convergence(review)
+    ]
+
+
+def stopping_summary(review: Review) -> dict[str, Any]:
+    """The review's stopping rule and its verdict on the last citation round."""
+    verdict = stopping_verdict(review)
+    return {
+        "last_below": review.stopping_rule.last_below,
+        "max_rounds": review.stopping_rule.max_rounds,
+        "due": verdict.due,
+        "verdict": verdict.text,
+    }
 
 
 def agreement_summary(agreement: Agreement) -> dict[str, Any]:

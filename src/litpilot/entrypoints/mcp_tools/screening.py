@@ -11,11 +11,13 @@ from litpilot.domain.screening import Verdict
 from litpilot.entrypoints.mcp_tools.common import ToolContext, check_round, read_export
 from litpilot.entrypoints.mcp_views import (
     agreement_summary,
+    convergence_summary,
     job_errors_summary,
     output_summary,
     round_summary,
     run_summary,
     screening_record,
+    stopping_summary,
 )
 from litpilot.services.citations import citation_rounds
 from litpilot.services.full_text import full_text_counts
@@ -166,6 +168,8 @@ class ScreeningTools:
             },
             "inconsistent_works": [list(work) for work in status.inconsistent_works],
             "citation_rounds": [round_summary(flow) for flow in citation_rounds(review)],
+            "citation_convergence": convergence_summary(review),
+            "stopping": stopping_summary(review),
             "output_folder": output_summary(review) or None,
             "merged_away": [
                 {
