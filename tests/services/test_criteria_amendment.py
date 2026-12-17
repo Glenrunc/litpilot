@@ -368,6 +368,19 @@ def test_a_record_is_not_included_on_one_pass_of_each_version() -> None:
     assert screening_status(review, TA).undecided == 6
 
 
+def test_a_later_amendment_keeps_the_figures_of_the_earlier_one() -> None:
+    review = _rescreened()
+    record_decisions(review, TA, RESOLVER, [("db:3", OUT, "Wrong population: x")], lambda: DAY2)
+    amend_criteria(review, TA, "Version three.", "Even narrower", lambda: DAY2)
+    for reviewer in (FIRST, SECOND):
+        record_decisions(review, TA, reviewer, [("db:1", IN, "Fits: yes")], lambda: DAY2)
+    second, third = amendments(review, TA)
+    assert second.decided == {"first": 3, "second": 3, "resolver": 1}
+    assert (second.agreement.compared, second.agreement.agreed) == (3, 2)
+    assert third.decided == {"first": 1, "second": 1, "resolver": 0}
+    assert (third.agreement.compared, third.agreement.agreed) == (1, 1)
+
+
 def test_audit_decisions_on_records_judged_again_no_longer_count() -> None:
     review = _screened_v1()
     review.audit = {"title_abstract": [["db:1", "db:4"]]}
@@ -382,3 +395,12 @@ def test_audit_decisions_on_records_judged_again_no_longer_count() -> None:
     amend_criteria(review, TA, V2, "Narrower population", lambda: DAY2)
     # db:1 is judged again: the human judged it under version 1, db:4 keeps its verdict
     assert screening_status(review, TA).audit_rounds[0].agreement.compared == 1
+
+
+def test_an_amendment_not_judged_yet_has_no_decision_under_it() -> None:
+    review = _screened_v1()
+    amend_criteria(review, TA, V2, "Narrower population", lambda: DAY2)
+    [amendment] = amendments(review, TA)
+    assert (amendment.rescreen, amendment.excluded) == (3, 0)
+    assert amendment.decided == {"first": 0, "second": 0, "resolver": 0}
+    assert amendment.agreement.compared == 0

@@ -391,6 +391,22 @@ def _in_question(review: Review, stage: Stage) -> list[MergedRecord]:
     ]
 
 
+def _of_version(
+    review: Review, stage: Stage, reviewer: Reviewer, merged: MergedRecord, number: int
+) -> ScreeningDecision | None:
+    """The reviewer's decision on the record under exactly this criteria version, in
+    force or since replaced (screening history). Only called for records an amendment
+    put in question, so the stage has decisions."""
+    stored = review.screening[stage].get(reviewer, {})
+    history = review.screening_history.get(stage, {}).get(reviewer, {})
+    for key in merged.members:
+        earlier = [stored[key]] if key in stored else []
+        for decision in [*earlier, *history.get(key, [])]:
+            if decision.criteria_version == number:
+                return decision
+    return None
+
+
 @dataclass(frozen=True)
 class Amendment:
     """The re-screening under one amended version of a stage's criteria."""
@@ -415,12 +431,10 @@ def amendments(review: Review, stage: Stage) -> tuple[Amendment, ...]:
         records = [m for m in pool if keys & set(m.members)]
         decided: dict[str, dict[str, Verdict]] = {}
         for reviewer in (Reviewer.FIRST, Reviewer.SECOND, Reviewer.RESOLVER):
-            stored = review.screening.get(stage, {}).get(reviewer, {})
             decided[reviewer.value] = {
                 _key(m): d.verdict
                 for m in records
-                if (d := next((stored[k] for k in m.members if k in stored), None)) is not None
-                and d.criteria_version == version.number
+                if (d := _of_version(review, stage, reviewer, m, version.number)) is not None
             }
         out = [
             m
