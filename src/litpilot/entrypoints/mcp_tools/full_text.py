@@ -34,7 +34,10 @@ class FullTextTools:
         self, review_id: str, wait_seconds: int = 30, retry: bool = False
     ) -> dict[str, Any]:
         """Seek the open-access full text (PDF) of every record included on title and
-        abstract, in the background, waiting up to wait_seconds (at most 120). Records
+        abstract, in the background, waiting up to wait_seconds (at most 120). A
+        ClinicalTrials.gov record gets its whole registry record (design, arms,
+        enrolment, outcomes, posted results) as its text, marked as a registry text (one
+        that failed before this was possible is sought again with retry=True). Records
         sought before are not sought again, unless retry=True: the records whose
         retrieval failed (a transient HTTP 502 or network error) are then sought again;
         retrieved texts, and those added with add_full_text, are never touched. Returns

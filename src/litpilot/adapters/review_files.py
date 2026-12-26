@@ -41,6 +41,7 @@ from litpilot.services.review import (
     SearchStatus,
     SourceSearch,
     StoppingRule,
+    TextKind,
 )
 
 REVIEW_FILE = "review.json"
@@ -53,8 +54,9 @@ FULL_TEXT_FOLDER = "fulltext"
 # The review.json format this code writes. Raise it when a change could make an older
 # litpilot misread a file it writes; files from before versions existed are version 1.
 # 2: criteria versions; 3: protocol versions (an older litpilot would take stale results
-# for current ones and drop the earlier protocols when saving).
-FORMAT_VERSION = 3
+# for current ones and drop the earlier protocols when saving); 4: registry texts (an
+# older litpilot cannot read a full text's kind).
+FORMAT_VERSION = 4
 
 
 class ReviewFileError(ValueError):
@@ -437,7 +439,12 @@ def _from_dict(data: dict[str, Any]) -> Review:
         ],
         full_texts={
             key: FullTextInfo(
-                **_merged(info, retrieved_at=datetime.fromisoformat(info["retrieved_at"]))
+                **_merged(
+                    info,
+                    retrieved_at=datetime.fromisoformat(info["retrieved_at"]),
+                    # absent before registry records got a text
+                    kind=TextKind(info.get("kind", TextKind.ARTICLE)),
+                )
             )
             for key, info in data.get("full_texts", {}).items()
         },

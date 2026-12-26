@@ -64,7 +64,7 @@ in Rayyan, Covidence or Zotero), the rest after screening elsewhere, or everythi
 | 5. Deduplication | Across all sources, with a log of every merge; versions of one work (preprint, paper, repository deposits) are linked and counted once. |
 | 6. Citation searching | Backward and forward from the included studies (OpenAlex), in rounds; earlier rounds and their decisions are kept. |
 | 7. Screening | Two blinded passes, a resolver and a human audit, on title and abstract, then on full text; automated passes run in isolated model sessions. |
-| 8. Full texts | Open-access PDFs (OpenAlex, arXiv, repositories, Europe PMC), or PDFs you add one by one or by folder; a list of the PDFs still to obtain. |
+| 8. Full texts | Open-access PDFs (OpenAlex, arXiv, repositories, Europe PMC), the registry record of a ClinicalTrials.gov trial, or PDFs you add one by one or by folder; a list of the PDFs still to obtain. |
 | 9. Data charting | An extractor and a verifier fill in the protocol's charting form; every value quotes the article. |
 | 10. Reporting | PRISMA-S search report (16 items), PRISMA 2020 flow diagram, RIS / CSV exports, and a folder kept up to date with all of it. |
 
@@ -233,6 +233,12 @@ open-access subset gives the article as JATS XML.
 
 - The link and SHA-256 of what was downloaded are kept with the review; `retry=True` seeks
   failed records again.
+- A ClinicalTrials.gov record has no article: its whole registry record (API v2) is its
+  text, kept as a registry text rather than an article: titles, conditions, summary,
+  design, arms and interventions, enrolment, eligibility, outcomes and, when posted, the
+  results (participant flow, baseline characteristics, outcome values). PRISMA 2020
+  counts registry records as reports, so it counts as retrieved. Registry records sought
+  before this existed failed; `retry=True` seeks them again.
 - Records without a full text are reported as "not retrieved" in the PRISMA flow diagram.
   `missing_full_texts` lists them, as does `missing_full_texts.csv` in the output folder
   (STATUS.md says how many): record id, title, first author, year, journal, DOI and its
@@ -361,7 +367,7 @@ three times (title, abstract, index terms), and a note warns when a string goes 
 | Imports (RIS, BibTeX, MEDLINE, WoS, Scopus CSV, litpilot's own RIS/CSV) | Done; checks against real exports pending ([what is needed](tests/fixtures/REAL_EXPORTS.md)) |
 | Deduplication with merge log, versions of one work linked | Done |
 | Screening: two passes, resolver, automated passes, human audit, imports from other tools | Done |
-| Full texts: open access, added PDFs, list of PDFs to obtain | Done |
+| Full texts: open access, registry records, added PDFs, list of PDFs to obtain | Done |
 | Data charting (extractor and verifier, quoted values) | Done; not yet run on a real review |
 | PRISMA-S report, PRISMA 2020 flow diagram, exports, output folder with manifest | Done |
 | MCP server, reviews saved on disk | Done |

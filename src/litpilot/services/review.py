@@ -72,6 +72,8 @@ class FoundText(Port):
     @property
     def url(self) -> str: ...
     @property
+    def kind(self) -> "TextKind": ...  # an article, or a trial registry record
+    @property
     def sha256(self) -> str: ...
     @property
     def pages(self) -> int: ...
@@ -201,6 +203,11 @@ class EarlierRun:
     run: "ScreeningRun"
 
 
+class TextKind(StrEnum):
+    ARTICLE = "article"  # a report of the study: PDF or Europe PMC full text
+    REGISTRY = "registry"  # a trial registry record (ClinicalTrials.gov), not an article
+
+
 @dataclass(frozen=True)
 class FullTextInfo:
     """Outcome of looking for a record's full text; the text itself is stored apart."""
@@ -212,6 +219,7 @@ class FullTextInfo:
     pages: int = 0
     chars: int = 0
     reason: str | None = None  # why it was not retrieved
+    kind: TextKind = TextKind.ARTICLE  # what the retrieved text is
 
 
 @dataclass(frozen=True)

@@ -64,8 +64,8 @@ Steps:
    versions got contradictory verdicts are listed for the resolver), and
    screening_audit draws a sample for a human (reviewer="human");
    calling it again draws a new round of other records.
-   Then retrieve_full_texts (retry=True seeks failed ones again). missing_full_texts
-   lists the texts it
+   Then retrieve_full_texts (retry=True seeks failed ones again; a ClinicalTrials.gov
+   record gets its registry record as its text). missing_full_texts lists the texts it
    could not get, for the user to request (library, the authors): add_full_text for a
    PDF the user obtains, add_full_text_folder for a folder of them, matched by DOI. Then
    repeat with stage="full_text"; export_records with

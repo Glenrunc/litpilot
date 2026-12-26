@@ -56,7 +56,19 @@ def _retrieve(
         store.save_text(review_id, merged.members[0], found.text)
     except Exception as exc:
         return FullTextInfo(False, now(), reason=f"its text could not be stored: {exc}")
-    return FullTextInfo(True, now(), found.url, found.sha256, found.pages, len(found.text))
+    return _info(found, now)
+
+
+def _info(found: FoundText, now: Clock) -> FullTextInfo:
+    return FullTextInfo(
+        True,
+        now(),
+        found.url,
+        found.sha256,
+        found.pages,
+        len(found.text),
+        kind=found.kind,
+    )
 
 
 def forget_failed_retrievals(review: Review) -> list[str]:
@@ -90,9 +102,7 @@ def add_full_text(
         )
     key = merged.members[0]
     store.save_text(review.id, key, found.text)
-    review.full_texts[key] = FullTextInfo(
-        True, now(), found.url, found.sha256, found.pages, len(found.text)
-    )
+    review.full_texts[key] = _info(found, now)
     return key
 
 

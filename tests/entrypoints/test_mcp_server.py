@@ -43,6 +43,7 @@ from litpilot.services.review import (
     SearchStatus,
     Sources,
     SourceSearch,
+    TextKind,
 )
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -1573,6 +1574,7 @@ class _Found:
     sha256: str
     pages: int
     text: str
+    kind: TextKind = TextKind.ARTICLE
 
 
 class _Finder:
