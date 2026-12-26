@@ -523,21 +523,6 @@ def test_real_thesis_listing_its_supervisors_is_not_merged() -> None:
     assert _groups(records) == [("db:oa",), ("db:s2",)]
 
 
-@pytest.mark.parametrize(
-    ("first", "second", "merged"),
-    [
-        # Real case: an IEEE 2007 paper, Semantic Scholar records with and without DOI
-        ("J. A. Gnecchi", "J. Gutiérrez-Gnecchi", True),
-        ("Mayer-Carius, Kerstin", "Kerstin Mayer", True),
-        ("Gutiérrez, J", "Gnecchi, J", False),
-        ("Gnecchi Rossi, J", "Gutiérrez Gnecchi, J", False),
-    ],
-)
-def test_compound_surname_matches_one_of_its_words(first: str, second: str, merged: bool) -> None:
-    records = [_rec("1", authors=(first,)), _rec("2", authors=(second,))]
-    assert (len(_groups(records)) == 1) is merged
-
-
 def test_given_name_first_still_refuses_a_different_first_author() -> None:
     records = [
         _rec("1", authors=("Alycia M. Roberts",)),
@@ -773,3 +758,16 @@ def test_notice_cited_by_doi_still_needs_an_author_in_common() -> None:
     )
     article = _rec("a", "Aspirin for stroke prevention", doi="10.1016/j.aaa.2019.1", **BARTH)
     assert _attached_groups([article, deposit]) == [("db:a",), ("db:d",)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("ZHANG WEI", "Wei, Jian"),  # a name in capitals is read family name first
+        ("Garcia, Maria", "Garcia Lopez, Juan"),  # two surnames, two people
+    ],
+)
+def test_different_first_authors_are_not_merged(first: str, second: str) -> None:
+    # Adversarial review: these pairs were merged; master keeps them apart.
+    records = [_rec("1", authors=(first,)), _rec("2", authors=(second,))]
+    assert _groups(records) == [("db:1",), ("db:2",)]

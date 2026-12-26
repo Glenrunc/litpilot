@@ -13,8 +13,7 @@ one of them from the review, while a missed duplicate is still caught at screeni
 - years may differ by at most one (online-first versus print, or a preprint published
   the next year; one published later stays a duplicate to remove at screening);
 - volume and start page must agree when both records have them;
-- first-author surnames must be similar, or one a part of a compound other
-  ("Gnecchi", "Gutiérrez-Gnecchi"), when both records have authors;
+- first-author surnames must be similar when both records have authors;
 - an erratum, correction, retraction, expression of concern, comment or reply is never
   merged with an ordinary article;
 - these checks hold between every pair of records in the merged group, so a record
@@ -36,7 +35,7 @@ from rapidfuzz import fuzz, process
 
 from litpilot.domain.record import (
     Record,
-    first_author_surnames,
+    first_author_surname,
     first_page,
     fold,
     normalise_doi,
@@ -225,17 +224,8 @@ def _compatible(a: Record, b: Record) -> bool:
 
 
 def _same_first_author(a: Record, b: Record) -> bool:
-    names_a, names_b = first_author_surnames(a.authors), first_author_surnames(b.authors)
-    if not (names_a and names_b):
-        return True
-    return any(_similar_surnames(x, y) for x in names_a for y in names_b)
-
-
-def _similar_surnames(a: str, b: str) -> bool:
-    words_a, words_b = set(a.split()), set(b.split())
-    # A compound surname written in full or in part: "Gnecchi", "Gutiérrez-Gnecchi"
-    part = words_a <= words_b or words_b <= words_a
-    return part or fuzz.ratio(a, b) >= SURNAME_THRESHOLD
+    name_a, name_b = first_author_surname(a.authors), first_author_surname(b.authors)
+    return not (name_a and name_b and fuzz.ratio(name_a, name_b) < SURNAME_THRESHOLD)
 
 
 def _title_pairs(records: list[Record]) -> Iterator[tuple[int, int]]:
