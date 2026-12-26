@@ -6,7 +6,7 @@ from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.export import screening_id
 from litpilot.domain.screening import Agreement
 from litpilot.services.citations import RoundFlow, convergence, stopping_verdict
-from litpilot.services.review import Review, ScreeningRun
+from litpilot.services.review import Review, ScreeningRun, stale_sources
 
 
 def convergence_summary(review: Review) -> list[dict[str, Any]]:
@@ -35,6 +35,16 @@ def stopping_summary(review: Review) -> dict[str, Any]:
         "max_rounds": review.stopping_rule.max_rounds,
         "due": verdict.due,
         "verdict": verdict.text,
+    }
+
+
+def protocol_summary(review: Review) -> dict[str, Any]:
+    """The protocol version in force and the results of earlier versions."""
+    stale = stale_sources(review)
+    return {
+        "version": review.protocol_version,
+        "stale_searches": list(stale.searches),
+        "stale_imports": list(stale.imports),
     }
 
 

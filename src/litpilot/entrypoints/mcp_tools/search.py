@@ -13,7 +13,16 @@ from litpilot.domain.sources import SourceError
 from litpilot.domain.validation import check_known_studies
 from litpilot.entrypoints.mcp_tools.common import ToolContext, read_export
 from litpilot.entrypoints.mcp_views import job_errors_summary, record_summary
-from litpilot.services.review import Review, add_author_search, import_export, start_search
+from litpilot.services.review import (
+    ExportFile,
+    ImportReplaceError,
+    Review,
+    add_author_search,
+    import_export,
+    replace_import,
+    stale_sources,
+    start_search,
+)
 
 
 class SearchTools:
@@ -77,7 +86,8 @@ class SearchTools:
         report each source's status, hits and errors, the PRISMA counts so far, and
         warnings: per source, the parts of the query it could not search (e.g. a MeSH
         heading PubMed does not know, which it leaves out without an error); tell the
-        user and fix the protocol.
+        user and fix the protocol (update_protocol). stale lists the searches and
+        imported files run under an earlier protocol version.
         How each source adapted the search is in prisma_report (item 8)."""
         return self._search_report(self.context.review(review_id), wait_seconds)
 
@@ -97,10 +107,13 @@ class SearchTools:
             for name, search in review.searches.items()
             if search.result is not None and search.result.warnings
         }
+        stale = stale_sources(review)
         return {
             "searching": review.searching,
             "sources": results,
             "warnings": warnings,
+            # run under an earlier protocol version: search or import them again
+            "stale": {"searches": list(stale.searches), "imports": list(stale.imports)},
             "job_errors": job_errors_summary(review),
             **self._counts(review),
         }
@@ -137,15 +150,26 @@ class SearchTools:
             **self._counts(review),
         }
 
-    def import_export(self, review_id: str, path: str, database: str) -> dict[str, Any]:
+    def import_export(
+        self, review_id: str, path: str, database: str, replaces: str | None = None
+    ) -> dict[str, Any]:
         """Import an export file from a database (RIS, BibTeX, PubMed MEDLINE, Web of
         Science tab-delimited or Scopus CSV). database names its source, e.g. embase,
-        acm or ieee."""
+        acm or ieee. replaces names an earlier import of the same database, by file
+        name, whose records the new file replaces: e.g. an export run under an earlier
+        protocol version (stale). A replaced record keeps its screening decisions only
+        when the new file gives it the same exported id."""
         review = self.context.review(review_id)
         try:
-            imported = import_export(
-                review, Path(path).name, database, read_export(path), self.context.now
-            )
+            export = ExportFile(Path(path).name, database, read_export(path))
+            if replaces is None:
+                imported = import_export(
+                    review, export.filename, database, export.text, self.context.now
+                )
+            else:
+                imported = replace_import(review, replaces, export, self.context.now)
+        except ImportReplaceError as exc:
+            raise ToolError(str(exc)) from exc
         except ImportFormatError as exc:
             raise ToolError(f"Could not import {path}: {exc}") from exc
         self.context.step_done(review, "import_export")
