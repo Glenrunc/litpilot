@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from litpilot.adapters.claude_cli import ClaudeCli
-from litpilot.adapters.http import Throttle
+from litpilot.adapters.http import HostThrottles, Throttle
 from litpilot.adapters.mesh import MeshClient
 from litpilot.domain.api_queries import (
     build_arxiv,
@@ -252,19 +252,19 @@ def test_production_judge_is_the_isolated_claude_cli() -> None:
 def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[tuple[httpx.Client, httpx.Client, Throttle, str | None, httpx.Client]] = []
+    seen: list[tuple[httpx.Client, httpx.Client, HostThrottles, str | None, httpx.Client]] = []
 
     class SpyFetcher:
         def __init__(
             self,
             openalex: httpx.Client,
             web: httpx.Client,
-            throttle: Throttle,
+            throttles: HostThrottles,
             key: str | None,
             *,
             europepmc: httpx.Client,
         ) -> None:
-            seen.append((openalex, web, throttle, key, europepmc))
+            seen.append((openalex, web, throttles, key, europepmc))
 
         def fetch(self, record: Record) -> str:
             return f"fetched {record.source_id}"
@@ -272,12 +272,54 @@ def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     monkeypatch.setattr(main, "FullTextFetcher", SpyFetcher)
     finder = main.OpenAccessFinder("the-key")
     assert finder.fetch(Record("db", "1", "t")) == "fetched 1"
-    [(openalex, web, throttle, key, europepmc)] = seen
+    [(openalex, web, _, key, europepmc)] = seen
     assert openalex is not web
     assert europepmc is web  # Europe PMC needs no key: it never gets the OpenAlex one
-    assert openalex.timeout == httpx.Timeout(60.0)
-    assert web.timeout == httpx.Timeout(60.0)
-    assert (throttle.min_interval, key) == (3.0, "the-key")
+    assert key == "the-key"
+
+
+def test_full_texts_fail_fast_and_keep_each_hosts_rate_across_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[httpx.Client, httpx.Client, HostThrottles]] = []
+
+    class SpyFetcher:
+        def __init__(
+            self,
+            openalex: httpx.Client,
+            web: httpx.Client,
+            throttles: HostThrottles,
+            key: str | None,
+            *,
+            europepmc: httpx.Client,
+        ) -> None:
+            seen.append((openalex, web, throttles))
+
+        def fetch(self, record: Record) -> str:
+            return record.source_id
+
+    monkeypatch.setattr(main, "FullTextFetcher", SpyFetcher)
+    finder = main.OpenAccessFinder(None)
+    finder.fetch(Record("db", "1", "t"))
+    finder.fetch(Record("db", "2", "t"))
+    (openalex, web, throttles), (_, _, again) = seen
+    assert again is throttles  # one throttle per host for every record sought
+    assert openalex.timeout == web.timeout == httpx.Timeout(20.0, connect=10.0)
+    intervals = {
+        url: throttles.for_url(url).min_interval
+        for url in (
+            "https://arxiv.org/pdf/1",
+            "https://export.arxiv.org/pdf/2",
+            "https://api.openalex.org/works/doi:10.1/a",
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            "https://clinicaltrials.gov/api/v2/studies/NCT1",
+            "https://www.nature.com/articles/a.pdf",
+        )
+    }
+    assert list(intervals.values()) == [3.0, 3.0, 0.1, 0.2, 1.3, 1.0]
+    assert throttles.for_url("https://www.nature.com/b.pdf").retries == 1
+    assert finder.workers == 6
+    assert main.OpenAccessFinder(None).throttles is not throttles  # not a shared default
 
 
 def test_production_finder_uses_the_users_openalex_key() -> None:

@@ -23,7 +23,7 @@ from litpilot.adapters.full_text import (
     local_pdf,
     pdf_dois,
 )
-from litpilot.adapters.http import USER_AGENT, Throttle
+from litpilot.adapters.http import USER_AGENT, HostThrottles
 from litpilot.domain.record import Record
 from litpilot.services.review import TextKind
 
@@ -61,7 +61,7 @@ def _fetcher(
     fetcher = FullTextFetcher(
         openalex=httpx.Client(transport=httpx.MockTransport(wrap(openalex))),
         web=httpx.Client(transport=httpx.MockTransport(wrap(web))),
-        throttle=Throttle(0, sleep=lambda _: None),
+        throttles=HostThrottles({}, 0, clock=(lambda: 0.0, lambda _: None)),
         api_key=api_key,
     )
     return fetcher, seen
@@ -596,3 +596,58 @@ def test_a_registry_record_that_cannot_be_read_fails_with_the_reason(
     fetcher, _ = _fetcher(_no_openalex, lambda _: response)
     with pytest.raises(FullTextError, match=reason):
         fetcher.fetch(TRIAL)
+
+
+def test_each_host_waits_for_its_own_throttle_shared_across_records() -> None:
+    sleeps: list[float] = []
+
+    def web(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "journal.test":
+            return httpx.Response(200, text="<html>Just a moment...</html>")
+        return _pdf(request)
+
+    fetcher = FullTextFetcher(
+        openalex=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=WORK))
+        ),
+        web=httpx.Client(transport=httpx.MockTransport(web)),
+        throttles=HostThrottles({}, 1.0, clock=(lambda: 0.0, sleeps.append)),
+    )
+    fetcher.fetch(_record())  # api.openalex.org, journal.test, repo.test: one request each
+    assert sleeps == []
+    fetcher.fetch(_record())  # the next record waits on each host once
+    assert sleeps == [1.0, 1.0, 1.0]
+
+
+LISTED = {"api.openalex.org": 5.0, "clinicaltrials.gov": 7.0, "ebi.ac.uk": 11.0}
+
+
+def _listed(fetcher: FullTextFetcher) -> tuple[FullTextFetcher, list[float]]:
+    """The fetcher with a distinct interval for each API host, on a clock that does not
+    move: each sleep names the host it waited for."""
+    sleeps: list[float] = []
+    throttles = HostThrottles(LISTED, 1.0, clock=(lambda: 0.0, sleeps.append))
+    return dataclasses.replace(fetcher, throttles=throttles), sleeps
+
+
+def test_openalex_lookups_wait_for_the_openalex_throttle() -> None:
+    fetcher, sleeps = _listed(_fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)[0])
+    fetcher.fetch(_record())
+    fetcher.fetch(_record())
+    assert sleeps == [5.0, 1.0]  # the second lookup, then the PDF on its own host
+
+
+def test_registry_records_wait_for_the_registry_throttle() -> None:
+    def registry(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=STUDY_JSON)
+
+    fetcher, sleeps = _listed(_fetcher(_no_openalex, registry)[0])
+    fetcher.fetch(TRIAL)
+    fetcher.fetch(TRIAL)
+    assert sleeps == [7.0]
+
+
+def test_europe_pmc_search_and_full_text_wait_for_the_europe_pmc_throttle() -> None:
+    fetcher, sleeps = _listed(_with_epmc(_epmc)[0])
+    fetcher.fetch(_record("10.1073/pnas.2011796118"))
+    assert sleeps == [11.0]  # the XML after the search, both on www.ebi.ac.uk

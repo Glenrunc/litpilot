@@ -15,7 +15,8 @@ address with every request. A ClinicalTrials.gov record has no article: its whol
 record (API v2) is its text, marked as a registry text.
 
 Two HTTP clients are used on purpose: the OpenAlex key goes in a header of the OpenAlex
-client only, so it never reaches a publisher's server.
+client only, so it never reaches a publisher's server. Every request waits for its own
+host's throttle, shared by all the records sought at the same time.
 """
 
 import hashlib
@@ -34,7 +35,7 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from litpilot.adapters.clinicaltrials import STUDY_URL, registry_text
-from litpilot.adapters.http import USER_AGENT, Throttle, get
+from litpilot.adapters.http import USER_AGENT, HostThrottles, get
 from litpilot.domain.json_values import at, items, objects, string
 from litpilot.domain.record import Record, normalise_doi
 from litpilot.domain.sources import SourceError
@@ -191,7 +192,7 @@ def _pdf_links(work: object, doi: str | None) -> list[str]:
 class FullTextFetcher:
     openalex: httpx.Client  # may carry the OpenAlex key
     web: httpx.Client  # for publishers and repositories: never carries a key
-    throttle: Throttle
+    throttles: HostThrottles  # one per host, shared by every record being sought
     api_key: str | None = None
     europepmc: httpx.Client | None = None  # None: the Europe PMC route is not tried
 
@@ -199,10 +200,9 @@ class FullTextFetcher:
         if self.api_key:
             self.openalex.headers["Authorization"] = f"Bearer {self.api_key}"
         params = {"select": "best_oa_location,locations"}
+        url = WORKS.format(work=work)
         try:
-            return get(
-                self.openalex, WORKS.format(work=work), params, self.throttle, "full text"
-            ).json()
+            return get(self.openalex, url, params, self.throttles.for_url(url), "full text").json()
         except SourceError as exc:
             if "HTTP 404" in str(exc):
                 return None  # unknown to OpenAlex: an arXiv DOI may still give a PDF
@@ -210,7 +210,7 @@ class FullTextFetcher:
 
     def _get(self, url: str) -> tuple[bytes, str, str]:
         """(body, content type, final URL after redirects), at most MAX_PDF_BYTES."""
-        self.throttle.wait()
+        self.throttles.for_url(url).wait()
         try:
             with self.web.stream(
                 "GET", url, headers={"User-Agent": USER_AGENT}, follow_redirects=True
@@ -267,7 +267,8 @@ class FullTextFetcher:
         """The study's whole ClinicalTrials.gov record, as text (no key is ever sent)."""
         url = STUDY_URL.format(nct_id=record.source_id)
         try:
-            data = get(self.web, url, {}, self.throttle, "ClinicalTrials.gov").content
+            throttle = self.throttles.for_url(url)
+            data = get(self.web, url, {}, throttle, "ClinicalTrials.gov").content
             text = registry_text(json.loads(data))
         except (SourceError, ValueError) as exc:  # ValueError: not JSON
             raise FullTextError(str(exc)) from exc
@@ -277,7 +278,8 @@ class FullTextFetcher:
         query = f'DOI:"{record.doi}"' if record.doi else f"EXT_ID:{record.pmid} AND SRC:MED"
         params = {"query": query, "format": "json", "resultType": "lite"}
         try:
-            found = get(client, EUROPE_PMC_SEARCH, params, self.throttle, "Europe PMC").json()
+            throttle = self.throttles.for_url(EUROPE_PMC_SEARCH)  # the XML's host too
+            found = get(client, EUROPE_PMC_SEARCH, params, throttle, "Europe PMC").json()
             results = objects(at(found, "resultList", "result"))
             pmcid = next(
                 (p for r in results if (p := string(r.get("pmcid"))) and r.get("inEPMC") == "Y"),
@@ -286,7 +288,7 @@ class FullTextFetcher:
             if pmcid is None:
                 raise FullTextError("not in Europe PMC")
             url = EUROPE_PMC_XML.format(pmcid=pmcid)
-            data = get(client, url, {}, self.throttle, "Europe PMC").content
+            data = get(client, url, {}, throttle, "Europe PMC").content
         except SourceError as exc:
             raise FullTextError(str(exc).removeprefix("Europe PMC: ")) from exc
         return FullText(url, hashlib.sha256(data).hexdigest(), 0, jats_text(data))
