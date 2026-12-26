@@ -72,4 +72,6 @@ def search_clinicaltrials(
             break
         params["pageToken"] = token
     described = query.term + (f" | filter={query.filter}" if query.filter else "")
-    return SourceResult("clinicaltrials", described, total, tuple(records), query.notes)
+    return SourceResult(
+        "clinicaltrials", described, total, tuple(records), query.notes, query.warnings
+    )

@@ -2418,6 +2418,24 @@ async def test_create_review_warns_when_no_openalex_key_is_set() -> None:
     assert "Without an OpenAlex API key" in (chase.description or "")
 
 
+@pytest.mark.anyio
+async def test_create_review_lists_terms_a_source_searches_differently_as_warnings() -> None:
+    adults = {"element": "Population", "label": "adults", "free_text": ["adult*", "grown-up*"]}
+    protocol = {**PROTOCOL, "concepts": [*PROTOCOL["concepts"], adults]}
+    async with Client(_server()) as client:
+        plain = await _call(client, "create_review", **PROTOCOL)
+        warned = await _call(client, "create_review", **protocol)
+    assert plain["warnings"] == []
+    assert warned["warnings"] == [
+        "OpenAlex: Truncated term 'grown-up*' searched without truncation as 'grown-up': "
+        "OpenAlex splits it at the punctuation and refuses '*' after fewer than 3 characters "
+        "('up*'); add the other word forms you need",
+        "ClinicalTrials.gov: adults: 2 of 2 free-text terms rely on truncation, which "
+        "ClinicalTrials.gov lacks; they are searched as generated word forms (see notes), so "
+        "check that these cover the words you need",
+    ]
+
+
 def _eeg_search(_: Protocol) -> SourceResult:
     records = (
         Record("openalex", "W1", TITLE, doi="10.1016/j.cortex.2020.01.001"),
@@ -3480,6 +3498,22 @@ async def test_update_protocol_versions_the_protocol_and_marks_earlier_results_s
         2,
         "Add a HIIT synonym",
     )
+
+
+@pytest.mark.anyio
+async def test_update_protocol_returns_the_warnings_of_the_new_protocol() -> None:
+    adults = {"element": "Population", "label": "adults", "free_text": ["grown-up*", "adult"]}
+    fixed = {**PROTOCOL, "concepts": [*PROTOCOL["concepts"], adults]}
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        updated = await _call(
+            client, "update_protocol", review_id="r1", reason="Add adults", protocol=fixed
+        )
+    assert updated["warnings"] == [
+        "OpenAlex: Truncated term 'grown-up*' searched without truncation as 'grown-up': "
+        "OpenAlex splits it at the punctuation and refuses '*' after fewer than 3 characters "
+        "('up*'); add the other word forms you need",
+    ]
 
 
 @pytest.mark.anyio

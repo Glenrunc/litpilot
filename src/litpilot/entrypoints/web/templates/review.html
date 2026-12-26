@@ -49,6 +49,8 @@
 
 <section class="card" id="open-sources">
   <h2>2. Search open sources and trial registries directly</h2>
+  {% for w in openalex.warnings %}<p class="warning-text">Warning (OpenAlex): {{ w }}</p>{% endfor %}
+  {% for w in clinicaltrials.warnings %}<p class="warning-text">Warning (ClinicalTrials.gov): {{ w }}</p>{% endfor %}
   <details>
     <summary>Queries sent</summary>
     <p><strong>PubMed:</strong> the PubMed string above.</p>

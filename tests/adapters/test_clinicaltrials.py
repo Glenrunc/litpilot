@@ -164,3 +164,10 @@ def test_values_of_an_unexpected_type_count_as_missing() -> None:
     client, _ = _serve({"totalCount": 1, "studies": [study, "not a study"]})
     [record] = search_clinicaltrials(QUERY, client, _throttle()).records
     assert (record.title, record.keywords, record.year) == ("Kept", ("Asthma",), None)
+
+
+def test_query_warnings_become_search_warnings() -> None:
+    warned = ClinicalTrialsQuery(term="(HIIT)", filter=None, notes=("n",), warnings=("w",))
+    client, _ = _serve({"totalCount": 0, "studies": []})
+    result = search_clinicaltrials(warned, client, _throttle())
+    assert (result.notes, result.warnings) == (("n",), ("w",))
