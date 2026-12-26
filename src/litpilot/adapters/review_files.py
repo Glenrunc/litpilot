@@ -55,8 +55,10 @@ FULL_TEXT_FOLDER = "fulltext"
 # The review.json format this code writes. Raise it when a change could make an older
 # litpilot misread a file it writes; files from before versions existed are version 1.
 # 2: criteria versions; 3: protocol versions (an older litpilot would take stale results
-# for current ones and drop the earlier protocols when saving).
-FORMAT_VERSION = 3
+# for current ones and drop the earlier protocols when saving); 4: full-text decisions
+# made on the abstract and registry texts (an older litpilot would count decisions on
+# abstracts as full-text ones, and cannot read a full text's kind).
+FORMAT_VERSION = 4
 
 
 class ReviewFileError(ValueError):
