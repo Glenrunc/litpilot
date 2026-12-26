@@ -4,7 +4,13 @@ from typing import Any
 
 import pytest
 
-from litpilot.domain.dedup import MergedRecord, deduplicate, link_versions
+from litpilot.domain.dedup import (
+    DedupResult,
+    MergedRecord,
+    attach_notices,
+    deduplicate,
+    link_versions,
+)
 from litpilot.domain.importers import parse_export
 from litpilot.domain.record import Record
 
@@ -18,6 +24,14 @@ def _rec(source_id: str, title: str = TITLE, source: str = "db", **fields: objec
 
 def _groups(records: list[Record]) -> list[tuple[str, ...]]:
     return [m.members for m in deduplicate(records).records]
+
+
+def _attached(records: list[Record]) -> DedupResult:
+    return attach_notices(deduplicate(records))
+
+
+def _attached_groups(records: list[Record]) -> list[tuple[str, ...]]:
+    return [m.members for m in _attached(records).records]
 
 
 # ------------------------------------------------------------------ all fixtures
@@ -198,7 +212,7 @@ def test_title_match_guards(
 def test_notice_is_not_merged_with_article(prefix: str, attached: bool) -> None:
     # Never merged into the article; a correction notice is attached to it (NOTICE_RULE),
     # a comment or reply stays a record of its own.
-    result = deduplicate([_rec("1"), _rec("2", title=f"{prefix}: {TITLE}")])
+    result = _attached([_rec("1"), _rec("2", title=f"{prefix}: {TITLE}")])
     left = [(m.members, m.notices) for m in result.records]
     if attached:
         assert left == [(("db:1",), (("db:2",),))]
@@ -561,7 +575,7 @@ def test_real_author_correction_is_counted_with_its_article() -> None:
             authors=("Beatrix Barth",),
         ),
     ]
-    result = deduplicate(records)
+    result = _attached(records)
     assert [(m.members, m.notices) for m in result.records] == [
         (("pubmed:34413344",), (("pubmed:35440616", "openalex:W4224299757"),))
     ]
@@ -577,14 +591,14 @@ def test_notice_cited_by_doi_is_attached_whatever_its_title() -> None:
         abstract="Correction to: https://doi.org/10.1234/ARTICLE).",
     )
     records = [_rec("a", title="A short one", doi="10.1234/article"), notice]
-    assert [(m.members, m.notices) for m in deduplicate(records).records] == [
+    assert [(m.members, m.notices) for m in _attached(records).records] == [
         (("db:a",), (("db:n",),))
     ]
 
 
 def test_notice_citing_its_own_doi_is_not_attached_to_itself() -> None:
     notice = _rec("n", title="Erratum", doi="10.1/n", abstract="See 10.1/n")
-    assert [(m.members, m.notices) for m in deduplicate([notice]).records] == [(("db:n",), ())]
+    assert [(m.members, m.notices) for m in _attached([notice]).records] == [(("db:n",), ())]
 
 
 @pytest.mark.parametrize(
@@ -598,7 +612,7 @@ def test_notice_cited_by_title_needs_an_author_in_common(
         _rec("a", ARTICLE_TITLE, **BARTH),
         _rec("n", "Erratum to: " + ARTICLE_TITLE, authors=authors),
     ]
-    notices = deduplicate(records).records[0].notices
+    notices = _attached(records).records[0].notices
     assert notices == ((("db:n",),) if attached else ())
 
 
@@ -608,7 +622,7 @@ def test_notice_is_left_when_two_articles_have_its_title() -> None:
         _rec("b", ARTICLE_TITLE, doi="10.1/b", **BARTH),
         _rec("n", "Correction: " + ARTICLE_TITLE, **BARTH),
     ]
-    assert _groups(records) == [("db:a",), ("db:b",), ("db:n",)]
+    assert _attached_groups(records) == [("db:a",), ("db:b",), ("db:n",)]
 
 
 def test_notice_with_a_short_cited_title_is_left() -> None:
@@ -616,7 +630,7 @@ def test_notice_with_a_short_cited_title_is_left() -> None:
         _rec("a", "Short title, 29 characters ok"),
         _rec("n", "Erratum: Short title, 29 characters ok"),
     ]
-    assert _groups(records) == [("db:a",), ("db:n",)]
+    assert _attached_groups(records) == [("db:a",), ("db:n",)]
 
 
 def test_notice_is_never_attached_to_another_notice() -> None:
@@ -624,7 +638,7 @@ def test_notice_is_never_attached_to_another_notice() -> None:
         _rec("r", "Retraction note: " + TITLE),
         _rec("c", "Correction to: Retraction note: " + TITLE),
     ]
-    assert _groups(records) == [("db:r",), ("db:c",)]
+    assert _attached_groups(records) == [("db:r",), ("db:c",)]
 
 
 DEPOSIT_TITLE = (
@@ -642,7 +656,7 @@ def test_real_code_deposit_is_counted_with_its_article(doi: str) -> None:
         _rec("art", DEPOSIT_TITLE, doi="10.3389/x", authors=("Cowley, Benjamin",)),
         _rec("dep", "Analysis code for " + DEPOSIT_TITLE, source="openalex", doi=doi, **WANG),
     ]
-    assert [(m.members, m.notices) for m in deduplicate(records).records] == [
+    assert [(m.members, m.notices) for m in _attached(records).records] == [
         (("db:art",), (("openalex:dep",),))
     ]
 
@@ -651,7 +665,7 @@ def test_real_code_deposit_without_its_article_stays_a_record() -> None:
     # Real case: the article it cites was not among the review's records.
     deposit = _rec("dep", "Analysis code for " + DEPOSIT_TITLE, doi="10.5281/zenodo.1", **WANG)
     other = _rec("pre", "Neural and behavioural measures from attention testing", **WANG)
-    assert _groups([deposit, other]) == [("db:dep",), ("db:pre",)]
+    assert _attached_groups([deposit, other]) == [("db:dep",), ("db:pre",)]
 
 
 @pytest.mark.parametrize("doi", ["10.1016/j.x.2020.1", None])
@@ -662,22 +676,30 @@ def test_data_prefix_counts_only_on_a_repository_doi(doi: str | None) -> None:
         _rec("a", title, **WANG),
         _rec("d", "Data for " + title, doi=doi, **WANG),
     ]
-    assert _groups(records) == [("db:a",), ("db:d",)]
+    assert _attached_groups(records) == [("db:a",), ("db:d",)]
 
 
 @pytest.mark.parametrize("prefix", ["Erratum for", "Retraction of", "Correction to:"])
 def test_connecting_word_after_the_prefix_is_not_part_of_the_cited_title(prefix: str) -> None:
     records = [_rec("a", ARTICLE_TITLE, **BARTH), _rec("n", f"{prefix} {ARTICLE_TITLE}")]
-    assert deduplicate(records).records[0].notices == (("db:n",),)
+    assert _attached(records).records[0].notices == (("db:n",),)
 
 
 def test_cited_doi_ending_in_an_issn_check_digit_x() -> None:
     notice = _rec("n", "Erratum", doi="10.9999/n", abstract="Erratum to 10.1234/1234-567X.")
     records = [_rec("a", "Short", doi="10.1234/1234-567x"), notice]
-    assert deduplicate(records).records[0].notices == (("db:n",),)
+    assert _attached(records).records[0].notices == (("db:n",),)
 
 
 def test_notice_citing_a_title_of_exactly_thirty_characters_is_attached() -> None:
     title = "Masking secrets in source code!"  # 30 characters once folded
     records = [_rec("a", title), _rec("n", "Erratum: " + title)]
-    assert deduplicate(records).records[0].notices == (("db:n",),)
+    assert _attached(records).records[0].notices == (("db:n",),)
+
+
+def test_deduplicate_alone_keeps_every_record_in_a_group() -> None:
+    # Callers that match records (citation rounds, imported screening lists) need every
+    # input key in one group; only attach_notices takes notices out of the records.
+    records = [_rec("a", ARTICLE_TITLE, **BARTH), _rec("n", "Erratum: " + ARTICLE_TITLE, **BARTH)]
+    assert _groups(records) == [("db:a",), ("db:n",)]
+    assert _attached_groups(records) == [("db:a",)]

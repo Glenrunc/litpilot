@@ -269,3 +269,17 @@ def test_an_earlier_record_with_a_colon_in_its_id_is_matched_by_its_doi() -> Non
 
 def test_a_round_that_reached_nothing_has_no_works() -> None:
     assert round_reach([_found()], existing=[]) == [()]
+
+
+def test_a_correction_reached_in_two_rounds_is_a_work_of_its_own() -> None:
+    # Regression: deduplication attached the correction to the review's article, so
+    # round 2 found no record for it and raised KeyError.
+    correction = Record(BACKWARD, "W9", f"Correction to: {LONG}", doi="10.9/c")
+    rounds = round_reach(
+        [_found(correction), _found(correction)],
+        existing=[Record("db", "1", LONG, doi="10.1/1")],
+    )
+    assert rounds == [
+        (ReachedWork(("backward:W9",), ()),),
+        (ReachedWork(("backward:W9",), ("backward:W9",)),),
+    ]

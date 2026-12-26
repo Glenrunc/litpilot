@@ -20,9 +20,10 @@ one of them from the review, while a missed duplicate is still caught at screeni
 - these checks hold between every pair of records in the merged group, so a record
   with missing fields cannot bridge two incompatible ones.
 
-After merging, a correction notice (erratum, correction, retraction, expression of
-concern) or a data or code deposit is attached to the article it belongs to (NOTICE_RULE)
-and leaves the records to screen: it is counted with that work, not as a new study.
+attach_notices then attaches a correction notice (erratum, correction, retraction,
+expression of concern) or a data or code deposit to the article it belongs to
+(NOTICE_RULE): it leaves the records to screen and is counted with that work, not as a new
+study. deduplicate alone keeps every record in a group, for callers that match records.
 """
 
 import dataclasses
@@ -280,6 +281,12 @@ def _cited_dois(record: Record) -> set[str]:
     return {d for d in found if d is not None}
 
 
+def attach_notices(result: DedupResult) -> DedupResult:
+    """The records to screen: each correction notice or deposit attached to the work it
+    cites (NOTICE_RULE) instead of standing as a record; the others unchanged."""
+    return dataclasses.replace(result, records=_attach_notices(result.records))
+
+
 def _attach_notices(merged: tuple[MergedRecord, ...]) -> tuple[MergedRecord, ...]:
     """Attach each notice or deposit to the work it cites (NOTICE_RULE); the others stay."""
     cited = {i: _cited_title(m.record) for i, m in enumerate(merged)}
@@ -338,7 +345,7 @@ def deduplicate(records: list[Record]) -> DedupResult:
         )
         for root, indices in sorted(members_by_root.items())
     )
-    return DedupResult(records=_attach_notices(merged), identified=dict(identified))
+    return DedupResult(records=merged, identified=dict(identified))
 
 
 # ---------------------------------------------------------------- versions of one work
