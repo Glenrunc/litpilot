@@ -2922,19 +2922,57 @@ async def test_unusable_output_folders_are_refused(
             await _call(client, "create_review", **PROTOCOL)
             errors = [
                 await _error(client, "set_output_folder", review_id="r1", folder=str(path))
-                for path in (tmp_path / "missing", a_file, read_only, inside)
+                for path in (tmp_path / "no" / "parent", a_file, read_only, inside)
             ]
             relative = await _error(client, "set_output_folder", review_id="r1", folder="out")
     finally:
         read_only.chmod(0o700)
     prefix = "Error executing tool set_output_folder: "
     assert errors == [
-        f"{prefix}No folder at {tmp_path / 'missing'}",
+        f"{prefix}No folder at {tmp_path / 'no' / 'parent'}",
         f"{prefix}No folder at {a_file}",
         f"{prefix}{read_only} is not writable",
         f"{prefix}{inside} is inside litpilot's own data folder: choose another folder",
     ]
     assert "absolute" in relative
+
+
+@pytest.mark.anyio
+async def test_output_folder_is_created_when_its_parent_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    new = tmp_path / "new"
+    inside = tmp_path / "data" / "litpilot" / "exports"
+    inside.parent.mkdir(parents=True)
+    server = _output_server(tmp_path)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "set_output_folder", review_id="r1", folder=str(new))
+        refused = await _error(client, "set_output_folder", review_id="r1", folder=str(inside))
+    assert (new / "STATUS.md").is_file()
+    assert "inside litpilot's own data folder" in refused
+    assert not inside.exists()
+
+
+@pytest.mark.anyio
+async def test_output_folder_in_a_read_only_parent_reports_why_it_was_not_created(
+    tmp_path: Path,
+) -> None:
+    parent = tmp_path / "ro"
+    parent.mkdir()
+    parent.chmod(0o500)
+    server = _output_server(tmp_path)
+    try:
+        async with Client(server) as client:
+            await _call(client, "create_review", **PROTOCOL)
+            error = await _error(
+                client, "set_output_folder", review_id="r1", folder=str(parent / "out")
+            )
+    finally:
+        parent.chmod(0o700)
+    assert error.startswith(f"Error executing tool set_output_folder: Cannot create {parent}/out: ")
+    assert "Permission denied" in error
 
 
 @pytest.mark.anyio

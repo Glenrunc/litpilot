@@ -164,7 +164,8 @@ creating a new review. It returns the new search strings, as `create_review` doe
   version only changes when a file or column is removed, renamed or changes meaning.
   litpilot removes the texts it no longer lists from `fulltext/` and touches nothing
   else in the folder. Full texts are copyrighted: keep the folder out of any public
-  repository.
+  repository. The folder is created if its parent exists; it must be writable and
+  outside litpilot's own data folder (`LITPILOT_REVIEWS_DIR` when set), which is refused.
 - **API keys** never appear in request URLs or logs: OpenAlex gets its key in a header,
   and HTTP request logging is off because NCBI only accepts its key in the URL.
 
