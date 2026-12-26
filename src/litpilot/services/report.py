@@ -303,6 +303,7 @@ def build_report(review: Review, today: date, tool_version: str) -> SearchReport
         sources=(*direct, *imported),
         identified=identified,
         duplicates_removed=dedup.duplicates_removed,
+        notices_linked=dedup.notices_linked,
         to_screen=len(dedup.records),
         citations=_citations(review),
         generated_on=today,

@@ -203,3 +203,11 @@ def test_exactly_five_unknown_titles_are_all_named_without_ellipsis() -> None:
     with pytest.raises(ScreeningError) as exc_info:
         _import(_review(), TA, *strangers)
     assert "'Unknown study number 4 on weather'. Import them" in str(exc_info.value)
+
+
+def test_an_erratum_in_the_file_is_reported_as_unknown_not_a_crash() -> None:
+    # Regression: deduplication attached the file's erratum to the review's article,
+    # leaving it in no group, and matching raised StopIteration.
+    erratum = Record("included", "#1", f"Erratum: {TITLES[1]}", year=2024)
+    with pytest.raises(ScreeningError, match=r"^1 records of the file are not in the review"):
+        _import(_review(), TA, erratum)

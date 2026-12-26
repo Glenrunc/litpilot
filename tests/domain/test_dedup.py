@@ -4,7 +4,13 @@ from typing import Any
 
 import pytest
 
-from litpilot.domain.dedup import MergedRecord, deduplicate, link_versions
+from litpilot.domain.dedup import (
+    DedupResult,
+    MergedRecord,
+    attach_notices,
+    deduplicate,
+    link_versions,
+)
 from litpilot.domain.importers import parse_export
 from litpilot.domain.record import Record
 
@@ -18,6 +24,14 @@ def _rec(source_id: str, title: str = TITLE, source: str = "db", **fields: objec
 
 def _groups(records: list[Record]) -> list[tuple[str, ...]]:
     return [m.members for m in deduplicate(records).records]
+
+
+def _attached(records: list[Record]) -> DedupResult:
+    return attach_notices(deduplicate(records))
+
+
+def _attached_groups(records: list[Record]) -> list[tuple[str, ...]]:
+    return [m.members for m in _attached(records).records]
 
 
 # ------------------------------------------------------------------ all fixtures
@@ -187,12 +201,23 @@ def test_title_match_guards(
 
 
 @pytest.mark.parametrize(
-    "prefix",
-    ["Erratum", "Correction", "Corrigendum", "Retraction", "Retracted", "Comment", "Reply"],
+    ("prefix", "attached"),
+    [
+        *[(p, True) for p in ("Erratum", "Correction", "Corrigendum", "Retraction")],
+        *[(p, True) for p in ("Retracted", "Author Correction", "Expression of concern")],
+        ("Comment", False),
+        ("Reply", False),
+    ],
 )
-def test_notice_is_not_merged_with_article(prefix: str) -> None:
-    groups = _groups([_rec("1"), _rec("2", title=f"{prefix}: {TITLE}")])
-    assert groups == [("db:1",), ("db:2",)]
+def test_notice_is_not_merged_with_article(prefix: str, attached: bool) -> None:
+    # Never merged into the article; a correction notice is attached to it (NOTICE_RULE),
+    # a comment or reply stays a record of its own.
+    result = _attached([_rec("1"), _rec("2", title=f"{prefix}: {TITLE}")])
+    left = [(m.members, m.notices) for m in result.records]
+    if attached:
+        assert left == [(("db:1",), (("db:2",),))]
+    else:
+        assert left == [(("db:1",), ()), (("db:2",), ())]
 
 
 def test_two_notices_with_same_title_are_merged() -> None:
@@ -430,3 +455,337 @@ def test_titles_of_exactly_thirty_characters_can_link() -> None:
         _rec("1", title=title, authors=("Ma, Wei",)), _rec("2", title=title, authors=("Wei Ma",))
     )
     assert link_versions(records) == (("db:1", "db:2"),)
+
+
+# --------------------------- real pairs left apart in an EEG neurofeedback review (2026)
+
+# OpenAlex and Semantic Scholar write names given name first ("Alycia M. Roberts"); the
+# first word was read as the surname, so these exact duplicates were never merged.
+REAL_PAIRS = [
+    (
+        "Randomized Control Study of Neurofeedback With College Students With ADHD",
+        2015,
+        {"authors": ("Alycia M. Roberts",), "journal": "Scholar Commons"},
+        {"authors": ("A. M. Roberts",)},
+    ),
+    (
+        "EFFECTS OF NEUROFEEDBACK TRAINING ON FEMALE STUDENTS WITH ATTENTION DEFICIT AND "
+        "HYPERACTIVITY DISORDER",
+        2013,
+        {"authors": ("Mohammad Narimani", "Soran Rajabi"), "volume": "16", "pages": "91-103"},
+        {"authors": ("M. Narimani", "S. Rajabi"), "volume": "16", "pages": "91-103"},
+    ),
+    (
+        "Surveying Effectiveness of Neuro-feedback in Reduction of Attention and "
+        "Concentration Deficit Symptoms in ADHD",
+        2015,
+        {"authors": ("Afarine Madani", "L Heidarinasab"), "volume": "2", "pages": "85-98"},
+        {"authors": ("A. Madani", "L. Heidarinasab"), "volume": "2", "pages": "85-98"},
+    ),
+    (
+        "The effectiveness of neurofeedback with computrized training in improving working "
+        "memory in adults with attention deficit hyperactivity disorder",
+        2016,
+        {"authors": ("lila Heydarinasab", "Azam Sadat Madani"), "volume": "18"},
+        {"authors": ("L. Heydari-nasab", "A. Madani"), "volume": "18"},
+    ),
+    (
+        "Neurofeedback treatment for Attention Deficit Hyperactivity Disorder in adults",
+        2024,
+        {"authors": ("Fernández B", "Barros J")},  # Europe PMC, no DOI
+        {"authors": ("B. Fernández", "J. M. Barros"), "doi": "10.1192/j.eurpsy.2024.1288"},
+    ),
+]
+
+
+@pytest.mark.parametrize(("title", "year", "a", "b"), REAL_PAIRS)
+def test_real_duplicates_with_given_name_first_are_merged(
+    title: str, year: int, a: dict[str, Any], b: dict[str, Any]
+) -> None:
+    records = [
+        _rec("oa", title=title, source="openalex", year=year, **a),
+        _rec("s2", title=title, source="semanticscholar", year=year, **b),
+    ]
+    result = deduplicate(records)
+    assert [(m.members, m.reasons) for m in result.records] == [
+        (("openalex:oa", "semanticscholar:s2"), ("title",))
+    ]
+
+
+def test_real_thesis_listing_its_supervisors_is_not_merged() -> None:
+    # Semantic Scholar lists the supervisors of Kerstin Mayer's 2013 thesis as its
+    # authors: no author in common, so nothing tells it apart from another work.
+    title = "Neurofeedback of slow cortical potentials for adults with attention-deficit"
+    records = [
+        _rec("oa", title=title, year=2013, authors=("Kerstin Mayer",)),
+        _rec("s2", title=title, year=2013, authors=("W. Rosenstiel", "M. Hautzinger")),
+    ]
+    assert _groups(records) == [("db:oa",), ("db:s2",)]
+
+
+def test_given_name_first_still_refuses_a_different_first_author() -> None:
+    records = [
+        _rec("1", authors=("Alycia M. Roberts",)),
+        _rec("2", authors=("Alycia M. Robinson",)),
+    ]
+    assert _groups(records) == [("db:1",), ("db:2",)]
+
+
+# --------------------------------------------------- notices attached to their article
+
+ARTICLE_TITLE = (
+    "A randomized-controlled neurofeedback trial in adult attention-deficit/hyperactivity disorder"
+)
+BARTH: dict[str, Any] = {"authors": ("Barth, Beatrix", "Mayer-Carius, Kerstin")}
+
+
+def test_real_author_correction_is_counted_with_its_article() -> None:
+    # Real case: the Sci Rep 2022 "Author Correction" passed screening as a new study.
+    records = [
+        _rec("34413344", ARTICLE_TITLE + ".", "pubmed", year=2021, doi="10.1038/a", **BARTH),
+        _rec(
+            "35440616",
+            "Author Correction: " + ARTICLE_TITLE + ".",
+            "pubmed",
+            year=2022,
+            doi="10.1038/s41598-022-10840-6",
+            **BARTH,
+        ),
+        _rec(
+            "W4224299757",
+            "Author Correction: " + ARTICLE_TITLE,
+            "openalex",
+            year=2022,
+            doi="10.1038/s41598-022-10840-6",
+            authors=("Beatrix Barth",),
+        ),
+    ]
+    result = _attached(records)
+    assert [(m.members, m.notices) for m in result.records] == [
+        (("pubmed:34413344",), (("pubmed:35440616", "openalex:W4224299757"),))
+    ]
+    assert (result.duplicates_removed, result.notices_linked) == (1, 1)
+    assert len(result.merges) == 1  # the attachment is in the merge log
+
+
+def test_notice_cited_by_doi_is_attached_whatever_its_title() -> None:
+    notice = _rec(
+        "n",
+        title="Correction",
+        doi="10.1/n",
+        abstract="Correction to: https://doi.org/10.1234/ARTICLE).",
+    )
+    records = [_rec("a", title="A short one", doi="10.1234/article"), notice]
+    assert [(m.members, m.notices) for m in _attached(records).records] == [
+        (("db:a",), (("db:n",),))
+    ]
+
+
+def test_notice_citing_its_own_doi_is_not_attached_to_itself() -> None:
+    notice = _rec("n", title="Erratum", doi="10.1/n", abstract="See 10.1/n")
+    assert [(m.members, m.notices) for m in _attached([notice]).records] == [(("db:n",), ())]
+
+
+@pytest.mark.parametrize(
+    ("authors", "attached"),
+    [(("Barth, B",), True), (("Smith, J",), False), ((), True)],
+)
+def test_notice_cited_by_title_needs_an_author_in_common(
+    authors: tuple[str, ...], attached: bool
+) -> None:
+    records = [
+        _rec("a", ARTICLE_TITLE, **BARTH),
+        _rec("n", "Erratum to: " + ARTICLE_TITLE, authors=authors),
+    ]
+    notices = _attached(records).records[0].notices
+    assert notices == ((("db:n",),) if attached else ())
+
+
+def test_notice_is_left_when_two_articles_have_its_title() -> None:
+    records = [
+        _rec("a", ARTICLE_TITLE, doi="10.1/a", **BARTH),
+        _rec("b", ARTICLE_TITLE, doi="10.1/b", **BARTH),
+        _rec("n", "Correction: " + ARTICLE_TITLE, **BARTH),
+    ]
+    assert _attached_groups(records) == [("db:a",), ("db:b",), ("db:n",)]
+
+
+def test_notice_with_a_short_cited_title_is_left() -> None:
+    records = [
+        _rec("a", "Short title, 29 characters ok"),
+        _rec("n", "Erratum: Short title, 29 characters ok"),
+    ]
+    assert _attached_groups(records) == [("db:a",), ("db:n",)]
+
+
+def test_notice_is_never_attached_to_another_notice() -> None:
+    records = [
+        _rec("r", "Retraction note: " + TITLE),
+        _rec("c", "Correction to: Retraction note: " + TITLE),
+    ]
+    assert _attached_groups(records) == [("db:r",), ("db:c",)]
+
+
+DEPOSIT_TITLE = (
+    "Attention testing before and after neurofeedback training detects no "
+    "treatment-specific improvement for adults with ADHD"
+)
+WANG: dict[str, Any] = {"authors": ("Jinyu Wang", "Benjamin Ultan Cowley")}
+
+
+@pytest.mark.parametrize(
+    "doi", ["10.5281/zenodo.25539525", "10.6084/m9.figshare.1", "10.5061/dryad.x"]
+)
+def test_real_code_deposit_is_counted_with_its_article(doi: str) -> None:
+    records = [
+        _rec("art", DEPOSIT_TITLE, doi="10.3389/x", authors=("Cowley, Benjamin",)),
+        _rec("dep", "Analysis code for " + DEPOSIT_TITLE, source="openalex", doi=doi, **WANG),
+    ]
+    assert [(m.members, m.notices) for m in _attached(records).records] == [
+        (("db:art",), (("openalex:dep",),))
+    ]
+
+
+def test_real_code_deposit_without_its_article_stays_a_record() -> None:
+    # Real case: the article it cites was not among the review's records.
+    deposit = _rec("dep", "Analysis code for " + DEPOSIT_TITLE, doi="10.5281/zenodo.1", **WANG)
+    other = _rec("pre", "Neural and behavioural measures from attention testing", **WANG)
+    assert _attached_groups([deposit, other]) == [("db:dep",), ("db:pre",)]
+
+
+@pytest.mark.parametrize("doi", ["10.1016/j.x.2020.1", None])
+def test_data_prefix_counts_only_on_a_repository_doi(doi: str | None) -> None:
+    # "Data for ..." can be the title of an ordinary article.
+    title = "Neurofeedback for adults with ADHD in primary care"  # too far for the title pass
+    records = [
+        _rec("a", title, **WANG),
+        _rec("d", "Data for " + title, doi=doi, **WANG),
+    ]
+    assert _attached_groups(records) == [("db:a",), ("db:d",)]
+
+
+@pytest.mark.parametrize(
+    "prefix", ["Erratum for", "Erratum in:", "Retraction of:", "Correction to:"]
+)
+def test_connecting_word_after_the_prefix_is_not_part_of_the_cited_title(prefix: str) -> None:
+    records = [_rec("a", ARTICLE_TITLE, **BARTH), _rec("n", f"{prefix} {ARTICLE_TITLE}")]
+    assert _attached(records).records[0].notices == (("db:n",),)
+
+
+def test_cited_doi_ending_in_an_issn_check_digit_x() -> None:
+    notice = _rec("n", "Erratum", doi="10.9999/n", abstract="Erratum to 10.1234/1234-567X.")
+    records = [_rec("a", "Short", doi="10.1234/1234-567x"), notice]
+    assert _attached(records).records[0].notices == (("db:n",),)
+
+
+def test_notice_citing_a_title_of_exactly_thirty_characters_is_attached() -> None:
+    title = "Masking secrets in source code!"  # 30 characters once folded
+    records = [_rec("a", title), _rec("n", "Erratum: " + title)]
+    assert _attached(records).records[0].notices == (("db:n",),)
+
+
+def test_deduplicate_alone_keeps_every_record_in_a_group() -> None:
+    # Callers that match records (citation rounds, imported screening lists) need every
+    # input key in one group; only attach_notices takes notices out of the records.
+    records = [_rec("a", ARTICLE_TITLE, **BARTH), _rec("n", "Erratum: " + ARTICLE_TITLE, **BARTH)]
+    assert _groups(records) == [("db:a",), ("db:n",)]
+    assert _attached_groups(records) == [("db:a",)]
+
+
+HALLUX = "Scarf osteotomy for hallux valgus: surgical technique and early results"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Correction of hallux valgus deformity with scarf osteotomy: a randomised trial",
+        "Retraction cord versus paste for gingival displacement before impressions",
+        "Retracted publications in orthopaedic surgery: a bibliometric study",
+        "Erratum rates in surgical journals over two decades",
+    ],
+)
+def test_an_article_starting_with_a_notice_word_is_not_a_notice(title: str) -> None:
+    # Adversarial review: such a study citing another record's DOI was hidden as its notice.
+    study = _rec(
+        "s", title, abstract="Technique described before (doi:10.1016/j.foot.2015.01.002)."
+    )
+    records = [_rec("a", HALLUX, doi="10.1016/j.foot.2015.01.002"), study]
+    assert [(m.members, m.notices) for m in _attached(records).records] == [
+        (("db:a",), ()),
+        (("db:s",), ()),
+    ]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Erratum",
+        "Erratum.",
+        "Correction to " + HALLUX,
+        "Author Correction : " + HALLUX,
+        "RETRACTED ARTICLE: " + HALLUX,
+        "Retraction of: " + HALLUX,
+        "Correction - " + HALLUX,
+    ],
+)
+def test_notice_forms_that_are_attached(title: str) -> None:
+    notice = _rec("n", title, abstract="Correction to doi:10.1016/j.foot.2015.01.002.")
+    records = [_rec("a", HALLUX, doi="10.1016/j.foot.2015.01.002"), notice]
+    assert _attached(records).records[0].notices == (("db:n",),)
+
+
+def test_notice_citing_two_articles_by_doi_is_not_attached_by_doi() -> None:
+    erratum = _rec(
+        "n",
+        "Erratum",
+        abstract="In doi:10.1016/j.zzz.2020.1, ref 12 should be 10.1016/j.aaa.2019.1.",
+    )
+    records = [
+        _rec(
+            "z", "Statins in older adults with chronic kidney disease", doi="10.1016/j.zzz.2020.1"
+        ),
+        _rec("a", "Aspirin for the primary prevention of stroke", doi="10.1016/j.aaa.2019.1"),
+        erratum,
+    ]
+    assert _attached_groups(records) == [("db:z",), ("db:a",), ("db:n",)]
+
+
+def test_notice_cited_by_doi_still_needs_an_author_in_common() -> None:
+    deposit = _rec(
+        "d",
+        "Data for: Air pollution and asthma admissions in Lisbon",
+        doi="10.5281/zenodo.123",
+        authors=("Silva, Ana",),
+        abstract="Methods follow 10.1016/j.aaa.2019.1.",
+    )
+    article = _rec("a", "Aspirin for stroke prevention", doi="10.1016/j.aaa.2019.1", **BARTH)
+    assert _attached_groups([article, deposit]) == [("db:a",), ("db:d",)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("ZHANG WEI", "Wei, Jian"),  # a name in capitals is read family name first
+        ("Garcia, Maria", "Garcia Lopez, Juan"),  # two surnames, two people
+    ],
+)
+def test_different_first_authors_are_not_merged(first: str, second: str) -> None:
+    # Adversarial review: these pairs were merged; master keeps them apart.
+    records = [_rec("1", authors=(first,)), _rec("2", authors=(second,))]
+    assert _groups(records) == [("db:1",), ("db:2",)]
+
+
+def test_real_retraction_signed_by_its_journal_is_attached_by_doi() -> None:
+    # Real case (Hindawi, 2023): the notice's only "author" is the journal.
+    title = "Effect of Early Low-Calorie Enteral Nutrition Support in Critically Ill Patients"
+    notice = _rec(
+        "36825036",
+        f"Retracted: {title}",
+        "pubmed",
+        authors=("International, BioMed Research",),
+        abstract="[This retracts the article DOI: 10.1155/2022/7478373.].",
+    )
+    article = _rec("35832844", title, "pubmed", doi="10.1155/2022/7478373", authors=("Li, Wei",))
+    assert [(m.members, m.notices) for m in _attached([article, notice]).records] == [
+        (("pubmed:35832844",), (("pubmed:36825036",),))
+    ]

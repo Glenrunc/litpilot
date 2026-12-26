@@ -7,6 +7,7 @@
     <div class="prisma">
       <div><span class="big">{{ total }}</span> records identified</div>
       <div><span class="big">{{ dedup.duplicates_removed }}</span> duplicates removed</div>
+      {% if dedup.notices_linked %}<div><span class="big">{{ dedup.notices_linked }}</span> notices linked to their article</div>{% endif %}
       <div><span class="big">{{ dedup.records | length }}</span> records to screen</div>
     </div>
     <table>
@@ -36,7 +37,7 @@
         <thead><tr><th>Kept title</th><th>Merged records</th><th>Matched on</th></tr></thead>
         <tbody>
         {% for m in dedup.merges[:SHOWN_RECORDS] %}
-          <tr><td>{{ m.record.title }}</td><td>{{ m.members | join(", ") }}</td><td>{{ m.reasons | join(", ") }}</td></tr>
+          <tr><td>{{ m.record.title }}</td><td>{{ m.members | join(", ") }}{% for n in m.notices %}<br>notice: {{ n | join(", ") }}{% endfor %}</td><td>{{ (m.reasons + (("notice",) if m.notices else ())) | join(", ") }}</td></tr>
         {% endfor %}
         </tbody>
       </table>

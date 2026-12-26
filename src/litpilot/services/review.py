@@ -25,7 +25,7 @@ from litpilot.domain.chasing import (
     round_candidates,
     round_reach,
 )
-from litpilot.domain.dedup import DedupResult, deduplicate
+from litpilot.domain.dedup import DedupResult, attach_notices, deduplicate
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
 from litpilot.domain.importers import ImportFormatError, detect_format, parse_export
 from litpilot.domain.mesh import MeshSuggestion
@@ -417,7 +417,9 @@ class Review:
         return self.searched_records() + self.imported_records
 
     def deduplicate(self) -> DedupResult:
-        return self.memo.get("dedup", self._record_inputs(), lambda: deduplicate(self.records()))
+        return self.memo.get(
+            "dedup", self._record_inputs(), lambda: attach_notices(deduplicate(self.records()))
+        )
 
 
 @dataclass(frozen=True)

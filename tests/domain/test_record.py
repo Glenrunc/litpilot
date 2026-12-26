@@ -122,6 +122,37 @@ def test_fold(text: str, expected: str) -> None:
         (("Zhu N.",), "zhu"),
         (("van der Berg, A",), "van der berg"),
         (("Müller K.",), "muller"),
+        (("Wyckoff SN",), "wyckoff"),
+        (("van der Berg A",), "van der berg"),
+        # Given name first, as OpenAlex and Semantic Scholar write names
+        (("Alycia M. Roberts",), "roberts"),
+        (("A. M. Roberts",), "roberts"),
+        (("Kerstin Mayer\u2010Carius",), "mayer carius"),  # OpenAlex writes U+2010
+        (("Mohammad NARIMANI",), "narimani"),
+        # Europe PMC patents: the family name in capitals, then given names, affiliation
+        (("JAIN Rajesh Panacea Biotec Ltd B-1 Extn./A-27",), "jain"),
+        (("BERNSTEIN Lawrence Richard Dr.",), "bernstein"),
+        (("LI Wei Peking University",), "li"),
+        (("KOPECKO Dennis J.",), "kopecko"),
+        (("Anil KUMAR JAIN",), "jain"),  # two words in capitals: the last one
+        (("Rajesh A.B. Kumar",), "kumar"),  # dotted capitals are initials
+        # All in capitals: read family name first, initials skipped
+        (("FREDERICK P. GAY",), "frederick"),
+        (("BERNSTEIN LAWRENCE R",), "bernstein"),
+        (("LONGLEY B. J",), "longley"),
+        (("J. LI",), "li"),
+        (("J.K. ROWLING",), "rowling"),
+        (("A. B.",), None),
+        (("Roberts",), "roberts"),
+        # Name suffixes and titles are not names
+        (("John Smith Jr.",), "smith"),
+        (("Martin Luther King III",), "king"),
+        (("Widmer Ulrich Dr.",), "ulrich"),  # Europe PMC patent: still ambiguous
+        (("WIDMER ULRICH",), "widmer"),
+        (("Prof. Jan Novak",), "novak"),
+        (("Jr.",), "jr"),
+        (("Smith, John, Jr.",), "smith"),
+        (("   ",), None),
         (("--",), None),
         ((), None),
     ],

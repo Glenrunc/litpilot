@@ -151,6 +151,16 @@ def test_identified_counts_use_readable_names_and_dedup_numbers() -> None:
     assert (report.generated_on, report.tool_version, report.citations) == (TODAY, "9.9.9", None)
 
 
+def test_correction_notices_are_counted_apart_from_duplicates() -> None:
+    review = _review()
+    review.imported_records = [
+        *review.imported_records,
+        Record("embase", "e3", "Erratum: " + TITLE, doi="10.1/erratum"),
+    ]
+    report = build_report(review, TODAY, "9.9.9")
+    assert (report.duplicates_removed, report.notices_linked, report.to_screen) == (1, 1, 3)
+
+
 def test_unknown_direct_source_keeps_its_name() -> None:
     review = Review(id="r", protocol=PROTOCOL)
     result = SourceResult("custom", "Q", 0, ())

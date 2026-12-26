@@ -61,7 +61,7 @@ in Rayyan, Covidence or Zotero), the rest after screening elsewhere, or everythi
 | 2. Search strings | One string per database, in its exact syntax. Licensed databases cannot be queried on your behalf: you run the string there and export the results. What a database cannot express is left out with a note. |
 | 3. Direct searches | PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv and the ClinicalTrials.gov registry, in the background; an author search (ORCIDs or OpenAlex ids) adds every work of given authors. |
 | 4. Imports | RIS, BibTeX (ACM Digital Library, dblp), PubMed MEDLINE, Web of Science tab-delimited, Scopus CSV. |
-| 5. Deduplication | Across all sources, with a log of every merge; versions of one work (preprint, paper, repository deposits) are linked and counted once. |
+| 5. Deduplication | Across all sources, with a log of every merge; versions of one work (preprint, paper, repository deposits) are linked and counted once; errata, corrections, retractions and data or code deposits are attached to the article they cite and not screened as new studies. |
 | 6. Citation searching | Backward and forward from the included studies (OpenAlex), in rounds; earlier rounds and their decisions are kept. |
 | 7. Screening | Two blinded passes, a resolver and a human audit, on title and abstract, then on full text; automated passes run in isolated model sessions. |
 | 8. Full texts | Open-access PDFs (OpenAlex, arXiv, repositories, Europe PMC), the registry record of a ClinicalTrials.gov trial, or PDFs you add one by one or by folder; a list of the PDFs still to obtain. |

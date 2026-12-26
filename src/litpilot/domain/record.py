@@ -86,13 +86,47 @@ def fold(text: str) -> str:
     return " ".join(_NON_ALNUM.sub(" ", ascii_text.lower()).split())
 
 
+_INITIALS = re.compile(r"^(?:[A-Z]\.?){1,3}$")
+_LETTERS = re.compile(r"[^A-Za-z]")
+_NOT_NAMES = frozenset({"jr", "sr", "ii", "iii", "iv", "dr", "prof"})  # suffixes, titles
+
+
+def _is_capitalised_name(word: str) -> bool:
+    """A family name written in capitals ('JAIN', 'LI'), not an initial ('B.', 'J')."""
+    return word.isupper() and "." not in word and len(_LETTERS.sub("", word)) >= 2
+
+
+def _surname(name: str) -> str:
+    """The family name of an author name, unfolded.
+
+    'Zhu, Na' and 'Zhu N' (initials last, as PubMed and Europe PMC write names) give
+    'Zhu'; 'Na Zhu' and 'N. Zhu' (given name first, as OpenAlex and Semantic Scholar
+    write names) give 'Zhu'; one word in capitals among others ('JAIN Rajesh', as Europe
+    PMC writes patent inventors) is the family name. A name all in capitals does not tell
+    its order: like a patent inventor's, it is read family name first, initials skipped.
+    Suffixes and titles ('Jr.', 'III', 'Dr.') are left out.
+    """
+    if "," in name:
+        return name.split(",", maxsplit=1)[0]
+    words = [w for w in name.split() if fold(w) not in _NOT_NAMES] or name.split()
+    if len(words) < 2:
+        return " ".join(words)
+    if name.upper() == name:
+        names = [w for w in words if "." not in w and len(_LETTERS.sub("", w)) >= 2]
+        return names[0] if names else ""
+    initials_last = _INITIALS.match(words[-1]) and not _INITIALS.match(words[0])
+    names = words[:-1] if initials_last else words
+    capitalised = [w for w in names if _is_capitalised_name(w)]
+    if len(capitalised) == 1:  # "KOPECKO Dennis J."
+        return capitalised[0]
+    return " ".join(names) if initials_last else words[-1]
+
+
 def first_author_surname(authors: tuple[str, ...]) -> str | None:
-    """Folded surname of the first author ('Zhu, Na' and 'Zhu N' both give 'zhu')."""
+    """Folded surname of the first author ('Zhu, Na', 'Zhu N' and 'Na Zhu' give 'zhu')."""
     if not authors:
         return None
-    first = authors[0]
-    surname = first.split(",")[0] if "," in first else first.split()[0]
-    folded = fold(surname)
+    folded = fold(_surname(authors[0]))
     return folded or None
 
 
