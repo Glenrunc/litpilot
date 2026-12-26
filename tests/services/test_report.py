@@ -6,6 +6,7 @@ from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.prisma import (
     CitationEntry,
     PassMethod,
+    ProtocolChange,
     RoundSaturation,
     ScreeningCounts,
     SourceEntry,
@@ -21,6 +22,7 @@ from litpilot.services.review import (
     CitationSearch,
     FullTextInfo,
     ImportedFile,
+    ProtocolAmendment,
     Review,
     ScreeningRun,
     SearchStatus,
@@ -497,3 +499,60 @@ def test_a_source_warning_reaches_the_report_entry() -> None:
     review.searches["pubmed"] = dataclasses.replace(search, result=warned)
     pubmed = build_report(review, TODAY, "9.9.9").sources[0]
     assert (pubmed.warnings, pubmed.notes) == (("PubMed ignored x",), ("split",))
+
+
+NARROWER = Protocol(
+    title="HIIT in T2D",
+    framework=Framework.PICO,
+    concepts=(Concept(element="Population", label="t2d", free_text=("T2DM", "NIDDM")),),
+)
+
+
+def test_each_source_reports_the_protocol_version_it_ran_and_its_strategy() -> None:
+    review = _review()
+    review.protocol_amendments = [ProtocolAmendment(DAY2, "Add NIDDM", PROTOCOL)]
+    review.protocol = NARROWER
+    review.searches["pubmed"] = dataclasses.replace(review.searches["pubmed"], protocol_version=2)
+    report = build_report(review, TODAY, "1")
+    assert report.protocol_changes == (ProtocolChange(2, date(2026, 11, 2), "Add NIDDM"),)
+    pubmed, openalex, _, embase, _ = report.sources
+    assert (pubmed.protocol_version, pubmed.stale) == (2, False)
+    # Searched and imported under version 1: the strategy of version 1, not the current one
+    assert (openalex.protocol_version, openalex.stale) == (1, True)
+    assert openalex.strategy == build_openalex(PROTOCOL).filter
+    assert (embase.protocol_version, embase.stale) == (1, True)
+    assert embase.strategy == build_search(PROTOCOL, Database.EMBASE).query
+    assert "NIDDM" in build_search(NARROWER, Database.EMBASE).query
+
+
+def test_a_review_never_changed_reports_no_protocol_change() -> None:
+    report = build_report(_review(), TODAY, "1")
+    assert report.protocol_changes == ()
+    assert {(s.protocol_version, s.stale) for s in report.sources} == {(1, False)}
+
+
+def test_a_source_of_an_intermediate_version_reports_that_version_s_strategy() -> None:
+    third = Protocol(
+        title="HIIT in T2D",
+        framework=Framework.PICO,
+        concepts=(Concept(element="Population", label="t2d", free_text=("diabet*",)),),
+    )
+    review = _review()
+    review.protocol_amendments = [
+        ProtocolAmendment(DAY1, "Add NIDDM", PROTOCOL),
+        ProtocolAmendment(DAY2, "Broader term", NARROWER),
+    ]
+    review.protocol = third
+    for name in ("pubmed", "openalex"):
+        review.searches[name] = dataclasses.replace(review.searches[name], protocol_version=2)
+    review.imports[0] = dataclasses.replace(review.imports[0], protocol_version=2)
+    pubmed, openalex, _, embase, psycinfo = build_report(review, TODAY, "1").sources
+    assert [(s.protocol_version, s.stale) for s in (pubmed, openalex, embase, psycinfo)] == [
+        (2, True),
+        (2, True),
+        (2, True),
+        (1, True),
+    ]
+    assert openalex.strategy == build_openalex(NARROWER).filter
+    assert embase.strategy == build_search(NARROWER, Database.EMBASE).query
+    assert build_openalex(NARROWER).filter != build_openalex(third).filter

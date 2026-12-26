@@ -31,6 +31,17 @@ class SourceEntry:
     warnings: tuple[str, ...] = ()  # parts of the strategy the source could not search
     kind: str = "database"  # or REGISTER for trial registries (PRISMA-S item 3)
     failed: bool = False  # the search was attempted but returned nothing usable
+    protocol_version: int = 1  # the version of the review's protocol the strategy ran
+    stale: bool = False  # run under an earlier version than the current one
+
+
+@dataclass(frozen=True)
+class ProtocolChange:
+    """The search protocol changed after the review began (a protocol amendment)."""
+
+    version: int  # 2 for the first change
+    adopted_on: date
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -143,6 +154,7 @@ class SearchReport:
     generated_on: date
     tool_version: str
     screening: ScreeningCounts | None = None
+    protocol_changes: tuple[ProtocolChange, ...] = ()  # the first first
 
 
 # ------------------------------------------------------------------------- markdown
@@ -244,10 +256,29 @@ def _rounds_text(rounds: tuple[CitationRound, ...]) -> str:
     return f" Iterative, in {len(rounds)} rounds: {parts}."
 
 
+def _protocol_changes_text(changes: tuple[ProtocolChange, ...]) -> str:
+    parts = "; ".join(
+        f"version {c.version}, adopted on {c.adopted_on.isoformat()}: {c.reason.rstrip('.')}"
+        for c in changes
+    )
+    return (
+        f"The search protocol was changed after searching began: {parts}. Each strategy "
+        "names the protocol version it ran; the records of a stale strategy (an earlier "
+        "version) stay in the review until it is run again."
+    )
+
+
+def _strategy_heading(s: SourceEntry, versioned: bool) -> str:
+    if not versioned:
+        return f"#### {s.name}"
+    return f"#### {s.name}, protocol version {s.protocol_version}" + (" (stale)" if s.stale else "")
+
+
 def _strategies(report: SearchReport) -> list[str]:
-    lines: list[str] = []
+    versioned = bool(report.protocol_changes)
+    lines = [_protocol_changes_text(report.protocol_changes), ""] if versioned else []
     for s in report.sources:
-        lines += [f"#### {s.name}", "", "```text", s.strategy, "```", ""]
+        lines += [_strategy_heading(s, versioned), "", "```text", s.strategy, "```", ""]
         if s.strategy_note:
             lines += [f"*{s.strategy_note}*", ""]
         lines += [f"- **Warning:** {warning}" for warning in s.warnings]
