@@ -391,11 +391,12 @@ class Review:
             records=tuple(m for r in rounds for m in r.records),
         )
 
+    def searched_records(self) -> list[Record]:
+        """The records of the searches run from litpilot, imports left out."""
+        return [r for s in self.searches.values() if s.result is not None for r in s.result.records]
+
     def records(self) -> list[Record]:
-        searched = [
-            r for s in self.searches.values() if s.result is not None for r in s.result.records
-        ]
-        return searched + self.imported_records
+        return self.searched_records() + self.imported_records
 
     def deduplicate(self) -> DedupResult:
         return self.memo.get("dedup", self._record_inputs(), lambda: deduplicate(self.records()))
@@ -550,11 +551,10 @@ def stale_sources(review: Review) -> StaleSources:
     )
 
 
-def _unique_ids(records: list[Record], review: Review, text: str) -> list[Record]:
-    """Give every imported record a key unused in the review: an id that is taken (e.g.
-    the same RIS numbering in two files) becomes the DOI, else the id tagged with the
-    file's hash. A key still taken means the file was imported before: refused."""
-    used = {r.key for r in review.records()}
+def _unique_ids(records: list[Record], used: set[str], text: str) -> list[Record]:
+    """Give every imported record a key not in used: an id that is taken (e.g. the same
+    RIS numbering in two files) becomes the DOI, else the id tagged with the file's
+    hash. A key still taken means the file was imported before: refused."""
     digest = hashlib.sha256(text.encode()).hexdigest()[:8]
     unique: list[Record] = []
     for record in records:
@@ -571,19 +571,80 @@ def _unique_ids(records: list[Record], review: Review, text: str) -> list[Record
     return unique
 
 
+class ImportReplaceError(ValueError):
+    """Raised when an import to replace does not exist, is ambiguous or is of another
+    database."""
+
+
+def _replaced(review: Review, filename: str, source: str) -> int:
+    """The position, among the review's imports, of the one filename names."""
+    positions = [i for i, f in enumerate(review.imports) if f.filename == filename]
+    if not positions:
+        raise ImportReplaceError(f"No imported file is named {filename!r}")
+    if len(positions) > 1:
+        raise ImportReplaceError(
+            f"Several imported files are named {filename!r}: cannot tell which to replace"
+        )
+    found = review.imports[positions[0]]
+    if found.source != source:
+        raise ImportReplaceError(
+            f"{filename} is an export of {found.source}, not {source}: it cannot be replaced"
+        )
+    return positions[0]
+
+
+@dataclass(frozen=True)
+class ExportFile:
+    """An export file as read: its name, the database it comes from, its text."""
+
+    filename: str
+    source: str
+    text: str
+
+
 def import_export(
     review: Review, filename: str, source: str, text: str, now: Clock = utc_now
 ) -> ImportedFile:
     """Parse one export file into the review; raise ImportFormatError if unreadable."""
-    source = source.strip().lower()
+    return _add_import(review, ExportFile(filename, source, text), now, None)
+
+
+def replace_import(
+    review: Review, replaced: str, export: ExportFile, now: Clock = utc_now
+) -> ImportedFile:
+    """Import export in place of the earlier import of the same database named replaced
+    (e.g. one run under an earlier protocol version): its records leave the review. A
+    replaced record keeps its key, so its decisions, only when the new file gives it the
+    same exported id: a numbered one (#1) gets a new key, since the same number may be
+    another work in the new file."""
+    source = export.source.strip().lower()
+    return _add_import(review, export, now, _replaced(review, replaced, source))
+
+
+def _add_import(
+    review: Review, export: ExportFile, now: Clock, position: int | None
+) -> ImportedFile:
+    source = export.source.strip().lower()
     if not source:
         raise ImportFormatError("Name the database the export comes from")
-    records = _unique_ids(parse_export(text, source), review, text)
+    start = sum(f.count for f in review.imports[:position]) if position is not None else 0
+    end = start + review.imports[position].count if position is not None else 0
+    kept = [*review.imported_records[:start], *review.imported_records[end:]]
+    numbered = {r.key for r in review.imported_records[start:end] if r.source_id.startswith("#")}
+    used = {r.key for r in [*review.searched_records(), *kept]} | numbered
+    records = _unique_ids(parse_export(export.text, source), used, export.text)
     imported = ImportedFile(
-        filename, source, detect_format(text), len(records), now(), review.protocol_version
+        export.filename,
+        source,
+        detect_format(export.text),
+        len(records),
+        now(),
+        review.protocol_version,
     )
+    if position is not None:
+        del review.imports[position]
     review.imports.append(imported)
-    review.imported_records += records
+    review.imported_records = [*kept, *records]
     return imported
 
 
