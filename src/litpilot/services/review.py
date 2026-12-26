@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from typing import Protocol as Port
 
 from litpilot.domain.chasing import (
@@ -117,6 +117,8 @@ class SourceSearch:
     result: SourceResult | None = None
     error: str | None = None
     finished_at: datetime | None = None
+    protocol_version: int = 1  # the version of the protocol the search ran
+    limits_only: bool = False  # an author search: the protocol's limits apply, not its concepts
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,17 @@ class ImportedFile:
     format: str
     count: int
     imported_at: datetime
+    protocol_version: int = 1  # the version in force: its strategies were run
+
+
+@dataclass(frozen=True)
+class ProtocolAmendment:
+    """A change of the review's protocol: when, why, and the protocol it replaced.
+    The n-th amendment (1 first) made version n + 1."""
+
+    adopted_at: datetime
+    reason: str
+    replaced: Protocol
 
 
 @dataclass(frozen=True)
@@ -288,6 +301,8 @@ class Review:
     imports: list[ImportedFile] = field(default_factory=list[ImportedFile])
     imported_records: list[Record] = field(default_factory=list[Record])
     chases: list[CitationSearch] = field(default_factory=list[CitationSearch])  # round 1 first
+    # every change of the protocol, the first first; protocol is the latest version
+    protocol_amendments: list[ProtocolAmendment] = field(default_factory=list[ProtocolAmendment])
     stopping_rule: StoppingRule = StoppingRule()
     # stage -> reviewer -> record key -> decision (see services.screening)
     screening: dict[str, dict[str, dict[str, ScreeningDecision]]] = field(
@@ -331,6 +346,11 @@ class Review:
     job_errors: dict[str, JobError] = field(default_factory=dict[str, JobError])
     # Derived results, never saved or compared: see Memo.
     memo: Memo = field(default_factory=Memo, init=False, repr=False, compare=False)
+
+    @property
+    def protocol_version(self) -> int:
+        """The number of the protocol in force: 1 until it is first changed."""
+        return len(self.protocol_amendments) + 1
 
     @property
     def searching(self) -> bool:
@@ -458,15 +478,76 @@ class ReviewStore:
 
 
 class ReviewBusyError(RuntimeError):
-    """Raised when the protocol is changed while its search is still running."""
+    """Raised when the protocol is changed while a job of the review is still running."""
 
 
-def update_protocol(review: Review, protocol: Protocol) -> None:
-    """Replace the protocol; earlier search results no longer match it and are dropped."""
+class ProtocolChangeError(ValueError):
+    """Raised when a protocol change has no reason or changes nothing."""
+
+
+def _running_job(review: Review) -> str | None:
+    """The kind of job of the review still running, if any."""
     if review.searching:
-        raise ReviewBusyError("Wait for the running search to finish before editing")
+        return "search"
+    if review.chasing:
+        return "citation search"
+    runs = [run for by_reviewer in review.screening_runs.values() for run in by_reviewer.values()]
+    if any(run.status == SearchStatus.RUNNING for run in runs):
+        return "screening pass"
+    if any(run.status == SearchStatus.RUNNING for run in review.extraction_runs.values()):
+        return "data charting"
+    return None
+
+
+def update_protocol(review: Review, protocol: Protocol, reason: str, now: Clock = utc_now) -> None:
+    """Make protocol the review's next version, for the given reason; the replaced one
+    is kept. Results of earlier versions are kept, stale until searched or imported
+    again (stale_sources). Refused while a search, a citation search, a screening pass
+    or data charting runs: it would mix two versions."""
+    if job := _running_job(review):
+        raise ReviewBusyError(f"Wait for the running {job} to finish before editing")
+    reason = " ".join(reason.split())  # one line, as reported in tables
+    if not reason:
+        raise ProtocolChangeError("Give the reason for changing the protocol")
+    if protocol == review.protocol:
+        raise ProtocolChangeError("The protocol is unchanged: nothing to amend")
+    review.protocol_amendments.append(ProtocolAmendment(now(), reason, review.protocol))
     review.protocol = protocol
-    review.searches = {}
+
+
+def protocol_of(review: Review, version: int) -> Protocol:
+    """The protocol of a version of the review, 1 first."""
+    if not 1 <= version <= review.protocol_version:
+        raise ValueError(f"No protocol version {version}: the review has {review.protocol_version}")
+    if version == review.protocol_version:
+        return review.protocol
+    return review.protocol_amendments[version - 1].replaced
+
+
+class StaleSources(NamedTuple):
+    """Searches (by source name) and imported files (by file name) of an earlier
+    protocol version: search or import them again."""
+
+    searches: tuple[str, ...]
+    imports: tuple[str, ...]
+
+
+def search_is_stale(review: Review, search: SourceSearch) -> bool:
+    """Whether a search ran a protocol that differs from the current one in what it
+    uses: an author search uses only the limits."""
+    if search.protocol_version == review.protocol_version:
+        return False
+    if search.limits_only:
+        return protocol_of(review, search.protocol_version).limits != review.protocol.limits
+    return True
+
+
+def stale_sources(review: Review) -> StaleSources:
+    current = review.protocol_version
+    return StaleSources(
+        tuple(n for n, s in review.searches.items() if search_is_stale(review, s)),
+        tuple(f.filename for f in review.imports if f.protocol_version < current),
+    )
 
 
 def _unique_ids(records: list[Record], review: Review, text: str) -> list[Record]:
@@ -498,7 +579,9 @@ def import_export(
     if not source:
         raise ImportFormatError("Name the database the export comes from")
     records = _unique_ids(parse_export(text, source), review, text)
-    imported = ImportedFile(filename, source, detect_format(text), len(records), now())
+    imported = ImportedFile(
+        filename, source, detect_format(text), len(records), now(), review.protocol_version
+    )
     review.imports.append(imported)
     review.imported_records += records
     return imported
@@ -522,7 +605,7 @@ def start_search(
     rerun alone."""
     if review.searching:
         return
-    searches = {name: SourceSearch() for name in searchers}
+    searches = {name: SourceSearch(protocol_version=review.protocol_version) for name in searchers}
     review.searches = {**review.searches, **searches}
     protocol = review.protocol
 
@@ -547,7 +630,13 @@ def add_author_search(review: Review, result: SourceResult, now: Clock = utc_now
     replaces the earlier one."""
     review.searches = {
         **review.searches,
-        result.source: SourceSearch(SearchStatus.DONE, result, finished_at=now()),
+        result.source: SourceSearch(
+            SearchStatus.DONE,
+            result,
+            finished_at=now(),
+            protocol_version=review.protocol_version,
+            limits_only=True,
+        ),
     }
 
 
