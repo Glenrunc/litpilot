@@ -265,17 +265,22 @@ def _merge(members: list[Record]) -> Record:
 
 
 NOTICE_RULE = (
-    "a correction notice (erratum, correction, retraction, expression of concern), or a "
-    "data or code deposit on a repository DOI, is attached to the one article that shares "
-    "an author name with it and whose DOI its abstract cites, or else whose normalised "
-    f"title it cites after its prefix (at least {MIN_TITLE_LENGTH} characters)"
+    "a correction notice (erratum, correction, retraction, expression of concern) is "
+    "attached to the one article whose DOI its abstract cites; a notice citing no such DOI, "
+    "or a data or code deposit on a repository DOI, to the one article that shares an "
+    "author name with it and whose DOI it cites, or else whose normalised title it cites "
+    f"after its prefix (at least {MIN_TITLE_LENGTH} characters)"
 )
+
+
+def _is_deposit(record: Record) -> bool:
+    return record.doi is not None and record.doi.startswith(DEPOSIT_DOI_PREFIXES)
 
 
 def _cited_title(record: Record) -> str | None:
     """The folded title a notice or deposit cites, or None if the record is neither."""
     cited = _correction_cites(record.title)
-    if cited is None and record.doi and record.doi.startswith(DEPOSIT_DOI_PREFIXES):
+    if cited is None and _is_deposit(record):
         cited = _after_prefix(fold(record.title), _DEPOSIT_PREFIXES)
     if cited is None:
         return None
@@ -309,9 +314,12 @@ def _attach_notices(merged: tuple[MergedRecord, ...]) -> tuple[MergedRecord, ...
             continue
         notice = merged[i].record
         matches = {by_doi[d] for d in _cited_dois(notice) if d in by_doi}
+        # A cited DOI identifies the article; a deposit's abstract may cite other works
+        by_cited_doi = bool(matches) and not _is_deposit(notice)
         if not matches and len(title) >= MIN_TITLE_LENGTH:
             matches = set(by_title.get(title, []))
-        matches = {j for j in matches if _share_author(notice, merged[j])}
+        if not by_cited_doi:
+            matches = {j for j in matches if _share_author(notice, merged[j])}
         if len(matches) == 1:
             target = matches.pop()
             attached[target].append(merged[i].members)

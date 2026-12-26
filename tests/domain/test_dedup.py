@@ -771,3 +771,19 @@ def test_different_first_authors_are_not_merged(first: str, second: str) -> None
     # Adversarial review: these pairs were merged; master keeps them apart.
     records = [_rec("1", authors=(first,)), _rec("2", authors=(second,))]
     assert _groups(records) == [("db:1",), ("db:2",)]
+
+
+def test_real_retraction_signed_by_its_journal_is_attached_by_doi() -> None:
+    # Real case (Hindawi, 2023): the notice's only "author" is the journal.
+    title = "Effect of Early Low-Calorie Enteral Nutrition Support in Critically Ill Patients"
+    notice = _rec(
+        "36825036",
+        f"Retracted: {title}",
+        "pubmed",
+        authors=("International, BioMed Research",),
+        abstract="[This retracts the article DOI: 10.1155/2022/7478373.].",
+    )
+    article = _rec("35832844", title, "pubmed", doi="10.1155/2022/7478373", authors=("Li, Wei",))
+    assert [(m.members, m.notices) for m in _attached([article, notice]).records] == [
+        (("pubmed:35832844",), (("pubmed:36825036",),))
+    ]
