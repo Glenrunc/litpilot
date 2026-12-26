@@ -16,7 +16,13 @@ from litpilot.services.full_text import (
     full_text_counts,
     retrieve_full_texts,
 )
-from litpilot.services.review import FullTextInfo, Review, SearchStatus, SourceSearch
+from litpilot.services.review import (
+    FullTextInfo,
+    Review,
+    SearchStatus,
+    SourceSearch,
+    TextKind,
+)
 from litpilot.services.screening import Reviewer, ScreeningError, Stage, record_decisions
 
 PROTOCOL = Protocol(
@@ -34,6 +40,7 @@ class Found:
     sha256: str
     pages: int
     text: str
+    kind: TextKind = TextKind.ARTICLE
 
 
 class FakeFinder:
@@ -318,3 +325,14 @@ def test_a_review_that_cannot_be_saved_stops_the_run() -> None:
     with pytest.raises(OSError, match=r"^disk full$"):
         retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, failing_save)
     assert finder.asked == ["1"]  # stopped after the first record
+
+
+def test_a_registry_text_is_kept_as_a_registry_text() -> None:
+    review = _review(("db:1",))
+
+    class RegistryFinder:
+        def fetch(self, record: Record) -> Found:
+            return Found("https://ct.test/NCT1", "ab" * 32, 0, "Registry record", TextKind.REGISTRY)
+
+    retrieve_full_texts(review, RegistryFinder(), MemoryStore(), lambda: NOON, lambda _: None)
+    assert review.full_texts["db:1"].kind is TextKind.REGISTRY

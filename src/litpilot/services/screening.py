@@ -17,6 +17,7 @@ counts only if it applied the latest version that put its record in question (th
 audit's included); the decisions it replaces are kept in the review's screening history.
 """
 
+import dataclasses
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from litpilot.domain.screening import (
     final_verdicts,
 )
 from litpilot.services.review import (
+    Basis,
     Clock,
     CriteriaVersion,
     Review,
@@ -237,12 +239,33 @@ def record_decisions(
 ) -> None:
     """Store the reviewer's decisions; all are checked before any is stored. The human's
     go to the latest audit round (record_audit for an earlier one)."""
+    _store(review, stage, reviewer, _prepared(review, stage, reviewer, entries), now)
+
+
+def record_abstract_decisions(
+    review: Review, reviewer: Reviewer, entries: Sequence[Entry], now: Clock
+) -> None:
+    """Store full-text decisions made on the abstract of records whose full text was not
+    obtained, as record_decisions does, marked Basis.ABSTRACT (a resolver's decision on
+    every version of the work it settles)."""
+    stage = Stage.FULL_TEXT
+    prepared = _prepared(review, stage, reviewer, entries)
+    _store(review, stage, reviewer, prepared, now)
+    decisions = review.screening[stage][reviewer]
+    for key, _, _ in prepared:
+        decisions[key] = dataclasses.replace(decisions[key], basis=Basis.ABSTRACT)
+
+
+def _prepared(
+    review: Review, stage: Stage, reviewer: Reviewer, entries: Sequence[Entry]
+) -> list[Entry]:
+    """The entries checked, and a resolver's spread over the versions of a work."""
     pool = _pool(review, stage)
     allowed = _allowed(review, stage, reviewer, pool)
     checked = _checked(stage, pool, entries, allowed)
     if reviewer == Reviewer.RESOLVER:
         checked = _for_every_version(review, stage, pool, checked)
-    _store(review, stage, reviewer, checked, now)
+    return checked
 
 
 def _for_every_version(
@@ -603,17 +626,23 @@ def _category(reason: str) -> str:
     return reason.split(":", 1)[0].strip()
 
 
-def exclusion_reasons(review: Review, stage: Stage) -> list[tuple[str, int]]:
+def exclusion_reasons(
+    review: Review, stage: Stage, leave_out: frozenset[str] = frozenset()
+) -> list[tuple[str, int]]:
     """Reasons of the final exclusions, grouped by category (the text before ':'), most
     frequent first. The reason is the first pass's when both passes agree, the
-    resolver's when it settled a disagreement."""
+    resolver's when it settled a disagreement. Records whose key is in leave_out are not
+    counted (e.g. those judged on the abstract only)."""
     pool = _pool(review, stage)
     final = _final(review, stage, pool)
     outside = review.outside_screening.get(stage)
     if outside is not None:
         excluded = sum(1 for v in final.values() if v == Verdict.EXCLUDE)
         return [(f"Reason not recorded (screened in {outside.tool})", excluded)] if excluded else []
-    return _reasons(review, stage, [m for m in pool if final.get(_key(m)) == Verdict.EXCLUDE])
+    excluded = [
+        m for m in pool if final.get(_key(m)) == Verdict.EXCLUDE and _key(m) not in leave_out
+    ]
+    return _reasons(review, stage, excluded)
 
 
 def _reasons(
@@ -691,6 +720,67 @@ def merged_away(review: Review) -> list[MergedAway]:
             )
         )
     return found
+
+
+# ------------------------------------------------------- decisions on the abstract
+
+
+def _deciding(review: Review, merged: MergedRecord) -> list[ScreeningDecision]:
+    """The full-text decisions a record's verdict rests on: the resolver's when it
+    decided (it settles the record, or every version of its work), else both passes'."""
+    stage = Stage.FULL_TEXT
+    resolver = _decision(review, stage, Reviewer.RESOLVER, merged)
+    if resolver is not None:
+        return [resolver]
+    passes = (_decision(review, stage, r, merged) for r in (Reviewer.FIRST, Reviewer.SECOND))
+    return [d for d in passes if d is not None]
+
+
+def on_abstract(review: Review) -> frozenset[str]:
+    """Keys of the full-text records whose verdict rests on a decision made on the
+    abstract only: their full text was not obtained, so it is not a full-text verdict."""
+    return frozenset(
+        _key(m)
+        for m in _pool(review, Stage.FULL_TEXT)
+        if any(d.basis == Basis.ABSTRACT for d in _deciding(review, m))
+    )
+
+
+def full_text_decided(review: Review, members: Sequence[str]) -> bool:
+    """Whether a pass or the resolver decided on these source keys from a full text (the
+    human audit only checks a verdict: it does not make one)."""
+    return any(
+        decisions[key].basis == Basis.FULL_TEXT
+        for reviewer, decisions in review.screening.get(Stage.FULL_TEXT, {}).items()
+        if reviewer != Reviewer.HUMAN
+        for key in members
+        if key in decisions
+    )
+
+
+def replace_abstract_decisions(review: Review, members: Sequence[str]) -> None:
+    """Move the full-text decisions made on the abstract of these source keys to the
+    screening history, now that their full text is there: the record is judged again on
+    it. A human audit decision on such a key checked a verdict made on the abstract: it
+    goes to the history too."""
+    by_reviewer = review.screening.get(Stage.FULL_TEXT, {})
+    moved = {
+        key
+        for reviewer, decisions in by_reviewer.items()
+        if reviewer != Reviewer.HUMAN
+        for key in members
+        if key in decisions and decisions[key].basis == Basis.ABSTRACT
+    }
+    for reviewer, decisions in by_reviewer.items():
+        for key in sorted(moved):
+            decision = decisions.get(key)
+            if decision is None or (
+                reviewer != Reviewer.HUMAN and decision.basis != Basis.ABSTRACT
+            ):
+                continue
+            history = review.screening_history.setdefault(Stage.FULL_TEXT, {})
+            history.setdefault(reviewer, {}).setdefault(key, []).append(decision)
+            del decisions[key]
 
 
 def inconsistent_works(review: Review, stage: Stage) -> tuple[tuple[str, ...], ...]:

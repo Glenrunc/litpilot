@@ -15,6 +15,7 @@ from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
+    Basis,
     CitationSearch,
     CriteriaVersion,
     EarlierRun,
@@ -30,6 +31,7 @@ from litpilot.services.review import (
     SearchStatus,
     SourceSearch,
     StoppingRule,
+    TextKind,
 )
 
 PROTOCOL = Protocol(
@@ -628,3 +630,57 @@ def test_the_stopping_rule_is_saved_and_older_reviews_load_the_default(tmp_path:
     old = files.load("r1")
     assert old is not None
     assert old.stopping_rule == StoppingRule(last_below=1, max_rounds=None)
+
+
+def test_abstract_decisions_registry_texts_and_abstract_counts_are_saved(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    on_abstract = ScreeningDecision(Verdict.INCLUDE, "Fits", DAY, 1, Basis.ABSTRACT)
+    review.screening = {"full_text": {"first": {"db:1": on_abstract}}}
+    review.screening_history = {"full_text": {"second": {"db:2": [on_abstract]}}}
+    review.full_texts = {
+        "clinicaltrials:NCT1": FullTextInfo(True, DAY, "u", "h", 0, 900, kind=TextKind.REGISTRY)
+    }
+    review.screening_runs = {
+        "full_text": {"first": ScreeningRun("claude -p", "screening-v1", "ab", DAY, on_abstract=3)}
+    }
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["screening"]["full_text"]["first"]["db:1"]["basis"] == "abstract"
+    assert data["full_texts"]["clinicaltrials:NCT1"]["kind"] == "registry"
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.screening == review.screening
+    assert loaded.screening["full_text"]["first"]["db:1"].basis is Basis.ABSTRACT
+    assert loaded.screening_history == review.screening_history
+    assert loaded.full_texts["clinicaltrials:NCT1"].kind is TextKind.REGISTRY
+    assert loaded.screening_runs["full_text"]["first"].on_abstract == 3
+
+
+def test_reviews_saved_before_abstract_decisions_load_as_full_text_and_articles(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.screening = {
+        "full_text": {"first": {"db:1": ScreeningDecision(Verdict.EXCLUDE, "No", DAY)}}
+    }
+    review.full_texts = {"db:1": FullTextInfo(True, DAY, "u", "h", 3, 40)}
+    review.screening_runs = {
+        "full_text": {"first": ScreeningRun("claude -p", "screening-v1", "ab", DAY)}
+    }
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["screening"]["full_text"]["first"]["db:1"]["basis"]
+    del data["full_texts"]["db:1"]["kind"]
+    del data["screening_runs"]["full_text"]["first"]["on_abstract"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = files.load("r1")
+    assert old is not None
+    assert old.screening["full_text"]["first"]["db:1"].basis is Basis.FULL_TEXT
+    assert old.full_texts["db:1"].kind is TextKind.ARTICLE
+    assert old.screening_runs["full_text"]["first"].on_abstract == 0

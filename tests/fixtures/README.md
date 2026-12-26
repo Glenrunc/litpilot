@@ -8,6 +8,7 @@
 | `embase_2records.ris` | Hand-written in Embase RIS style (T1/A1/Y1/N2/JF tags). Not a real export. |
 | `scopus_3records.csv` | Hand-written in Scopus CSV style. Not a real export; EIDs are made up. |
 | `api/clinicaltrials_page1.json`, `api/clinicaltrials_page2.json` | Real ClinicalTrials.gov API v2 pages (2 studies each). The opaque `nextPageToken` values were replaced by `token-page-2` and `token-page-3`, because the secret scanner flags them as API keys. |
+| `api/clinicaltrials_study_NCT00886483.json` | Real ClinicalTrials.gov API v2 record of one study with posted results (`GET /api/v2/studies/NCT00886483`, 26 December 2026), the format `registry_text` reads. The results point of contact's email and phone were replaced by `contact@example.org` and `000-000-0000`. |
 | `crossref_acm_1record.bib` | Real BibTeX from doi.org content negotiation (Crossref) for the ACM paper 10.1145/3442188.3445922. |
 | `datacite_arxiv_1record.bib` | Real BibTeX from doi.org content negotiation (DataCite) for arXiv 2307.06464. |
 | `acm_dblp_3records.bib` | Hand-written in ACM Digital Library and dblp BibTeX styles, with LaTeX accents, an `@string` macro, a comment and a preamble. Not real exports; the DOI 10.1145/0000001.0000002 is made up. |

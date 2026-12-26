@@ -5,12 +5,15 @@ import pytest
 
 from litpilot.domain.screening import Verdict
 from litpilot.domain.screening_prompt import (
+    ABSTRACT_ONLY,
     MAX_TEXT_CHARS,
     PROMPT_VERSION,
     SYSTEM_PROMPT,
     PriorDecision,
+    QuoteNotFoundError,
     RecordText,
     ReplyError,
+    build_abstract_prompt,
     build_full_text_prompt,
     build_prompt,
     full_text_schema,
@@ -339,3 +342,77 @@ def test_full_text_prompt_asked_again_names_the_quotes_not_found() -> None:
         "Copy the passage exactly as it is written in the full text above.\n"
     )
     assert "earlier quote" not in build_full_text_prompt(CRITERIA, ONE, TEXT)
+
+
+# ------------------------------------------------------------- abstract only
+
+TRIAL = RecordText(
+    "pubmed:1",
+    "Neurofeedback for adult ADHD",
+    "We randomised 118 adults with ADHD to EEG neurofeedback, sham or group therapy.",
+    2017,
+    "Lancet Psychiatry",
+    (),
+)
+
+
+def test_abstract_prompt_shows_the_abstract_and_says_the_full_text_is_missing() -> None:
+    prompt = build_abstract_prompt(CRITERIA, TRIAL)
+    assert prompt.startswith(
+        "Stage: full text screening, on the abstract only (full text not obtained).\n\n"
+        f"Eligibility criteria:\n{CRITERIA}\n\nRecord:\n\nrecord_id: pubmed:1\n"
+    )
+    assert "abstract: We randomised 118 adults with ADHD" in prompt
+    assert "Include it only when the abstract shows that it meets every criterion" in prompt
+    assert ABSTRACT_ONLY in prompt
+    assert prompt.endswith(
+        "Quote, word for word, the passage of the abstract your decision rests on.\n"
+    )
+    assert "Full text (extracted from the PDF)" not in prompt
+
+
+def test_abstract_prompt_names_rejected_quotes_and_settles_disagreements() -> None:
+    priors = [
+        PriorDecision("first", Verdict.INCLUDE, "Fits"),
+        PriorDecision("second", Verdict.EXCLUDE, "No"),
+    ]
+    prompt = build_abstract_prompt(CRITERIA, TRIAL, priors, ["an invented sentence"])
+    assert "first reviewer: include (Fits)\nsecond reviewer: exclude (No)\n" in prompt
+    assert (
+        "your decision rests on.\nThe two reviewers disagreed on this record: settle it.\n"
+        "Your earlier quote"
+    ) in prompt
+    assert prompt.endswith(
+        'Your earlier quote was not found word for word in the abstract: "an invented '
+        'sentence".\nCopy the passage exactly as it is written in the abstract above.\n'
+    )
+
+
+def test_a_quote_on_the_abstract_is_checked_against_the_abstract() -> None:
+    abstract = TRIAL.abstract or ""
+    reply = {
+        "decisions": [
+            {
+                "record_id": "pubmed:1",
+                "decision": "include",
+                "reason": "Fits: adults",
+                "quote": "118 adults with ADHD to EEG neurofeedback",
+            }
+        ]
+    }
+    assert parse_full_text_reply(reply, "pubmed:1", abstract, "abstract") == (
+        [
+            (
+                "pubmed:1",
+                Verdict.INCLUDE,
+                'Fits: adults | quote: "118 adults with ADHD to EEG neurofeedback"',
+            )
+        ],
+        [],
+    )
+    reply["decisions"][0]["quote"] = "children aged 6 to 12 with ADHD"
+    with pytest.raises(QuoteNotFoundError) as error:
+        parse_full_text_reply(reply, "pubmed:1", abstract, "abstract")
+    assert str(error.value) == (
+        'Quote for pubmed:1 not found in its abstract: "children aged 6 to 12 with ADHD"'
+    )

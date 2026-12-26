@@ -72,6 +72,8 @@ class FoundText(Port):
     @property
     def url(self) -> str: ...
     @property
+    def kind(self) -> "TextKind": ...  # an article, or a trial registry record
+    @property
     def sha256(self) -> str: ...
     @property
     def pages(self) -> int: ...
@@ -156,12 +158,21 @@ class ImportedFile:
     imported_at: datetime
 
 
+class Basis(StrEnum):
+    """What a full-text decision was made on: the full text, or only the title and
+    abstract of a record whose full text could not be obtained."""
+
+    FULL_TEXT = "full_text"
+    ABSTRACT = "abstract"
+
+
 @dataclass(frozen=True)
 class ScreeningDecision:
     verdict: Verdict
     reason: str
     decided_at: datetime
     criteria_version: int = 1  # the version of the stage's criteria it applied
+    basis: Basis = Basis.FULL_TEXT  # ABSTRACT only at full text, without a full text
 
 
 @dataclass(frozen=True)
@@ -188,6 +199,11 @@ class EarlierRun:
     run: "ScreeningRun"
 
 
+class TextKind(StrEnum):
+    ARTICLE = "article"  # a report of the study: PDF or Europe PMC full text
+    REGISTRY = "registry"  # a trial registry record (ClinicalTrials.gov), not an article
+
+
 @dataclass(frozen=True)
 class FullTextInfo:
     """Outcome of looking for a record's full text; the text itself is stored apart."""
@@ -199,6 +215,7 @@ class FullTextInfo:
     pages: int = 0
     chars: int = 0
     reason: str | None = None  # why it was not retrieved
+    kind: TextKind = TextKind.ARTICLE  # what the retrieved text is
 
 
 @dataclass(frozen=True)
@@ -246,6 +263,7 @@ class ScreeningRun:
     decided: int = 0
     omitted: int = 0  # records the model left out of a reply and was asked again
     requoted: int = 0  # full-text decisions asked again: their quote was not in the text
+    on_abstract: int = 0  # full-text decisions made on the abstract (full text not obtained)
     # What the calls would cost at API prices, as the CLI reports it; with a Claude
     # subscription nothing is billed, the calls count against the plan's usage limits.
     api_equivalent_usd: float = 0.0

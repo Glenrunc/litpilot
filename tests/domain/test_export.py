@@ -4,7 +4,14 @@ import io
 import pytest
 
 from litpilot.domain.dedup import MergedRecord, deduplicate
-from litpilot.domain.export import CSV_COLUMNS, screening_id, to_csv, to_ris
+from litpilot.domain.export import (
+    CSV_COLUMNS,
+    MissingText,
+    missing_csv,
+    screening_id,
+    to_csv,
+    to_ris,
+)
 from litpilot.domain.importers import parse_ris
 from litpilot.domain.record import Record
 
@@ -172,3 +179,62 @@ def test_csv_with_rounds_ends_with_a_round_column() -> None:
 def test_csv_rounds_must_match_the_records() -> None:
     with pytest.raises(ValueError, match=r"^Give one round per record$"):
         to_csv([FULL, BARE], rounds=[1])
+
+
+def test_bases_add_a_last_basis_column() -> None:
+    rows = list(csv.reader(io.StringIO(to_csv([FULL, BARE], bases=["full_text", "abstract"]))))
+    assert rows[0] == [*CSV_COLUMNS, "basis"]
+    assert [row[-1] for row in rows[1:]] == ["full_text", "abstract"]
+    both = list(csv.reader(io.StringIO(to_csv([BARE], rounds=[2], bases=["abstract"]))))
+    assert both[0][-2:] == ["round", "basis"]
+    assert both[1][-2:] == ["2", "abstract"]
+
+
+def test_bases_must_match_the_records() -> None:
+    with pytest.raises(ValueError, match=r"^Give one basis per record$"):
+        to_csv([FULL, BARE], bases=["full_text"])
+
+
+def test_missing_full_texts_csv_lists_what_is_needed_to_request_each_text() -> None:
+    missing = [
+        MissingText(
+            record_id="pubmed:31978945",
+            title="A randomized trial, with a comma",
+            first_author="Zhu, Na",
+            year=2020,
+            journal="Lancet Psychiatry",
+            doi="10.1016/s2215-0366(17)30291-2",
+            pmid="31978945",
+            reason="no open-access PDF found;\n Europe PMC: not in Europe PMC",
+            has_abstract=True,
+            abstract_verdict="include",
+        ),
+        MissingText(
+            record_id="semanticscholar:abc",
+            title="No identifiers",
+            first_author=None,
+            year=None,
+            journal=None,
+            doi=None,
+            pmid=None,
+            reason="no DOI or OpenAlex id: cannot look for a full text",
+            has_abstract=False,
+            abstract_verdict=None,
+        ),
+    ]
+    assert missing_csv(missing) == (
+        "record_id,title,first_author,year,journal,doi,doi_url,pmid,reason,has_abstract,"
+        "abstract_verdict\n"
+        'pubmed:31978945,"A randomized trial, with a comma","Zhu, Na",2020,Lancet Psychiatry,'
+        "10.1016/s2215-0366(17)30291-2,https://doi.org/10.1016/s2215-0366(17)30291-2,31978945,"
+        "no open-access PDF found; Europe PMC: not in Europe PMC,yes,include\n"
+        "semanticscholar:abc,No identifiers,,,,,,,"
+        "no DOI or OpenAlex id: cannot look for a full text,no,\n"
+    )
+
+
+def test_missing_full_texts_csv_without_records_has_its_header_only() -> None:
+    assert missing_csv([]) == (
+        "record_id,title,first_author,year,journal,doi,doi_url,pmid,reason,has_abstract,"
+        "abstract_verdict\n"
+    )

@@ -838,3 +838,83 @@ def test_an_amendment_that_excluded_nothing_lists_no_reasons() -> None:
     kept = dataclasses.replace(amendment, excluded=0, reasons=())
     text = to_markdown(_report(screening=dataclasses.replace(AMENDED, amendments=(kept,))))
     assert "Excluded after the criteria amendment (version 2): 0. " in text
+
+
+# --------------------------------------------------- reports judged on the abstract
+
+ON_ABSTRACT = dataclasses.replace(
+    SCREENED,
+    sought=80,
+    not_retrieved=30,
+    assessed_on_abstract=12,
+    included_on_abstract=4,
+    included=24,
+)
+
+
+def test_reports_judged_on_the_abstract_are_not_counted_as_assessed_on_full_text() -> None:
+    assert ON_ABSTRACT.included_reports == 24
+    assert ON_ABSTRACT.excluded_reports == 30  # 50 assessed on full text, 20 included of them
+
+
+def test_markdown_gives_the_reports_assessed_on_the_abstract_apart() -> None:
+    text = to_markdown(_report(screening=ON_ABSTRACT))
+    assert (
+        "Full text: 80 reports sought, 30 not retrieved, 12 reports assessed on the abstract "
+        "only, full text not obtained (4 included, 8 excluded), 50 reports assessed, 30 "
+        "excluded (Wrong population: 18; No anonymization: 12); agreement 47/50 (94%), "
+        "Cohen's kappa 0.80. Studies included: 24, 4 of them on the abstract only (full text "
+        "not obtained)."
+    ) in text
+
+
+def test_markdown_without_abstract_decisions_says_nothing_about_them() -> None:
+    text = to_markdown(
+        _report(screening=dataclasses.replace(SCREENED, sought=80, not_retrieved=30))
+    )
+    assert "80 reports sought, 30 not retrieved, 50 reports assessed, 30 excluded" in text
+    assert "abstract only" not in text
+
+
+def test_flow_diagram_gives_the_reports_assessed_on_the_abstract_apart() -> None:
+    texts = [t for _, t in _texts(flow_svg(_report(screening=ON_ABSTRACT)))]
+    for expected in (
+        "Reports not retrieved (n = 30)",
+        "assessed on abstract only (n = 12)",
+        "Reports assessed for eligibility (n = 50)",
+        "Reports excluded (n = 30)",
+        "Studies included in review (n = 24)",
+        "on abstract only (n = 4)",
+    ):
+        assert expected in texts
+    plain = [t for _, t in _texts(flow_svg(_report(screening=SCREENED)))]
+    assert not [t for t in plain if "abstract only" in t]
+
+
+def test_flow_diagram_boxes_with_abstract_lines_never_overlap() -> None:
+    boxes = _rects(flow_svg(_report(screening=ON_ABSTRACT)))
+    for i, (x1, y1, w1, h1) in enumerate(boxes):
+        for x2, y2, w2, h2 in boxes[i + 1 :]:
+            apart = x1 + w1 <= x2 or x2 + w2 <= x1 or y1 + h1 <= y2 or y2 + h2 <= y1
+            assert apart, ((x1, y1, w1, h1), (x2, y2, w2, h2))
+
+
+def test_a_pass_that_judged_on_abstracts_says_how_many() -> None:
+    passes = (
+        PassMethod(
+            "full text",
+            "first",
+            "claude -p",
+            "m",
+            "screening-v1",
+            "0123456789abcdef",
+            date(2026, 12, 2),
+            "done",
+            on_abstract=7,
+        ),
+    )
+    text = to_markdown(_report(screening=dataclasses.replace(SCREENED, passes=passes)))
+    assert (
+        "full text, first pass: claude -p, model m, prompt screening-v1, 7 decisions made on "
+        "the abstract only (full text not obtained then), finished 2026-12-02"
+    ) in text

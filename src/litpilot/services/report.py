@@ -21,6 +21,7 @@ from litpilot.domain.prisma import (
     SourceEntry,
 )
 from litpilot.domain.query import DATABASE_LABELS, Database, build_search
+from litpilot.domain.screening import Verdict
 from litpilot.services.citations import (
     citation_rounds,
     convergence,
@@ -34,7 +35,9 @@ from litpilot.services.screening import (
     Stage,
     amendments,
     exclusion_reasons,
+    final_verdicts_at,
     included,
+    on_abstract,
     screening_status,
 )
 
@@ -184,12 +187,17 @@ def _screening(review: Review) -> ScreeningCounts | None:
         return None
     full_text = screening_status(review, Stage.FULL_TEXT)
     counts = full_text_counts(review)
+    abstract = on_abstract(review)
+    final = final_verdicts_at(review, Stage.FULL_TEXT) if abstract else {}
+    on_abstract_verdicts = [v for key, v in final.items() if key in abstract]
     return ScreeningCounts(
         screened=title_abstract.included + title_abstract.excluded,
         excluded=title_abstract.excluded,
         awaiting=title_abstract.undecided,
-        assessed=full_text.included + full_text.excluded,
-        excluded_full_text=tuple(exclusion_reasons(review, Stage.FULL_TEXT)),
+        assessed=full_text.included + full_text.excluded - len(on_abstract_verdicts),
+        assessed_on_abstract=len(on_abstract_verdicts),
+        included_on_abstract=on_abstract_verdicts.count(Verdict.INCLUDE),
+        excluded_full_text=tuple(exclusion_reasons(review, Stage.FULL_TEXT, abstract)),
         included=full_text.works.included,
         versions=_included_versions(review, full_text.works.linked),
         agreement_title_abstract=title_abstract.agreement,
@@ -247,6 +255,7 @@ def _pass(stage: str, reviewer: str, run: ScreeningRun) -> PassMethod:
         finished_on=run.finished_at.date() if run.finished_at else None,
         status=run.status.value,
         criteria_version=run.criteria_version,
+        on_abstract=run.on_abstract,
     )
 
 

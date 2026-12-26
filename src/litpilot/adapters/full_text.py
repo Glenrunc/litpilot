@@ -11,7 +11,8 @@ or a PMID is looked up in Europe PMC, whose open-access subset gives the article
 XML (title, abstract and body are kept). It comes second, after the PDF links, so a record
 that has a PDF costs no extra request; most records of a non-biomedical review are not in
 Europe PMC at all. Unpaywall is not used: it requires an email
-address with every request.
+address with every request. A ClinicalTrials.gov record has no article: its whole registry
+record (API v2) is its text, marked as a registry text.
 
 Two HTTP clients are used on purpose: the OpenAlex key goes in a header of the OpenAlex
 client only, so it never reaches a publisher's server.
@@ -19,6 +20,7 @@ client only, so it never reaches a publisher's server.
 
 import hashlib
 import io
+import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -31,10 +33,12 @@ from defusedxml.ElementTree import ParseError, fromstring
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from litpilot.adapters.clinicaltrials import STUDY_URL, registry_text
 from litpilot.adapters.http import USER_AGENT, Throttle, get
 from litpilot.domain.json_values import at, items, objects, string
 from litpilot.domain.record import Record, normalise_doi
 from litpilot.domain.sources import SourceError
+from litpilot.services.review import TextKind
 
 WORKS = "https://api.openalex.org/works/{work}"  # "doi:<DOI>" or an OpenAlex id "W123"
 # Sources whose source_id is an OpenAlex work id: searches and citation chasing.
@@ -56,9 +60,10 @@ class FullTextError(RuntimeError):
 @dataclass(frozen=True)
 class FullText:
     url: str
-    sha256: str  # of the file downloaded: the PDF, or Europe PMC's XML
-    pages: int  # 0 for Europe PMC's XML, which has no pages
+    sha256: str  # of the file downloaded: the PDF, Europe PMC's XML or the registry's JSON
+    pages: int  # 0 for Europe PMC's XML and registry records, which have no pages
     text: str
+    kind: TextKind = TextKind.ARTICLE  # REGISTRY for a trial registry record
 
 
 def encodable(text: str) -> str:
@@ -244,7 +249,10 @@ class FullTextFetcher:
 
     def fetch(self, record: Record) -> FullText:
         """An open-access PDF through OpenAlex (or arXiv) first; if none can be read,
-        Europe PMC's full text (JATS XML) of a record with a DOI or a PMID."""
+        Europe PMC's full text (JATS XML) of a record with a DOI or a PMID. A
+        ClinicalTrials.gov record gets its registry record instead."""
+        if record.source == "clinicaltrials":
+            return self._registry(record)
         try:
             return self._open_access_pdf(record)
         except FullTextError as exc:
@@ -254,6 +262,16 @@ class FullTextFetcher:
                 return self._europe_pmc(record, self.europepmc)
             except FullTextError as epmc:
                 raise FullTextError(f"{exc}; Europe PMC: {epmc}") from epmc
+
+    def _registry(self, record: Record) -> FullText:
+        """The study's whole ClinicalTrials.gov record, as text (no key is ever sent)."""
+        url = STUDY_URL.format(nct_id=record.source_id)
+        try:
+            data = get(self.web, url, {}, self.throttle, "ClinicalTrials.gov").content
+            text = registry_text(json.loads(data))
+        except (SourceError, ValueError) as exc:  # ValueError: not JSON
+            raise FullTextError(str(exc)) from exc
+        return FullText(url, hashlib.sha256(data).hexdigest(), 0, text, TextKind.REGISTRY)
 
     def _europe_pmc(self, record: Record, client: httpx.Client) -> FullText:
         query = f'DOI:"{record.doi}"' if record.doi else f"EXT_ID:{record.pmid} AND SRC:MED"
