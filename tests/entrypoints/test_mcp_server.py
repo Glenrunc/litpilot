@@ -2502,6 +2502,7 @@ async def test_author_search_adds_a_source_whose_records_are_deduplicated(
         "authors": ["0000-0002-1825-0097 = A1 (Jane Smallwood, 2 works)"],
         "identified": {"pubmed": 1, "authors": 2},
         "duplicates_removed": 1,
+        "notices_linked": 0,
         "to_screen": 2,
     }
     assert refused == (

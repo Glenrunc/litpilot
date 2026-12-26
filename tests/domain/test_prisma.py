@@ -187,6 +187,26 @@ def test_flow_diagram_with_citation_searching() -> None:
     assert len(list(root.iter(f"{SVG}line"))) == 4
 
 
+def test_linked_notices_are_reported_in_text_and_flow_diagram() -> None:
+    report = _report(duplicates_removed=38, notices_linked=2)
+    text = to_markdown(report)
+    assert (
+        "38 duplicates were removed, 2 correction notices or data deposits were counted "
+        "with their article rather than as records to screen (a correction notice" in text
+    )
+    assert ", leaving 221 records to screen" in text
+    texts = [t for _, t in _texts(flow_svg(report))]
+    assert texts[5:7] == [
+        "Duplicate records removed (n = 38)",
+        "Notices linked to their article (n = 2)",
+    ]
+
+
+def test_no_notice_line_without_linked_notices() -> None:
+    assert "Notices linked" not in flow_svg(_report())
+    assert "correction notices" not in to_markdown(_report())
+
+
 def test_flow_diagram_indents_per_source_lines() -> None:
     xs = {text: x for x, text in _texts(flow_svg(_report()))}
     heading = xs["Records identified from databases (n = 261)"]

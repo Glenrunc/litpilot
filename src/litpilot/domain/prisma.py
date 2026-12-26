@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from xml.sax.saxutils import escape
 
-from litpilot.domain.dedup import VERSION_RULE
+from litpilot.domain.dedup import NOTICE_RULE, VERSION_RULE
 from litpilot.domain.protocol import Limits
 from litpilot.domain.screening import Agreement
 
@@ -143,6 +143,7 @@ class SearchReport:
     generated_on: date
     tool_version: str
     screening: ScreeningCounts | None = None
+    notices_linked: int = 0  # correction notices and deposits counted with their article
 
 
 # ------------------------------------------------------------------------- markdown
@@ -277,8 +278,18 @@ def _dedup_text(report: SearchReport) -> str:
         "with its published version (no volume or page check for the preprint; the "
         "published version is kept). "
         f"{report.duplicates_removed} duplicates were removed, "
+        f"{_notices_text(report)}"
         f"leaving {report.to_screen} records to screen; the merge log is available from the "
         "tool."
+    )
+
+
+def _notices_text(report: SearchReport) -> str:
+    if not report.notices_linked:
+        return ""
+    return (
+        f"{report.notices_linked} correction notices or data deposits were counted with "
+        f"their article rather than as records to screen ({NOTICE_RULE}), "
     )
 
 
@@ -537,7 +548,14 @@ def flow_svg(report: SearchReport) -> str:
     ]
     identification = [
         databases,
-        [f"Duplicate records removed (n = {report.duplicates_removed})"],
+        [
+            f"Duplicate records removed (n = {report.duplicates_removed})",
+            *(
+                [f"Notices linked to their article (n = {report.notices_linked})"]
+                if report.notices_linked
+                else []
+            ),
+        ],
     ]
     if report.screening is None:  # screening counts take over once screening has started
         identification.append([f"Records screened (n = {report.to_screen})"])

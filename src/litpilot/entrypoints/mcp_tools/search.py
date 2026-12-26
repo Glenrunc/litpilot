@@ -110,6 +110,7 @@ class SearchTools:
         return {
             "identified": dict(dedup.identified),
             "duplicates_removed": dedup.duplicates_removed,
+            "notices_linked": dedup.notices_linked,
             "to_screen": len(dedup.records),
         }
 
