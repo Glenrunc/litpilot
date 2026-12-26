@@ -1579,6 +1579,8 @@ class _Found:
 
 
 class _Finder:
+    workers = 1
+
     def fetch(self, record: Record) -> _Found:
         if record.doi == "10.1/a":
             text = "In 40 adults, high-intensity interval training lowered HbA1c by 0.6%."

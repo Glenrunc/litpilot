@@ -10,6 +10,7 @@ screening_pass): those decisions are kept apart, and replaced once the text is a
 """
 
 from collections.abc import Callable, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -48,19 +49,54 @@ def retrieve_full_texts(
     now: Clock,
     save: Callable[[Review], None],
 ) -> None:
-    """Seek the full text of every included record not sought yet, saving after each.
+    """Seek the full text of every included record not sought yet, finder.workers at a
+    time, saving after each.
 
-    A record's failure (finding, reading or storing its text) becomes its outcome, "not
-    retrieved" with the reason, and the next record is sought. A review that cannot be
-    saved stops the run: its error is raised."""
-    for merged in included(review, Stage.TITLE_ABSTRACT):
-        key = merged.members[0]
-        if key in review.full_texts:
-            continue
-        review.full_texts[key] = info = _retrieve(merged, review.id, finder, store, now)
-        if info.retrieved:  # sought again (retry): judged on it, no longer on the abstract
-            replace_abstract_decisions(review, merged.members)
-        save(review)
+    Only the calling thread changes and saves the review; the workers only fetch and
+    store texts. A record is started once another's outcome is saved, so at most
+    finder.workers are being sought. Outcomes are kept in screening order whatever order
+    they finish in. A record's failure (finding, reading or storing its text) becomes its
+    outcome, "not retrieved" with the reason. A review that cannot be saved stops the
+    run: its error is raised, no record is started after it, and the outcomes of those
+    still being sought are dropped, to be sought again by the next run."""
+    to_seek = iter(
+        [m for m in included(review, Stage.TITLE_ABSTRACT) if m.members[0] not in review.full_texts]
+    )
+    order: dict[str, int] = {}
+    running: dict[Future[FullTextInfo], MergedRecord] = {}
+    workers = max(1, finder.workers)
+    pool = ThreadPoolExecutor(max_workers=workers)
+
+    def start_next() -> None:
+        merged = next(to_seek, None)
+        if merged is not None:
+            order[merged.members[0]] = len(order)
+            running[pool.submit(_retrieve, merged, review.id, finder, store, now)] = merged
+
+    try:
+        for _ in range(workers):
+            start_next()
+        while running:
+            finished, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in sorted(finished, key=lambda f: order[running[f].members[0]]):
+                _record(review, running.pop(future), future.result(), order)
+                save(review)
+                start_next()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _record(
+    review: Review, merged: MergedRecord, info: FullTextInfo, order: dict[str, int]
+) -> None:
+    """Keep a record's outcome, after the earlier runs' ones and in this run's order:
+    outcomes of this run that finished first but come later are moved after it."""
+    key = merged.members[0]
+    review.full_texts[key] = info
+    for later in [k for k in review.full_texts if order.get(k, -1) > order[key]]:
+        review.full_texts[later] = review.full_texts.pop(later)
+    if info.retrieved:  # sought again (retry): judged on it, no longer on the abstract
+        replace_abstract_decisions(review, merged.members)
 
 
 def _retrieve(

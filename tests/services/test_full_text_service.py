@@ -1,3 +1,5 @@
+import threading
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -48,6 +50,8 @@ class Found:
 
 class FakeFinder:
     """db:1 has a PDF; any other record raises with a reason. Records every lookup."""
+
+    workers = 1
 
     def __init__(self) -> None:
         self.asked: list[str] = []
@@ -286,6 +290,8 @@ def test_folder_reports_every_unknown_doi_and_matches_after_an_ambiguous_record(
 class AllFound:
     """Every record has a PDF."""
 
+    workers = 1
+
     def fetch(self, record: Record) -> Found:
         return Found(f"https://x.test/{record.source_id}.pdf", "cd" * 32, 1, "Text.")
 
@@ -334,6 +340,8 @@ def test_a_registry_text_is_kept_as_a_registry_text() -> None:
     review = _review(("db:1",))
 
     class RegistryFinder:
+        workers = 1
+
         def fetch(self, record: Record) -> Found:
             return Found("https://ct.test/NCT1", "ab" * 32, 0, "Registry record", TextKind.REGISTRY)
 
@@ -395,3 +403,186 @@ def test_the_output_folder_lists_the_texts_to_obtain_and_status_points_to_them()
         "each failed). Obtain the PDFs (library, the authors) and add them with "
         "add_full_text or add_full_text_folder.\n\n## "
     ) in files["STATUS.md"]
+
+
+# ------------------------------------------------------- several records at a time
+
+WAIT = 5.0  # longest a test thread waits for another: a sequential run fails, not hangs
+
+
+def _all_included(n: int) -> Review:
+    records = tuple(
+        Record("db", str(i), f"Distinct study number {i} about hospital records", doi=f"10.1/{i}")
+        for i in range(1, n + 1)
+    )
+    review = Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={"db": SourceSearch(SearchStatus.DONE, SourceResult("db", "q", n, records))},
+    )
+    verdicts = [(f"db:{i}", IN, "r") for i in range(1, n + 1)]
+    for reviewer in (Reviewer.FIRST, Reviewer.SECOND):
+        record_decisions(review, Stage.TITLE_ABSTRACT, reviewer, verdicts, lambda: NOON)
+    return review
+
+
+class WaitingFinder:
+    """Record `slow` is answered only once record `fast` has been: a run that seeks one
+    record at a time gives up on `slow` after WAIT seconds. Odd records have a PDF."""
+
+    def __init__(self, workers: int, slow: str = "1", fast: str = "2") -> None:
+        self.workers = workers
+        self.slow, self.fast = slow, fast
+        self.fast_done = threading.Event()
+        self.asked: list[str] = []
+        self._lock = threading.Lock()
+
+    def fetch(self, record: Record) -> Found:
+        with self._lock:
+            self.asked.append(record.source_id)
+        if record.source_id == self.slow and not self.fast_done.wait(WAIT):
+            raise RuntimeError("timed out waiting for the other record")
+        try:
+            if int(record.source_id) % 2 == 0:
+                raise RuntimeError(f"no PDF for {record.source_id}")
+            return Found(f"https://x.test/{record.source_id}.pdf", "ab" * 32, 1, "Text.")
+        finally:
+            if record.source_id == self.fast:
+                self.fast_done.set()
+
+
+def test_a_slow_record_does_not_hold_the_others() -> None:
+    review = _all_included(3)
+    finder = WaitingFinder(workers=2)
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, lambda _: None)
+    assert {key: info.reason for key, info in review.full_texts.items()} == {
+        "db:1": None,
+        "db:2": "no PDF for 2",
+        "db:3": None,
+    }
+
+
+def test_outcomes_do_not_depend_on_the_order_records_finish_in() -> None:
+    sequential, parallel = _all_included(4), _all_included(4)
+    sequential.full_texts["db:4"] = FullTextInfo(False, NOON, reason="sought before")
+    parallel.full_texts["db:4"] = FullTextInfo(False, NOON, reason="sought before")
+    retrieve_full_texts(sequential, FakeFinder(), MemoryStore(), lambda: NOON, lambda _: None)
+    finder = WaitingFinder(workers=3, slow="1", fast="3")  # db:3 finishes before db:1
+    saved: list[list[str]] = []
+    retrieve_full_texts(
+        parallel, finder, MemoryStore(), lambda: NOON, lambda r: saved.append(list(r.full_texts))
+    )
+    # The finders differ (db:3 has a PDF in one only); what matters is the order of keys,
+    # which is the order review.json is written in.
+    assert list(sequential.full_texts) == ["db:4", "db:1", "db:2", "db:3"]
+    assert list(parallel.full_texts) == ["db:4", "db:1", "db:2", "db:3"]
+    assert saved[-1] == ["db:4", "db:1", "db:2", "db:3"]
+    assert saved[0] != saved[-1]  # db:1 really finished after another record
+
+
+def test_every_record_gets_exactly_one_outcome_and_one_save() -> None:
+    review = _all_included(30)
+
+    class CountingFinder:
+        workers = 8
+
+        def __init__(self) -> None:
+            self.asked: list[str] = []
+            self._lock = threading.Lock()
+
+        def fetch(self, record: Record) -> Found:
+            with self._lock:
+                self.asked.append(record.source_id)
+            return Found(f"https://x.test/{record.source_id}.pdf", "ab" * 32, 1, "Text.")
+
+    finder, store = CountingFinder(), MemoryStore()
+    saves: list[int] = []
+    retrieve_full_texts(
+        review, finder, store, lambda: NOON, lambda r: saves.append(len(r.full_texts))
+    )
+    expected = [str(i) for i in range(1, 31)]
+    assert sorted(finder.asked, key=int) == expected
+    assert list(review.full_texts) == [f"db:{i}" for i in range(1, 31)]
+    assert saves == list(range(1, 31))  # one save per record, each with one more outcome
+    assert len(store.texts) == 30
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_no_more_records_than_workers_are_sought_at_once(workers: int) -> None:
+    review = _all_included(12)
+
+    class GaugeFinder:
+        def __init__(self) -> None:
+            self.workers = workers
+            self.busy = self.most = 0
+            self._lock = threading.Lock()
+
+        def fetch(self, record: Record) -> Found:
+            with self._lock:
+                self.busy += 1
+                self.most = max(self.most, self.busy)
+            time.sleep(0.05)
+            with self._lock:
+                self.busy -= 1
+            return Found("https://x.test/a.pdf", "ab" * 32, 1, "Text.")
+
+    finder = GaugeFinder()
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, lambda _: None)
+    assert finder.most == workers
+    assert len(review.full_texts) == 12
+
+
+def test_an_interrupted_run_resumes_without_seeking_saved_records_again() -> None:
+    review = _all_included(5)
+    on_disk: list[dict[str, FullTextInfo]] = []
+
+    def save_then_stop(r: Review) -> None:
+        on_disk.append(dict(r.full_texts))
+        if len(on_disk) == 2:
+            raise KeyboardInterrupt  # the server stopped after the second save
+
+    first = WaitingFinder(workers=2, slow="9", fast="9")
+    with pytest.raises(KeyboardInterrupt):
+        retrieve_full_texts(review, first, MemoryStore(), lambda: NOON, save_then_stop)
+    resumed = _all_included(5)
+    resumed.full_texts.update(on_disk[-1])  # what the last save left
+    second = WaitingFinder(workers=2, slow="9", fast="9")
+    retrieve_full_texts(resumed, second, MemoryStore(), lambda: NOON, lambda _: None)
+    saved_ids = sorted(key.removeprefix("db:") for key in on_disk[-1])
+    assert len(saved_ids) == 2
+    assert sorted(second.asked) == sorted(set("12345") - set(saved_ids))
+    assert list(resumed.full_texts)[2:] == [f"db:{i}" for i in "12345" if i not in saved_ids]
+    assert len(resumed.full_texts) == 5
+
+
+def test_a_slow_record_does_not_hold_back_the_start_of_the_next_ones() -> None:
+    # Two workers: db:1 is answered only once db:3 is, which can start only when db:2's
+    # outcome is saved, while db:1 is still being sought.
+    review = _all_included(3)
+    finder = WaitingFinder(workers=2, slow="1", fast="3")
+    retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, lambda _: None)
+    assert review.full_texts["db:1"].retrieved
+
+
+def test_a_failed_save_is_raised_without_waiting_for_records_still_sought() -> None:
+    review = _all_included(2)
+    release, finished = threading.Event(), threading.Event()
+
+    class HangingFinder:
+        workers = 2
+
+        def fetch(self, record: Record) -> Found:
+            if record.source_id == "2":
+                release.wait(WAIT)
+                finished.set()
+            return Found("https://x.test/a.pdf", "ab" * 32, 1, "Text.")
+
+    def failing_save(_: Review) -> None:
+        raise OSError("disk full")
+
+    try:
+        with pytest.raises(OSError, match=r"^disk full$"):
+            retrieve_full_texts(review, HangingFinder(), MemoryStore(), lambda: NOON, failing_save)
+        assert not finished.is_set()  # db:2 is still being sought
+    finally:
+        release.set()

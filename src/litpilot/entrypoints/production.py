@@ -175,6 +175,7 @@ class OpenAccessFinder:
     PMC (never with the key)."""
 
     api_key: str | None
+    workers: int = 1
 
     def fetch(self, record: Record) -> FullText:
         with httpx.Client(timeout=TIMEOUT) as openalex, httpx.Client(timeout=TIMEOUT) as web:
