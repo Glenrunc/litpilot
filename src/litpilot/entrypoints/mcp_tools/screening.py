@@ -1,5 +1,6 @@
 """MCP tools. Screening: batches, decisions, status, audit, automated passes, imports."""
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
@@ -41,6 +42,15 @@ from litpilot.services.screening import amend_criteria as amend
 from litpilot.services.screening_pass import DEFAULT_MODELS, PassRunner
 
 
+@dataclass(frozen=True)
+class _PassRequest:
+    reviewer: Reviewer
+    criteria: str
+    stage: Stage
+    model: str | None
+    allow_abstract: bool = False
+
+
 class ScreeningInput(TypedDict):
     record_id: str  # as given by screening_batch
     decision: Literal["include", "exclude"]
@@ -56,6 +66,7 @@ class ScreeningTools:
         "screening_status",
         "screening_audit",
         "run_screening_pass",
+        "run_abstract_pass",
         "amend_criteria",
         "import_included",
     )
@@ -257,19 +268,43 @@ class ScreeningTools:
         the plan's usage limits); a failed pass resumes where it stopped when started again.
         stage="full_text" needs retrieve_full_texts first: each record is judged alone from
         its full text, records without a retrieved text are skipped, and every decision must
-        quote the text (a quote not found in it stops the pass).
+        quote the text (a quote not found in it stops the pass). Records whose full text
+        could not be obtained can then be judged on their abstract with run_abstract_pass.
         """
+        request = _PassRequest(Reviewer(reviewer), criteria, Stage(stage), model)
+        return self._start_pass(review_id, request)
+
+    def run_abstract_pass(
+        self,
+        review_id: str,
+        reviewer: Literal["first", "second", "resolver"],
+        criteria: str,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a full-text screening pass, as run_screening_pass with stage="full_text"
+        does, that also judges the records whose full text was sought but not retrieved
+        (see missing_full_texts) on their title and abstract, quoting the abstract. Use
+        it only when those full texts cannot be obtained: the decisions made on an
+        abstract are marked as such, reported apart in the PRISMA flow diagram
+        ("assessed on abstract only, full text not obtained"), never charted, and
+        replaced when the full text is added (add_full_text or add_full_text_folder):
+        the record is then judged again on its text. criteria: the full-text criteria,
+        verbatim. Run it for "first" and "second", then "resolver"."""
+        request = _PassRequest(Reviewer(reviewer), criteria, Stage.FULL_TEXT, model, True)
+        return self._start_pass(review_id, request)
+
+    def _start_pass(self, review_id: str, request: _PassRequest) -> dict[str, Any]:
         review = self.context.review(review_id)
-        pass_stage = Stage(stage)
+        stage, reviewer = request.stage, request.reviewer
         if self.context.sources.judge is None:
             raise ToolError("No model is configured for automated screening on this server")
-        current = review.screening_runs.get(pass_stage, {}).get(reviewer)
+        current = review.screening_runs.get(stage, {}).get(reviewer)
         if current is not None and current.status == SearchStatus.RUNNING:
             raise ToolError(
                 f"The {reviewer} pass is already running at {stage}; follow it with "
                 "screening_status"
             )
-        requested = model or DEFAULT_MODELS[Reviewer(reviewer)]
+        requested = request.model or DEFAULT_MODELS[reviewer]
         judge = self.context.sources.judge(requested)
         runner = PassRunner(
             judge,
@@ -277,18 +312,19 @@ class ScreeningTools:
             self.context.store.save,
             texts=self.context.store,
             model=requested,
+            allow_abstract=request.allow_abstract,
         )
         try:
-            runner.begin(review, pass_stage, Reviewer(reviewer), criteria)
+            runner.begin(review, stage, reviewer, request.criteria)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
 
         def run_pass() -> None:
-            runner.run(review, pass_stage, Reviewer(reviewer))
+            runner.run(review, stage, reviewer)
             self.context.step_done(review, "run_screening_pass")
 
         self.context.background(review, "run_screening_pass", run_pass)
-        return {"stage": stage, "reviewer": reviewer, "started": True}
+        return {"stage": stage.value, "reviewer": reviewer.value, "started": True}
 
     def amend_criteria(
         self,

@@ -97,6 +97,7 @@ class PassMethod:
     finished_on: date | None
     status: str  # done, failed, running
     criteria_version: int = 1
+    on_abstract: int = 0  # full-text decisions made on the abstract only
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,7 @@ class ScreeningCounts:
     screened: int  # records with a final title/abstract verdict
     excluded: int  # excluded on title and abstract
     awaiting: int  # records without a final title/abstract verdict yet
-    assessed: int  # full-text reports with a final verdict
+    assessed: int  # full-text reports with a final verdict on their full text
     excluded_full_text: tuple[tuple[str, int], ...]  # (reason, count), most frequent first
     included: int  # studies (works) included after full text
     agreement_title_abstract: Agreement
@@ -134,11 +135,20 @@ class ScreeningCounts:
     # Included studies reported in several records (VERSION_RULE), as their record keys
     versions: tuple[tuple[str, ...], ...] = ()
     amendments: tuple[CriteriaAmendment, ...] = ()  # criteria amended after screening
+    # Reports not retrieved but given a final verdict on their abstract only, and how
+    # many of them were included: never counted as assessed on full text.
+    assessed_on_abstract: int = 0
+    included_on_abstract: int = 0
 
     @property
     def included_reports(self) -> int:
         """Reports (records) of the included studies: every version counts."""
         return self.included + sum(len(work) - 1 for work in self.versions)
+
+    @property
+    def excluded_reports(self) -> int:
+        """Reports excluded on their full text (those judged on the abstract apart)."""
+        return self.assessed - (self.included_reports - self.included_on_abstract)
 
 
 @dataclass(frozen=True)
@@ -434,7 +444,6 @@ def _audit_text(a: Agreement) -> str:
 
 def _selection_text(s: ScreeningCounts) -> str:
     reasons = "; ".join(f"{reason}: {n}" for reason, n in s.excluded_full_text)
-    excluded_full_text = s.assessed - s.included_reports
     rounds = [_audit_text(a) for a in s.audits]
     if len(rounds) == 1:
         audit = f" Human audit of a random sample: {rounds[0]}."
@@ -454,13 +463,30 @@ def _selection_text(s: ScreeningCounts) -> str:
             if s.sought is not None
             else ""
         )
-        + f"{s.assessed} reports assessed, {excluded_full_text} excluded"
+        + _on_abstract_text(s)
+        + f"{s.assessed} reports assessed, {s.excluded_reports} excluded"
         + (f" ({reasons})" if reasons else "")
         + f"; agreement {_stage_agreement(s, _STAGES[1], s.agreement_full_text)}. "
-        f"Studies included: {s.included}{_versions_text(s)}.{audit}"
+        f"Studies included: {s.included}{_versions_text(s)}{_included_on_abstract(s)}.{audit}"
         f"{''.join(_amendment_text(a) for a in s.amendments)} "
         f"{_who_screened(s.passes, retrieval_known=s.sought is not None)}"
     )
+
+
+def _on_abstract_text(s: ScreeningCounts) -> str:
+    if not s.assessed_on_abstract:
+        return ""
+    excluded = s.assessed_on_abstract - s.included_on_abstract
+    return (
+        f"{s.assessed_on_abstract} reports assessed on the abstract only, full text not "
+        f"obtained ({s.included_on_abstract} included, {excluded} excluded), "
+    )
+
+
+def _included_on_abstract(s: ScreeningCounts) -> str:
+    if not s.included_on_abstract:
+        return ""
+    return f", {s.included_on_abstract} of them on the abstract only (full text not obtained)"
 
 
 def _amendment_text(a: CriteriaAmendment) -> str:
@@ -492,9 +518,14 @@ def _pass_text(p: PassMethod) -> str:
         else f"not finished ({p.status})"
     )
     version = f", criteria version {p.criteria_version}" if p.criteria_version > 1 else ""
+    abstract = (
+        f", {p.on_abstract} decisions made on the abstract only (full text not obtained then)"
+        if p.on_abstract
+        else ""
+    )
     return (
         f"{p.stage}, {p.reviewer} pass: {p.method}, model {p.model or 'not reported'}, "
-        f"prompt {p.prompt_version}{version}, {when}"
+        f"prompt {p.prompt_version}{version}{abstract}, {when}"
     )
 
 
@@ -645,7 +676,14 @@ def _selection(
                 (
                     None,
                     [f"Reports sought for retrieval (n = {s.sought})"],
-                    [f"Reports not retrieved (n = {s.not_retrieved})"],
+                    [
+                        f"Reports not retrieved (n = {s.not_retrieved})",
+                        *(
+                            [f"    assessed on abstract only (n = {s.assessed_on_abstract})"]
+                            if s.assessed_on_abstract
+                            else []
+                        ),
+                    ],
                 )
             ]
             if s.sought is not None
@@ -655,7 +693,7 @@ def _selection(
             None,
             [f"Reports assessed for eligibility (n = {s.assessed})"],
             [
-                f"Reports excluded (n = {s.assessed - s.included_reports})",
+                f"Reports excluded (n = {s.excluded_reports})",
                 *_reason_lines(s),
                 *(
                     f"  after the criteria amendment, v{a.version} (n = {a.excluded})"
@@ -671,6 +709,11 @@ def _selection(
                 *(
                     [f"Reports of included studies (n = {s.included_reports})"]
                     if s.versions
+                    else []
+                ),
+                *(
+                    [f"    on abstract only (n = {s.included_on_abstract})"]
+                    if s.included_on_abstract
                     else []
                 ),
             ],

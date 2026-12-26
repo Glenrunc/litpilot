@@ -68,7 +68,9 @@ Steps:
    record gets its registry record as its text). missing_full_texts lists the texts it
    could not get, for the user to request (library, the authors): add_full_text for a
    PDF the user obtains, add_full_text_folder for a folder of them, matched by DOI. Then
-   repeat with stage="full_text"; export_records with
+   repeat with stage="full_text". Only if some full texts cannot be obtained,
+   run_abstract_pass judges those records on their abstract instead, reported apart and
+   replaced once their text is added. export_records with
    which="included_full_text" gives the included studies. To change a stage's criteria
    afterwards (a protocol amendment), amend_criteria records the new version, then the
    three passes with the new criteria judge again the records the stage included.
@@ -113,6 +115,7 @@ TOOL_NAMES = (
     "screening_status",
     "screening_audit",
     "run_screening_pass",
+    "run_abstract_pass",
     "amend_criteria",
     "retrieve_full_texts",
     "add_full_text",

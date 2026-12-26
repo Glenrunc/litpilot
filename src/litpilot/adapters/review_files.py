@@ -25,6 +25,7 @@ from litpilot.domain.record import Record, normalise_doi, text_file_name
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
+    Basis,
     CitationSearch,
     CriteriaVersion,
     EarlierRun,
@@ -54,8 +55,9 @@ FULL_TEXT_FOLDER = "fulltext"
 # The review.json format this code writes. Raise it when a change could make an older
 # litpilot misread a file it writes; files from before versions existed are version 1.
 # 2: criteria versions; 3: protocol versions (an older litpilot would take stale results
-# for current ones and drop the earlier protocols when saving); 4: registry texts (an
-# older litpilot cannot read a full text's kind).
+# for current ones and drop the earlier protocols when saving); 4: full-text decisions
+# made on the abstract and registry texts (an older litpilot would count decisions on
+# abstracts as full-text ones, and cannot read a full text's kind).
 FORMAT_VERSION = 4
 
 
@@ -201,15 +203,7 @@ def _to_dict(review: Review) -> dict[str, Any]:
         "stopping_rule": asdict(review.stopping_rule),
         "screening": {
             stage: {
-                reviewer: {
-                    key: {
-                        "verdict": d.verdict.value,
-                        "reason": d.reason,
-                        "decided_at": _time(d.decided_at),
-                        "criteria_version": d.criteria_version,
-                    }
-                    for key, d in decisions.items()
-                }
+                reviewer: {key: _decision_to_dict(d) for key, d in decisions.items()}
                 for reviewer, decisions in reviewers.items()
             }
             for stage, reviewers in review.screening.items()
@@ -280,6 +274,7 @@ def _run(data: dict[str, Any]) -> ScreeningRun:
         decided=data["decided"],
         omitted=data.get("omitted", 0),  # absent before omissions were counted
         requoted=data.get("requoted", 0),  # absent before quotes were asked again
+        on_abstract=data.get("on_abstract", 0),  # absent before abstract-only decisions
         criteria_version=data.get("criteria_version", 1),  # absent in format 1
         # Saved before the field was renamed (cost_usd): same value under the old name.
         api_equivalent_usd=data.get("api_equivalent_usd", data.get("cost_usd", 0.0)),
@@ -292,6 +287,7 @@ def _decision_to_dict(d: ScreeningDecision) -> dict[str, Any]:
         "reason": d.reason,
         "decided_at": _time(d.decided_at),
         "criteria_version": d.criteria_version,
+        "basis": d.basis.value,
     }
 
 
@@ -301,6 +297,7 @@ def _decision(d: dict[str, Any]) -> ScreeningDecision:
         d["reason"],
         datetime.fromisoformat(d["decided_at"]),
         d.get("criteria_version", 1),  # absent in format 1
+        Basis(d.get("basis", Basis.FULL_TEXT)),  # absent before abstract-only decisions
     )
 
 

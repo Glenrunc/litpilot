@@ -11,6 +11,7 @@ from litpilot.domain.screening_prompt import (
     PriorDecision,
     QuoteNotFoundError,
     RecordText,
+    build_abstract_prompt,
     build_full_text_prompt,
     build_prompt,
     full_text_schema,
@@ -19,6 +20,7 @@ from litpilot.domain.screening_prompt import (
     reply_schema,
 )
 from litpilot.services.review import (
+    Basis,
     Clock,
     EarlierRun,
     Judge,
@@ -36,6 +38,7 @@ from litpilot.services.screening import (
     inconsistent_works,
     pass_decisions,
     pending,
+    record_abstract_decisions,
     record_decisions,
     stage_records,
 )
@@ -64,7 +67,10 @@ class PassRunner:
     """Runs a reviewer's pass batch by batch with a judge, saving after every batch.
 
     On full text, it judges one record at a time from its stored text, and only the
-    records whose full text was retrieved; each decision must quote the text.
+    records whose full text was retrieved; each decision must quote the text. With
+    allow_abstract, the records whose full text was sought but not retrieved, and that
+    have an abstract, are judged on it, quoting it: those decisions are marked
+    Basis.ABSTRACT and are replaced once the full text is added.
     """
 
     judge: Judge
@@ -73,6 +79,7 @@ class PassRunner:
     batch_size: int = 20
     texts: TextStore | None = None  # needed for full-text passes
     model: str | None = None  # as requested; replaced by the model the replies report
+    allow_abstract: bool = False  # full text: judge records without one on their abstract
 
     def begin(self, review: Review, stage: Stage, reviewer: Reviewer, criteria: str) -> None:
         """Check the pass may run, fix the stage's criteria and record a running run."""
@@ -101,9 +108,10 @@ class PassRunner:
     def _todo(self, review: Review, stage: Stage, reviewer: Reviewer) -> list[MergedRecord]:
         todo = pending(review, stage, reviewer)
         if stage == Stage.FULL_TEXT:  # records without a retrieved full text are not judged
-            retrieved = {k for k, info in review.full_texts.items() if info.retrieved}
-            todo = [m for m in todo if _key(m) in retrieved]
+            todo = [m for m in todo if self._basis(review, m) is not None]
         if reviewer == Reviewer.RESOLVER:  # one record per work: its decision covers all
+            if stage == Stage.FULL_TEXT:  # a work is judged on a version's text if it has one
+                todo.sort(key=lambda m: self._basis(review, m) != Basis.FULL_TEXT)
             inconsistent = inconsistent_works(review, stage)
             work_of = {key: work for work in inconsistent for key in work}
             seen: set[tuple[str, ...]] = set()
@@ -118,6 +126,18 @@ class PassRunner:
         if reviewer == Reviewer.SECOND:  # the other order from the first pass
             todo.reverse()
         return todo
+
+    def _basis(self, review: Review, merged: MergedRecord) -> Basis | None:
+        """What the record is judged on at full text: its full text when retrieved; its
+        abstract (allow_abstract) when its full text was sought in vain; else nothing."""
+        info = review.full_texts.get(_key(merged))
+        if info is None:
+            return None
+        if info.retrieved:
+            return Basis.FULL_TEXT
+        if self.allow_abstract and merged.record.abstract:
+            return Basis.ABSTRACT
+        return None
 
     def _priors(
         self, review: Review, stage: Stage, reviewer: Reviewer, merged: MergedRecord
@@ -171,19 +191,27 @@ class PassRunner:
         for again, naming it, in a new isolated call; the rejected calls are counted on
         the run, and MAX_QUOTE_TRIES rejected quotes stop the pass."""
         stage, key = Stage.FULL_TEXT, _key(merged)
-        text = self.texts.load_text(review.id, key) if self.texts else None
-        if text is None:
-            raise ScreeningError(f"The stored full text of {key} is missing")
+        on_abstract = self._basis(review, merged) == Basis.ABSTRACT
+        if on_abstract:
+            text, where = merged.record.abstract or "", "abstract"
+        else:
+            text = self.texts.load_text(review.id, key) if self.texts else None
+            where = "full text"
+            if text is None:
+                raise ScreeningError(f"The stored full text of {key} is missing")
         run = review.screening_runs[stage][reviewer]
         priors = self._priors(review, stage, reviewer, merged)
+        criteria, record = review.screening_criteria[stage], _record_text(merged)
         rejected: list[str] = []
         while True:
-            prompt = build_full_text_prompt(
-                review.screening_criteria[stage], _record_text(merged), text, priors, rejected
+            prompt = (
+                build_abstract_prompt(criteria, record, priors, rejected)
+                if on_abstract
+                else build_full_text_prompt(criteria, record, text, priors, rejected)
             )
             answer = self.judge.judge(SYSTEM_PROMPT, prompt, full_text_schema(key))
             try:
-                entries, missing = parse_full_text_reply(answer.structured, key, text)
+                entries, missing = parse_full_text_reply(answer.structured, key, text, where)
             except QuoteNotFoundError as exc:
                 run.model = answer.model or run.model
                 run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
@@ -202,8 +230,15 @@ class PassRunner:
         left_out: dict[str, int] = {}  # times the model left each record out
         try:
             while todo := self._todo(review, stage, reviewer):
-                entries, missing, answer = self._judge_batch(review, stage, reviewer, todo[:size])
-                record_decisions(review, stage, reviewer, entries, self.now)
+                batch = todo[:size]
+                entries, missing, answer = self._judge_batch(review, stage, reviewer, batch)
+                on_abstract = (
+                    stage == Stage.FULL_TEXT and self._basis(review, batch[0]) == Basis.ABSTRACT
+                )
+                if on_abstract:
+                    record_abstract_decisions(review, reviewer, entries, self.now)
+                else:
+                    record_decisions(review, stage, reviewer, entries, self.now)
                 run.omitted += len(missing)
                 for key in missing:  # still pending: asked again in the next batch
                     left_out[key] = left_out.get(key, 0) + 1
@@ -215,6 +250,8 @@ class PassRunner:
                 run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
                 run.batches += 1
                 run.decided += len(entries)
+                if on_abstract:
+                    run.on_abstract += len(entries)
                 self.save(review)
         except Exception as exc:  # a failed batch must not leave the run "running"
             run.status, run.error = SearchStatus.FAILED, str(exc)

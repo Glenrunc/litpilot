@@ -55,13 +55,14 @@ class ReplyError(ValueError):
 
 
 class QuoteNotFoundError(ReplyError):
-    """Raised when a full-text decision quotes a passage that is not in the text; the
-    message shows the quote, cut at MAX_SHOWN_QUOTE characters."""
+    """Raised when a full-text decision quotes a passage that is not in the text (the
+    full text, or the abstract); the message shows the quote, cut at MAX_SHOWN_QUOTE
+    characters."""
 
-    def __init__(self, record_id: str, quote: str) -> None:
+    def __init__(self, record_id: str, quote: str, where: str) -> None:
         self.quote = quote
         shown = quote if len(quote) <= MAX_SHOWN_QUOTE else quote[:MAX_SHOWN_QUOTE] + "…"
-        super().__init__(f'Quote for {record_id} not found in its full text: "{shown}"')
+        super().__init__(f'Quote for {record_id} not found in its {where}: "{shown}"')
 
 
 _VERSIONS = (
@@ -223,6 +224,38 @@ def build_full_text_prompt(
     return prompt
 
 
+ABSTRACT_ONLY = (
+    "The full text of this record could not be obtained: judge it on its title and "
+    "abstract only, against the full-text criteria. Include it only when the abstract "
+    "shows that it meets every criterion; when the abstract is not enough to decide, "
+    "exclude it with the reason 'Not enough information in the abstract: <what is "
+    "missing>'.\n"
+)
+
+
+def build_abstract_prompt(
+    criteria: str,
+    record: RecordText,
+    priors: Sequence[PriorDecision] = (),
+    rejected: Sequence[str] = (),
+) -> str:
+    """The user message for one full-text decision made on the abstract of a record
+    whose full text was not obtained; the quote must come from the abstract."""
+    prompt = (
+        "Stage: full text screening, on the abstract only (full text not obtained).\n\n"
+        f"Eligibility criteria:\n{criteria.strip()}\n\n"
+        f"Record:\n\n{_record_block(record, priors)}\n"
+        f"{ABSTRACT_ONLY}"
+        "Quote, word for word, the passage of the abstract your decision rests on.\n"
+    )
+    prompt += _settle_note(priors, "The two reviewers disagreed on this record: settle it.\n")
+    for quote in rejected:
+        prompt += f'Your earlier quote was not found word for word in the abstract: "{quote}".\n'
+    if rejected:
+        prompt += "Copy the passage exactly as it is written in the abstract above.\n"
+    return prompt
+
+
 def full_text_schema(record_id: str) -> dict[str, Any]:
     """Like reply_schema, plus a required quote from the full text."""
     schema = reply_schema([record_id])
@@ -246,10 +279,11 @@ def quote_found(quote: str, text: str) -> bool:
 
 
 def parse_full_text_reply(
-    reply: object, record_id: str, text: str
+    reply: object, record_id: str, text: str, where: str = "full text"
 ) -> tuple[list[tuple[str, Verdict, str]], list[str]]:
-    """The decision, accepted only if its quote really is in the record's full text (the
-    quote is kept with the reason), or the record id if the reply left it out."""
+    """The decision, accepted only if its quote really is in the record's text (where:
+    its full text, or its abstract; the quote is kept with the reason), or the record id
+    if the reply left it out."""
     entries, missing = parse_partial_reply(reply, [record_id])
     if missing:
         return [], missing
@@ -259,5 +293,5 @@ def parse_full_text_reply(
     if len(quote) < MIN_QUOTE_CHARS:
         raise ReplyError(f"Quote for {record_id} is shorter than {MIN_QUOTE_CHARS} characters")
     if not quote_found(quote, text):
-        raise QuoteNotFoundError(record_id, quote)
+        raise QuoteNotFoundError(record_id, quote, where)
     return [(key, verdict, f'{reason} | quote: "{quote}"')], []

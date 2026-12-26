@@ -145,7 +145,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_thirty_three_tools_with_instructions() -> None:
+async def test_lists_the_thirty_four_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -170,6 +170,7 @@ async def test_lists_the_thirty_three_tools_with_instructions() -> None:
         "screening_status",
         "screening_audit",
         "run_screening_pass",
+        "run_abstract_pass",
         "amend_criteria",
         "retrieve_full_texts",
         "add_full_text",
@@ -1682,6 +1683,71 @@ async def test_the_full_texts_not_retrieved_are_listed_to_be_obtained() -> None:
         ],
         "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 1, "pending": 0},
     }
+
+
+@pytest.mark.anyio
+async def test_missing_texts_are_listed_then_judged_on_their_abstract_on_request() -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex_with_abstract}
+    sources = Sources(searchers, _chaser, _suggest, judge=lambda m: _Judge(m, []), finder=_Finder())
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        await _call(client, "retrieve_full_texts", review_id="r1")
+        missing = await _call(client, "missing_full_texts", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _call(
+                client,
+                "run_screening_pass",
+                review_id="r1",
+                reviewer=reviewer,
+                criteria=CRITERIA,
+                stage="full_text",
+            )
+        before = await _call(client, "screening_status", review_id="r1", stage="full_text")
+        started = await _call(
+            client, "run_abstract_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        await _call(
+            client,
+            "run_abstract_pass",
+            review_id="r1",
+            reviewer="second",
+            criteria=CRITERIA,
+            model="haiku",
+        )
+        after = await _call(client, "screening_status", review_id="r1", stage="full_text")
+        again = await _call(client, "missing_full_texts", review_id="r1")
+    assert missing == {
+        "missing": 1,
+        "records": [
+            {
+                "record_id": "openalex:W2",
+                "title": "Another study title long enough to compare",
+                "first_author": "Okafor, C",
+                "year": 2024,
+                "journal": None,
+                "doi": "10.1/b",
+                "doi_url": "https://doi.org/10.1/b",
+                "pmid": None,
+                "reason": "no open-access PDF found",
+                "has_abstract": True,
+                "abstract_verdict": None,
+            }
+        ],
+        "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 1, "pending": 0},
+    }
+    assert (before["included"], before["excluded"], before["undecided"]) == (1, 0, 1)
+    assert started == {"stage": "full_text", "reviewer": "first", "started": True}
+    assert (after["included"], after["excluded"], after["undecided"]) == (1, 1, 0)
+    assert again["records"][0]["abstract_verdict"] == "exclude"
+    assert (after["runs"]["first"]["model"], after["runs"]["second"]["model"]) == (
+        "sonnet",
+        "haiku",
+    )
 
 
 @pytest.mark.anyio

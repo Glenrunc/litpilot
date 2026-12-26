@@ -141,8 +141,8 @@ class FullTextTools:
     def missing_full_texts(self, review_id: str) -> dict[str, Any]:
         """The full texts to obtain: each record included on title and abstract whose
         full text was sought but not retrieved, with its title, first author, year,
-        journal, DOI and doi.org link, PMID, why it failed and whether it has an
-        abstract. Obtain the PDFs (library,
+        journal, DOI and doi.org link, PMID, why it failed, whether it has an abstract,
+        and its verdict if it was judged on the abstract only. Obtain the PDFs (library,
         the authors) and add them with add_full_text or add_full_text_folder; with an
         output folder, the same list is missing_full_texts.csv."""
         review = self.context.review(review_id)

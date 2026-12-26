@@ -5,7 +5,8 @@ sought again); the outcome (retrieved, or why not) is kept on the
 review with the PDF's link and SHA-256, and the extracted text is stored apart, so the
 review file stays small. Records sought but not retrieved are reported in the PRISMA flow
 diagram ("reports not retrieved") and listed by missing_full_texts, for the user to obtain
-and add.
+and add. Full-text screening may judge them on their abstract only when asked to (see
+screening_pass): those decisions are kept apart, and replaced once the text is added.
 """
 
 from collections.abc import Callable, Sequence
@@ -14,8 +15,23 @@ from typing import NamedTuple
 
 from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.export import MissingText
-from litpilot.services.review import Clock, FoundText, FullTextFinder, FullTextInfo, Review
-from litpilot.services.screening import ScreeningError, Stage, TextStore, included
+from litpilot.services.review import (
+    Clock,
+    FoundText,
+    FullTextFinder,
+    FullTextInfo,
+    Review,
+)
+from litpilot.services.screening import (
+    ScreeningError,
+    Stage,
+    TextStore,
+    final_verdicts_at,
+    full_text_decided,
+    included,
+    on_abstract,
+    replace_abstract_decisions,
+)
 
 
 class FullTextCounts(NamedTuple):
@@ -41,7 +57,9 @@ def retrieve_full_texts(
         key = merged.members[0]
         if key in review.full_texts:
             continue
-        review.full_texts[key] = _retrieve(merged, review.id, finder, store, now)
+        review.full_texts[key] = info = _retrieve(merged, review.id, finder, store, now)
+        if info.retrieved:  # sought again (retry): judged on it, no longer on the abstract
+            replace_abstract_decisions(review, merged.members)
         save(review)
 
 
@@ -86,7 +104,8 @@ def add_full_text(
 ) -> str:
     """Attach a full text the user obtained themselves to a record included on title and
     abstract (any of its source keys); returns the record's key. It replaces a failed or
-    earlier retrieval, but never a text already screened on."""
+    earlier retrieval, but never a text already screened on. Decisions made on the
+    record's abstract go to the screening history: it is judged again on its text."""
     merged = next(
         (m for m in included(review, Stage.TITLE_ABSTRACT) if record_id in m.members), None
     )
@@ -94,8 +113,7 @@ def add_full_text(
         raise ScreeningError(
             f"{record_id!r} is not included on title and abstract: only those need a full text"
         )
-    decisions = review.screening.get(Stage.FULL_TEXT, {}).values()
-    if any(key in by_key for by_key in decisions for key in merged.members):
+    if full_text_decided(review, merged.members):
         raise ScreeningError(
             f"{record_id!r} already has full-text screening decisions: its full text cannot "
             "be replaced"
@@ -103,6 +121,7 @@ def add_full_text(
     key = merged.members[0]
     store.save_text(review.id, key, found.text)
     review.full_texts[key] = _info(found, now)
+    replace_abstract_decisions(review, merged.members)
     return key
 
 
@@ -177,13 +196,16 @@ def full_text_counts(review: Review) -> FullTextCounts:
 def missing_full_texts(review: Review) -> list[MissingText]:
     """The records included on title and abstract whose full text was sought and not
     retrieved, in screening order, with what is needed to request them (library, the
-    authors)."""
+    authors) and their verdict if they were judged on the abstract only."""
+    abstract = on_abstract(review)
+    final = final_verdicts_at(review, Stage.FULL_TEXT) if abstract else {}
     missing: list[MissingText] = []
     for merged in included(review, Stage.TITLE_ABSTRACT):
         key, r = merged.members[0], merged.record
         info = review.full_texts.get(key)
         if info is None or info.retrieved:
             continue
+        verdict = final.get(key) if key in abstract else None
         missing.append(
             MissingText(
                 record_id=key,
@@ -195,6 +217,7 @@ def missing_full_texts(review: Review) -> list[MissingText]:
                 pmid=r.pmid,
                 reason=info.reason or "",
                 has_abstract=bool(r.abstract),
+                abstract_verdict=verdict.value if verdict is not None else None,
             )
         )
     return missing
