@@ -328,13 +328,27 @@ def test_clinicaltrials_truncation_inside_a_phrase_completes_that_word() -> None
     )
 
 
-def test_clinicaltrials_two_truncated_words_give_every_combination() -> None:
-    concept = Concept(element="Population", label="c", free_text=("child* obes*",))
-    forms = build_clinicaltrials(_protocol(Limits(), concept)).term[1:-1].split(" OR ")
-    assert len(forms) == 64  # 8 forms of each word
-    assert forms[0] == '"child obes"'
-    assert '"childs obese"' in forms
-    assert '"children obese"' not in forms  # an irregular plural: stemming must find it
+def test_clinicaltrials_phrase_with_several_truncated_words_completes_only_the_last() -> None:
+    # Every combination would be 8^n forms: "school* based* interven*" gave 512 (18 kB,
+    # refused by the registry) and 7 truncated words 106 MB. The other words lose '*'.
+    concept = Concept(element="Population", label="c", free_text=("school* based* interven*",))
+    query = build_clinicaltrials(_protocol(Limits(), concept))
+    assert query.term == (
+        '("school based interven" OR "school based intervene" OR "school based intervens" OR '
+        '"school based intervenes" OR "school based interveny" OR "school based intervenic" OR '
+        '"school based intervenal" OR "school based intervenion")'
+    )
+    assert query.warnings == (
+        "c: phrase 'school* based* interven*' has several truncated words; ClinicalTrials.gov "
+        "gets endings only on the last one, the others are searched as their root ('school', "
+        "'based'): add the word forms you need",
+        _ct_warning("c", 1, 1),
+    )
+
+
+def test_clinicaltrials_many_truncated_words_stay_small() -> None:
+    concept = Concept(element="Population", label="c", free_text=(" ".join(["abcd*"] * 9),))
+    assert build_clinicaltrials(_protocol(Limits(), concept)).term.count(" OR ") == 7
 
 
 def test_clinicaltrials_query_too_long_for_one_request_is_warned() -> None:

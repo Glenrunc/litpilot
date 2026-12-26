@@ -271,12 +271,18 @@ CLINICALTRIALS_MAX_TERM_BYTES = 8000
 
 
 def _registry_forms(term: str) -> list[str]:
-    """Every combination of the forms of the term's words (one form if not truncated)."""
-    words = [
-        [w[:-1] + e for e in CLINICALTRIALS_ENDINGS] if w.endswith("*") else [w]
-        for w in term.split()
-    ]
-    return [" ".join(combination) for combination in itertools.product(*words)]
+    """The term with its last truncated word completed by each ending. Other truncated
+    words lose their '*': every combination would be 8^n forms, too many to send."""
+    head, star, tail = term.rpartition("*")
+    if not star:
+        return [term]
+    stem = head.replace("*", "")
+    return [stem + ending + tail for ending in CLINICALTRIALS_ENDINGS]
+
+
+def _stripped_roots(term: str) -> list[str]:
+    """The truncated words of a term searched as their bare root (all but the last)."""
+    return [w[:-1] for w in term.split() if w.endswith("*")][:-1]
 
 
 def _registry_concept(concept: Concept, notes: list[str], warnings: list[str]) -> str:
@@ -288,6 +294,14 @@ def _registry_concept(concept: Concept, notes: list[str], warnings: list[str]) -
     forms = [form for t in concept.free_text for form in _registry_forms(t)]
     parts += [f'"{f}"' if " " in f else f for f in dict.fromkeys(forms)]
     truncated = [t for t in concept.free_text if "*" in t]
+    for term in truncated:
+        if roots := _stripped_roots(term):
+            warnings.append(
+                f"{concept.label}: phrase {term!r} has several truncated words; "
+                "ClinicalTrials.gov gets endings only on the last one, the others are "
+                f"searched as their root ({', '.join(map(repr, roots))}): add the word "
+                "forms you need"
+            )
     if truncated:
         endings = ", ".join(f"-{e}" for e in CLINICALTRIALS_ENDINGS if e)
         notes.append(
