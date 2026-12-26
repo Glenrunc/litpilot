@@ -240,10 +240,10 @@ open-access subset gives the article as JATS XML.
   repositories). A host that is slow or down costs a record seconds, not minutes: 10 s to
   connect, 20 s for each read, and one retry of an API request (searches keep 60 s and
   three retries). A server's Retry-After pauses every worker asking that host, not
-  only the request that got it. The review is saved after each record, by one writer, with outcomes in
-  screening order whatever order they finish in; an interrupted run resumes with the
-  records not saved yet. `retrieve_full_texts` and `screening_status` show the counts
-  as they grow.
+  only the request that got it. The review is saved after each record, by one writer,
+  with outcomes in screening order whatever order they finish in; an interrupted run
+  resumes with the records not saved yet. `retrieve_full_texts` and `screening_status`
+  show the counts as they grow.
 - A ClinicalTrials.gov record has no article: its whole registry record (API v2) is its
   text, kept as a registry text rather than an article: titles, conditions, summary,
   design, arms and interventions, enrolment, eligibility, outcomes and, when posted, the
