@@ -27,6 +27,7 @@ from litpilot.adapters.http import USER_AGENT, Throttle
 from litpilot.domain.record import Record
 from litpilot.services.review import TextKind
 
+FIXTURES = Path(__file__).parent.parent / "fixtures" / "api"
 PDF = make_pdf([["Redacting customer data", "before prompting."], ["Second page."]])
 WORK = {
     "best_oa_location": {"pdf_url": "https://journal.test/a.pdf", "is_oa": True},
@@ -383,6 +384,74 @@ def test_record_with_neither_doi_nor_pmid_skips_europe_pmc() -> None:
     with pytest.raises(FullTextError, match=r"^no open-access PDF found$"):
         fetcher.fetch(Record("openalex", "W1", "A title"))
     assert seen == []
+
+
+PMC_XML = (FIXTURES / "europepmc_fulltext_PMC11861986.xml").read_bytes()  # recorded
+PMC_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC11861986/fullTextXML"
+
+
+def _pmc_xml(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/search"):
+        return httpx.Response(200, json=EPMC_HIT)
+    return httpx.Response(200, content=PMC_XML, headers={"content-type": "application/xml"})
+
+
+def test_a_europe_pmc_record_with_a_pmcid_alone_is_read_from_europe_pmc_at_once() -> None:
+    # The real record that failed with "no DOI or OpenAlex id" although its PMCID was known.
+    record = Record("europepmc", "PMC:PMC11861986", "Neurofeedback treatment for ADHD")
+    fetcher, seen = _with_epmc(_pmc_xml, openalex=lambda _: httpx.Response(200, json=WORK))
+    result = fetcher.fetch(record)
+    assert result.url == PMC_URL
+    assert result.sha256 == hashlib.sha256(PMC_XML).hexdigest()
+    assert result.text.startswith(
+        "Neurofeedback treatment for Attention Deficit Hyperactivity Disorder in adults\n\n"
+    )
+    assert [str(r.url) for r in seen] == [PMC_URL]  # no search, no OpenAlex request
+
+
+def test_a_pmcid_spares_the_europe_pmc_search_when_openalex_has_no_pdf() -> None:
+    record = Record("europepmc", "PMC:PMC11861986", "A title", doi="10.1192/x")
+    fetcher, seen = _with_epmc(_pmc_xml)
+    assert fetcher.fetch(record).url == PMC_URL
+    assert [str(r.url) for r in seen] == [PMC_URL]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        Record("europepmc", "PPR:PPR84299", "A preprint"),  # a preprint: no PMCID
+        Record("europepmc", "MED:12345", "A title"),  # a PubMed record of Europe PMC
+        Record("europepmc", "PMC:PMC1x", "A title"),
+        Record("pubmed", "PMC:PMC1", "A title"),  # only Europe PMC ids carry a PMCID
+    ],
+)
+def test_only_a_europe_pmc_id_in_its_pmc_collection_gives_a_pmcid(record: Record) -> None:
+    fetcher, seen = _with_epmc(_pmc_xml)
+    with pytest.raises(FullTextError, match=r"^no DOI or OpenAlex id: cannot look for a full"):
+        fetcher.fetch(record)
+    assert seen == []
+
+
+def test_a_pmcid_without_the_europe_pmc_client_is_not_looked_for() -> None:
+    fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
+    with pytest.raises(FullTextError, match=r"^no DOI or OpenAlex id: cannot look for a full"):
+        fetcher.fetch(Record("europepmc", "PMC:PMC11861986", "A title"))
+    assert seen == []
+
+
+def test_a_pmid_alone_goes_to_europe_pmc_and_its_failure_is_reported_alone() -> None:
+    fetcher, seen = _with_epmc(lambda _: httpx.Response(200, json={"resultList": {}}))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(Record("pubmed", "33479180", "A title", pmid="33479180"))
+    assert str(exc_info.value) == "Europe PMC: not in Europe PMC"
+    assert len(seen) == 1
+
+
+def test_a_failed_full_text_download_of_a_pmcid_is_reported() -> None:
+    fetcher, _ = _with_epmc(lambda _: httpx.Response(404, text="no full text"))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(Record("europepmc", "PMC:PMC11861986", "A title"))
+    assert str(exc_info.value) == "Europe PMC: HTTP 404: no full text"
 
 
 def test_jats_paragraph_nested_in_a_paragraph_is_not_repeated() -> None:

@@ -10,7 +10,9 @@ with pypdf; nothing is guessed when it fails. When no PDF can be read, a record 
 or a PMID is looked up in Europe PMC, whose open-access subset gives the article as JATS
 XML (title, abstract and body are kept). It comes second, after the PDF links, so a record
 that has a PDF costs no extra request; most records of a non-biomedical review are not in
-Europe PMC at all. Unpaywall is not used: it requires an email
+Europe PMC at all. A record with neither a DOI nor an OpenAlex id but a PMID, or a PMCID
+(a Europe PMC record of its PMC collection, id "PMC:PMC123"), goes to Europe PMC at once;
+a PMCID needs no search. Unpaywall is not used: it requires an email
 address with every request. A ClinicalTrials.gov record has no article: its whole registry
 record (API v2) is its text, marked as a registry text.
 
@@ -44,6 +46,7 @@ WORKS = "https://api.openalex.org/works/{work}"  # "doi:<DOI>" or an OpenAlex id
 # Sources whose source_id is an OpenAlex work id: searches and citation chasing.
 OPENALEX_SOURCES = frozenset({"openalex", "authors", "backward", "forward", "seed"})
 _WORK_ID = re.compile(r"W\d+")
+_PMC_ID = re.compile(r"PMC:(PMC\d+)")  # a Europe PMC record id in the PMC collection
 ARXIV_PDF = "https://arxiv.org/pdf/{arxiv_id}"
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 EUROPE_PMC_SEARCH = EUROPE_PMC + "search"
@@ -174,6 +177,14 @@ def openalex_id(record: Record) -> str | None:
     return None
 
 
+def europe_pmc_pmcid(record: Record) -> str | None:
+    """The PMCID of a record found through Europe PMC in its PMC collection (its id is
+    "PMC:PMC123"), else None."""
+    if record.source == "europepmc" and (match := _PMC_ID.fullmatch(record.source_id)):
+        return match.group(1)
+    return None
+
+
 def _pdf_links(work: object, doi: str | None) -> list[str]:
     """Open-access PDF links of an OpenAlex work (None: unknown to OpenAlex)."""
     links: list[str] = []
@@ -249,19 +260,28 @@ class FullTextFetcher:
 
     def fetch(self, record: Record) -> FullText:
         """An open-access PDF through OpenAlex (or arXiv) first; if none can be read,
-        Europe PMC's full text (JATS XML) of a record with a DOI or a PMID. A
+        Europe PMC's full text (JATS XML) of a record with a DOI, a PMID or a PMCID; a
+        record with neither a DOI nor an OpenAlex id goes to Europe PMC at once. A
         ClinicalTrials.gov record gets its registry record instead."""
         if record.source == "clinicaltrials":
             return self._registry(record)
-        try:
-            return self._open_access_pdf(record)
-        except FullTextError as exc:
-            if self.europepmc is None or not (record.doi or record.pmid):
-                raise
+        pmcid = europe_pmc_pmcid(record)
+        europepmc = self.europepmc if pmcid or record.doi or record.pmid else None
+        work = f"doi:{record.doi}" if record.doi else openalex_id(record)
+        pdf_failure = ""
+        if work is not None:
             try:
-                return self._europe_pmc(record, self.europepmc)
-            except FullTextError as epmc:
-                raise FullTextError(f"{exc}; Europe PMC: {epmc}") from epmc
+                return self._open_access_pdf(work, record.doi)
+            except FullTextError as exc:
+                if europepmc is None:
+                    raise
+                pdf_failure = f"{exc}; "
+        elif europepmc is None:
+            raise FullTextError("no DOI or OpenAlex id: cannot look for a full text")
+        try:
+            return self._europe_pmc(record, europepmc, pmcid)
+        except FullTextError as epmc:
+            raise FullTextError(f"{pdf_failure}Europe PMC: {epmc}") from epmc
 
     def _registry(self, record: Record) -> FullText:
         """The study's whole ClinicalTrials.gov record, as text (no key is ever sent)."""
@@ -273,32 +293,37 @@ class FullTextFetcher:
             raise FullTextError(str(exc)) from exc
         return FullText(url, hashlib.sha256(data).hexdigest(), 0, text, TextKind.REGISTRY)
 
-    def _europe_pmc(self, record: Record, client: httpx.Client) -> FullText:
-        query = f'DOI:"{record.doi}"' if record.doi else f"EXT_ID:{record.pmid} AND SRC:MED"
-        params = {"query": query, "format": "json", "resultType": "lite"}
+    def _europe_pmc(
+        self, record: Record, client: httpx.Client, pmcid: str | None = None
+    ) -> FullText:
+        """The full text of the PMCID, or, without one, of the PMCID Europe PMC gives for
+        the record's DOI or PMID."""
         try:
-            found = get(client, EUROPE_PMC_SEARCH, params, self.throttle, "Europe PMC").json()
-            results = objects(at(found, "resultList", "result"))
-            pmcid = next(
-                (p for r in results if (p := string(r.get("pmcid"))) and r.get("inEPMC") == "Y"),
-                None,
-            )
             if pmcid is None:
-                raise FullTextError("not in Europe PMC")
+                pmcid = self._europe_pmc_search(record, client)
             url = EUROPE_PMC_XML.format(pmcid=pmcid)
             data = get(client, url, {}, self.throttle, "Europe PMC").content
         except SourceError as exc:
             raise FullTextError(str(exc).removeprefix("Europe PMC: ")) from exc
         return FullText(url, hashlib.sha256(data).hexdigest(), 0, jats_text(data))
 
-    def _open_access_pdf(self, record: Record) -> FullText:
-        if record.doi:
-            work = f"doi:{record.doi}"
-        elif (work_id := openalex_id(record)) is not None:
-            work = work_id
-        else:
-            raise FullTextError("no DOI or OpenAlex id: cannot look for a full text")
-        links = _pdf_links(self._work(work), record.doi)
+    def _europe_pmc_search(self, record: Record, client: httpx.Client) -> str:
+        query = f'DOI:"{record.doi}"' if record.doi else f"EXT_ID:{record.pmid} AND SRC:MED"
+        params = {"query": query, "format": "json", "resultType": "lite"}
+        found = get(client, EUROPE_PMC_SEARCH, params, self.throttle, "Europe PMC").json()
+        results = objects(at(found, "resultList", "result"))
+        pmcid = next(
+            (p for r in results if (p := string(r.get("pmcid"))) and r.get("inEPMC") == "Y"),
+            None,
+        )
+        if pmcid is None:
+            raise FullTextError("not in Europe PMC")
+        return pmcid
+
+    def _open_access_pdf(self, work: str, doi: str | None) -> FullText:
+        """The first readable PDF among the open-access links of an OpenAlex work
+        ("doi:<DOI>" or a work id)."""
+        links = _pdf_links(self._work(work), doi)
         if not links:
             raise FullTextError("no open-access PDF found")
         failures: list[str] = []
