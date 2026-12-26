@@ -239,7 +239,8 @@ open-access subset gives the article as JATS XML.
   every 1.3 s to ClinicalTrials.gov and one a second to any other host (publishers,
   repositories). A host that is slow or down costs a record seconds, not minutes: 10 s to
   connect, 20 s for each read, and one retry of an API request (searches keep 60 s and
-  three retries). The review is saved after each record, by one writer, with outcomes in
+  three retries). A server's Retry-After pauses every worker asking that host, not
+  only the request that got it. The review is saved after each record, by one writer, with outcomes in
   screening order whatever order they finish in; an interrupted run resumes with the
   records not saved yet. `retrieve_full_texts` and `screening_status` show the counts
   as they grow.
