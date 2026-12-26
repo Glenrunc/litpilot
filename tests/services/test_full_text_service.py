@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from litpilot.domain.export import MissingText
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
@@ -14,9 +15,17 @@ from litpilot.services.full_text import (
     add_full_texts,
     forget_failed_retrievals,
     full_text_counts,
+    missing_full_texts,
     retrieve_full_texts,
 )
-from litpilot.services.review import FullTextInfo, Review, SearchStatus, SourceSearch
+from litpilot.services.output_folder import output_files
+from litpilot.services.review import (
+    FullTextInfo,
+    Review,
+    SearchStatus,
+    SourceSearch,
+    TextKind,
+)
 from litpilot.services.screening import Reviewer, ScreeningError, Stage, record_decisions
 
 PROTOCOL = Protocol(
@@ -34,6 +43,7 @@ class Found:
     sha256: str
     pages: int
     text: str
+    kind: TextKind = TextKind.ARTICLE
 
 
 class FakeFinder:
@@ -318,3 +328,70 @@ def test_a_review_that_cannot_be_saved_stops_the_run() -> None:
     with pytest.raises(OSError, match=r"^disk full$"):
         retrieve_full_texts(review, finder, MemoryStore(), lambda: NOON, failing_save)
     assert finder.asked == ["1"]  # stopped after the first record
+
+
+def test_a_registry_text_is_kept_as_a_registry_text() -> None:
+    review = _review(("db:1",))
+
+    class RegistryFinder:
+        def fetch(self, record: Record) -> Found:
+            return Found("https://ct.test/NCT1", "ab" * 32, 0, "Registry record", TextKind.REGISTRY)
+
+    retrieve_full_texts(review, RegistryFinder(), MemoryStore(), lambda: NOON, lambda _: None)
+    assert review.full_texts["db:1"].kind is TextKind.REGISTRY
+
+
+# ---------------------------------------------------------------- texts to obtain
+
+
+def test_missing_full_texts_lists_the_records_sought_in_vain_only() -> None:
+    review = _review(("db:1", "db:2", "db:3"))
+    assert missing_full_texts(review) == []  # nothing sought yet
+    retrieve_full_texts(review, FakeFinder(), MemoryStore(), lambda: NOON, lambda _: None)
+    review.full_texts["db:3"] = FullTextInfo(False, NOON)  # failed without a reason
+    assert missing_full_texts(review) == [
+        MissingText(
+            record_id="db:2",
+            title="Distinct study number 2 about hospital records",
+            first_author=None,
+            year=None,
+            journal=None,
+            doi="10.1/2",
+            pmid=None,
+            reason="no open-access PDF found",
+            has_abstract=False,
+        ),
+        MissingText(
+            record_id="db:3",
+            title="Distinct study number 3 about hospital records",
+            first_author=None,
+            year=None,
+            journal=None,
+            doi="10.1/3",
+            pmid=None,
+            reason="",
+            has_abstract=False,
+        ),
+    ]
+
+
+def test_the_output_folder_lists_the_texts_to_obtain_and_status_points_to_them() -> None:
+    review = _review(("db:1", "db:2"))
+    before = output_files(review, NOON, "1.0", "x")
+    assert before["missing_full_texts.csv"] == (
+        "record_id,title,first_author,year,journal,doi,doi_url,pmid,reason,has_abstract,"
+        "abstract_verdict\n"
+    )
+    assert "missing" not in before["STATUS.md"]
+    retrieve_full_texts(review, FakeFinder(), MemoryStore(), lambda: NOON, lambda _: None)
+    files = output_files(review, NOON, "1.0", "retrieve_full_texts")
+    assert files["missing_full_texts.csv"].splitlines()[1] == (
+        "db:2,Distinct study number 2 about hospital records,,,,10.1/2,https://doi.org/10.1/2,"
+        ",no open-access PDF found,no,"
+    )
+    assert (
+        "Sought 2, retrieved 1, not retrieved 1, not sought yet 0.\n\n"
+        "1 full texts are missing: missing_full_texts.csv lists them (DOI link, PMID, why "
+        "each failed). Obtain the PDFs (library, the authors) and add them with "
+        "add_full_text or add_full_text_folder.\n\n## "
+    ) in files["STATUS.md"]

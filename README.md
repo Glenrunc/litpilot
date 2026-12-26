@@ -64,7 +64,7 @@ in Rayyan, Covidence or Zotero), the rest after screening elsewhere, or everythi
 | 5. Deduplication | Across all sources, with a log of every merge; versions of one work (preprint, paper, repository deposits) are linked and counted once. |
 | 6. Citation searching | Backward and forward from the included studies (OpenAlex), in rounds; earlier rounds and their decisions are kept. |
 | 7. Screening | Two blinded passes, a resolver and a human audit, on title and abstract, then on full text; automated passes run in isolated model sessions. |
-| 8. Full texts | Open-access PDFs (OpenAlex, arXiv, repositories, Europe PMC), or PDFs you add one by one or by folder. |
+| 8. Full texts | Open-access PDFs (OpenAlex, arXiv, repositories, Europe PMC), the registry record of a ClinicalTrials.gov trial, or PDFs you add one by one or by folder; a list of the PDFs still to obtain. |
 | 9. Data charting | An extractor and a verifier fill in the protocol's charting form; every value quotes the article. |
 | 10. Reporting | PRISMA-S search report (16 items), PRISMA 2020 flow diagram, RIS / CSV exports, and a folder kept up to date with all of it. |
 
@@ -116,8 +116,8 @@ Claude Desktop does not find it, e.g. from `which uv`):
 | Question and search strings | `suggest_terms`, `create_review`, `update_protocol`, `list_reviews` |
 | Search | `search_sources`, `search_status`, `search_authors`, `import_export`, `deduplicate`, `check_known_studies` |
 | Citation searching | `chase_citations`, `chase_next_round`, `drop_last_citation_round`, `set_stopping_rule` |
-| Screening | `screening_batch`, `record_screening`, `run_screening_pass`, `screening_status`, `screening_audit`, `amend_criteria`, `import_included` |
-| Full texts | `retrieve_full_texts`, `add_full_text`, `add_full_text_folder` |
+| Screening | `screening_batch`, `record_screening`, `run_screening_pass`, `run_abstract_pass`, `screening_status`, `screening_audit`, `amend_criteria`, `import_included` |
+| Full texts | `retrieve_full_texts`, `missing_full_texts`, `add_full_text`, `add_full_text_folder` |
 | Data charting | `set_extraction_form`, `run_extraction`, `extraction_status`, `export_extraction` |
 | Outputs | `export_records`, `prisma_report`, `set_output_folder`, `refresh_output_folder` |
 
@@ -158,8 +158,9 @@ creating a new review. It returns the new search strings, as `create_review` doe
 - **The output folder** (`set_output_folder`) is kept up to date instead: after every
   step that changes the review, litpilot rewrites, each file atomically and under fixed
   names, `STATUS.md` (the review's figures), the search, citation and included records
-  (CSV), the charting table, the PRISMA report and flow diagram, and the full text of
-  each study included on full text in `fulltext/`. `MANIFEST.json` gives the folder's
+  (CSV), the full texts still to obtain (`missing_full_texts.csv`), the charting table,
+  the PRISMA report and flow diagram, and the full text of each study included on full
+  text in `fulltext/`. `MANIFEST.json` gives the folder's
   format version, each CSV's columns and which file holds which study's text; the
   version only changes when a file or column is removed, renamed or changes meaning.
   litpilot removes the texts it no longer lists from `fulltext/` and touches nothing
@@ -233,12 +234,42 @@ open-access subset gives the article as JATS XML.
 
 - The link and SHA-256 of what was downloaded are kept with the review; `retry=True` seeks
   failed records again.
-- Records without an open-access PDF are reported as "not retrieved" in the PRISMA flow
-  diagram rather than judged on their abstract.
-- A PDF obtained another way (library access, the authors) is added with `add_full_text`,
-  or a folder of them (a reference manager's export) with `add_full_text_folder`, matched
-  only by a DOI the PDF states in its metadata or on its first page. A text already
-  screened on is never replaced.
+- A ClinicalTrials.gov record has no article: its whole registry record (API v2) is its
+  text, kept as a registry text rather than an article: titles, conditions, summary,
+  design, arms and interventions, enrolment, eligibility, outcomes and, when posted, the
+  results (participant flow, baseline characteristics, outcome values). PRISMA 2020
+  counts registry records as reports, so it counts as retrieved. Registry records sought
+  before this existed failed; `retry=True` seeks them again.
+- Records without a full text are reported as "not retrieved" in the PRISMA flow diagram.
+  `missing_full_texts` lists them, as does `missing_full_texts.csv` in the output folder
+  (STATUS.md says how many): record id, title, first author, year, journal, DOI and its
+  doi.org link, PMID, why the retrieval failed, whether there is an abstract, and the
+  verdict given on the abstract, if any. That is the list to request from a library or
+  the authors.
+- A PDF obtained another way is added with `add_full_text`, or a folder of them (a
+  reference manager's export) with `add_full_text_folder`, matched only by a DOI the PDF
+  states in its metadata or on its first page. A text already screened on is never
+  replaced.
+
+#### Judging on the abstract when a full text cannot be obtained
+
+Off by default. When some full texts cannot be obtained, `run_abstract_pass` (first,
+second, then resolver, with the full-text criteria) judges those records on their title
+and abstract, quoting the abstract, alongside the records that have a text. Only records
+whose retrieval was attempted and failed, and that have an abstract, are judged this way.
+The model is told to include a record only when its abstract shows that it meets every
+criterion, and otherwise to exclude it with "Not enough information in the abstract".
+
+- Each such decision is marked as made on the abstract (`basis="abstract"` in the review
+  file) and never counts as a full-text decision: PRISMA reports these records apart
+  ("assessed on abstract only, full text not obtained", with how many were included),
+  their exclusion reasons are left out of the full-text ones, and each pass says how many
+  of its decisions rest on an abstract. `included_full_text.csv` has a `basis` column.
+- Records included on their abstract are never charted: data charting needs a full text.
+- When the full text is added later (`add_full_text`, `add_full_text_folder`, or a
+  retrieval that succeeds on `retry=True`), the decisions made on the abstract move to the
+  screening history and the record is judged again on its text.
+- Cohen's kappa at full text covers both kinds of decisions.
 
 ### Screening done in another tool
 
@@ -358,7 +389,7 @@ three times (title, abstract, index terms), and a note warns when a string goes 
 | Imports (RIS, BibTeX, MEDLINE, WoS, Scopus CSV, litpilot's own RIS/CSV) | Done; checks against real exports pending ([what is needed](tests/fixtures/REAL_EXPORTS.md)) |
 | Deduplication with merge log, versions of one work linked | Done |
 | Screening: two passes, resolver, automated passes, human audit, imports from other tools | Done |
-| Full texts: open access and added PDFs | Done |
+| Full texts: open access, registry records, added PDFs, list of PDFs to obtain, optional judging on the abstract | Done |
 | Data charting (extractor and verifier, quoted values) | Done; not yet run on a real review |
 | PRISMA-S report, PRISMA 2020 flow diagram, exports, output folder with manifest | Done |
 | MCP server, reviews saved on disk | Done |

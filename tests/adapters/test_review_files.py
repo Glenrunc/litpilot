@@ -15,6 +15,7 @@ from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
 from litpilot.services.review import (
+    Basis,
     CitationSearch,
     CriteriaVersion,
     EarlierRun,
@@ -31,6 +32,7 @@ from litpilot.services.review import (
     SearchStatus,
     SourceSearch,
     StoppingRule,
+    TextKind,
 )
 
 PROTOCOL = Protocol(
@@ -417,7 +419,7 @@ def test_output_folder_loads_back_and_is_none_in_older_reviews(tmp_path: Path) -
 def test_a_saved_review_states_its_format_version(tmp_path: Path) -> None:
     ReviewFiles(tmp_path).save(_review())
     data = json.loads((tmp_path / "abc123def456" / "review.json").read_text(encoding="utf-8"))
-    assert data["format_version"] == FORMAT_VERSION == 3
+    assert data["format_version"] == FORMAT_VERSION == 4
 
 
 def test_a_review_saved_before_format_versions_loads_as_version_1(tmp_path: Path) -> None:
@@ -435,12 +437,12 @@ def test_a_review_from_a_newer_litpilot_is_refused_with_a_clear_message(tmp_path
     files.save(_review())
     path = tmp_path / "abc123def456" / "review.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["format_version"] = 4
+    data["format_version"] = 5
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ReviewFileError) as exc_info:
         files.load("abc123def456")
     assert str(exc_info.value) == (
-        f"{path} was saved by a newer litpilot (review format 4; this one reads up to 3): "
+        f"{path} was saved by a newer litpilot (review format 5; this one reads up to 4): "
         "update litpilot to open it"
     )
 
@@ -526,7 +528,7 @@ def test_criteria_versions_history_and_earlier_runs_are_saved(tmp_path: Path) ->
     review.earlier_runs = [EarlierRun("full_text", "first", old_run)]
     files.save(review)
     data = json.loads((tmp_path / "r1" / "review.json").read_text(encoding="utf-8"))
-    assert data["format_version"] == 3
+    assert data["format_version"] == 4
     loaded = files.load("r1")
     assert loaded is not None
     assert loaded.criteria_versions == review.criteria_versions
@@ -629,6 +631,88 @@ def test_the_stopping_rule_is_saved_and_older_reviews_load_the_default(tmp_path:
     old = files.load("r1")
     assert old is not None
     assert old.stopping_rule == StoppingRule(last_below=1, max_rounds=None)
+
+
+def test_registry_texts_are_saved_as_registry_texts(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.full_texts = {
+        "clinicaltrials:NCT1": FullTextInfo(True, DAY, "u", "h", 0, 900, kind=TextKind.REGISTRY)
+    }
+    files.save(review)
+    data = json.loads((tmp_path / "r1" / "review.json").read_text(encoding="utf-8"))
+    assert data["full_texts"]["clinicaltrials:NCT1"]["kind"] == "registry"
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.full_texts["clinicaltrials:NCT1"].kind is TextKind.REGISTRY
+
+
+def test_full_texts_saved_before_registry_texts_load_as_articles(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.full_texts = {"db:1": FullTextInfo(True, DAY, "u", "h", 3, 40)}
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["full_texts"]["db:1"]["kind"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = files.load("r1")
+    assert old is not None
+    assert old.full_texts["db:1"].kind is TextKind.ARTICLE
+
+
+def test_abstract_decisions_registry_texts_and_abstract_counts_are_saved(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    on_abstract = ScreeningDecision(Verdict.INCLUDE, "Fits", DAY, 1, Basis.ABSTRACT)
+    review.screening = {"full_text": {"first": {"db:1": on_abstract}}}
+    review.screening_history = {"full_text": {"second": {"db:2": [on_abstract]}}}
+    review.full_texts = {
+        "clinicaltrials:NCT1": FullTextInfo(True, DAY, "u", "h", 0, 900, kind=TextKind.REGISTRY)
+    }
+    review.screening_runs = {
+        "full_text": {"first": ScreeningRun("claude -p", "screening-v1", "ab", DAY, on_abstract=3)}
+    }
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["screening"]["full_text"]["first"]["db:1"]["basis"] == "abstract"
+    assert data["full_texts"]["clinicaltrials:NCT1"]["kind"] == "registry"
+    loaded = files.load("r1")
+    assert loaded is not None
+    assert loaded.screening == review.screening
+    assert loaded.screening["full_text"]["first"]["db:1"].basis is Basis.ABSTRACT
+    assert loaded.screening_history == review.screening_history
+    assert loaded.full_texts["clinicaltrials:NCT1"].kind is TextKind.REGISTRY
+    assert loaded.screening_runs["full_text"]["first"].on_abstract == 3
+
+
+def test_reviews_saved_before_abstract_decisions_load_as_full_text_and_articles(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    review = Review(id="r1", protocol=PROTOCOL)
+    review.screening = {
+        "full_text": {"first": {"db:1": ScreeningDecision(Verdict.EXCLUDE, "No", DAY)}}
+    }
+    review.full_texts = {"db:1": FullTextInfo(True, DAY, "u", "h", 3, 40)}
+    review.screening_runs = {
+        "full_text": {"first": ScreeningRun("claude -p", "screening-v1", "ab", DAY)}
+    }
+    files.save(review)
+    path = tmp_path / "r1" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["screening"]["full_text"]["first"]["db:1"]["basis"]
+    del data["full_texts"]["db:1"]["kind"]
+    del data["screening_runs"]["full_text"]["first"]["on_abstract"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = files.load("r1")
+    assert old is not None
+    assert old.screening["full_text"]["first"]["db:1"].basis is Basis.FULL_TEXT
+    assert old.full_texts["db:1"].kind is TextKind.ARTICLE
+    assert old.screening_runs["full_text"]["first"].on_abstract == 0
 
 
 OTHER_PROTOCOL = Protocol(

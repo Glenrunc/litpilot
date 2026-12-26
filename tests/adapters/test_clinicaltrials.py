@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
-from litpilot.adapters.clinicaltrials import FIELDS, PAGE_SIZE, search_clinicaltrials
+from litpilot.adapters.clinicaltrials import FIELDS, PAGE_SIZE, registry_text, search_clinicaltrials
 from litpilot.adapters.http import Throttle
 from litpilot.domain.api_queries import ClinicalTrialsQuery
 from litpilot.domain.record import Record
@@ -171,3 +171,242 @@ def test_query_warnings_become_search_warnings() -> None:
     client, _ = _serve({"totalCount": 0, "studies": []})
     result = search_clinicaltrials(warned, client, _throttle())
     assert (result.notes, result.warnings) == (("n",), ("w",))
+
+
+# ------------------------------------------------------------------- registry text
+
+STUDY = "clinicaltrials_study_NCT00886483.json"
+
+
+def _blocks(text: str) -> dict[str, str]:
+    """Each blank-line separated block, by its first line."""
+    return {block.split("\n", 1)[0]: block for block in text.split("\n\n")}
+
+
+def test_registry_text_gives_the_study_s_identity_and_design() -> None:
+    text = registry_text(_load(STUDY))
+    assert text.startswith(
+        "ClinicalTrials.gov registry record NCT00886483 (a trial registration, not an "
+        "article)\n"
+        "Title: Pilot Feasibility Study of Neurofeedback for Attention Deficit Hyperactivity "
+        "Disorder (ADHD)\n"
+        "Official title: Pilot Explorations of Neurofeedback Issues in ADHD\n"
+        "Conditions: Attention Deficit Hyperactivity Disorder\n"
+        "Keywords: Neurofeedback\n\n"
+        "Brief summary\nNeurofeedback is increasingly advocated for treatment of ADHD"
+    )
+    assert _blocks(text)["Design"] == (
+        "Design\n"
+        "Study type: interventional\n"
+        "Phases: na\n"
+        "Allocation: randomized\n"
+        "Intervention model: parallel\n"
+        "Primary purpose: treatment\n"
+        "Masking: quadruple (participant, care provider, investigator, outcomes assessor)\n"
+        "Enrolment: 39 (actual)\n"
+        "Status: completed"
+    )
+
+
+def test_registry_text_gives_arms_eligibility_and_outcomes() -> None:
+    text = registry_text(_load(STUDY))
+    arms = _blocks(text)["Arms and interventions"]
+    assert "\n- Active neurofeedback (active comparator): In the active neurofeedback" in arms
+    assert "\n  Interventions: Device: Sham neurofeedback\n" in arms
+    assert "\n- Intervention Sham neurofeedback (device): Active neurofeedback vs. sham" in arms
+    eligibility = _blocks(text)["Eligibility"]
+    assert eligibility.startswith("Eligibility\nSex: all\nAges: 6 Years to 12 Years\n")
+    assert "* Age 6-12 inclusive." in text
+    assert (
+        "- Primary: Necessary Duration of Treatment (The necessary duration of treatments "
+    ) in _blocks(text)["Outcomes"]
+    assert "[time frame: 2 years]\n" in _blocks(text)["Outcomes"]
+
+
+def test_registry_text_gives_the_posted_results() -> None:
+    blocks = _blocks(registry_text(_load(STUDY)))
+    assert "Results posted on the registry" in blocks
+    assert blocks["Participant flow"] == (
+        "Participant flow\n"
+        "- STARTED: Active Neurofeedback 26, Sham Neurofeedback 13\n"
+        "- Completed 20 Treatments: Active Neurofeedback 25, Sham Neurofeedback 11\n"
+        "- COMPLETED: Active Neurofeedback 24, Sham Neurofeedback 10\n"
+        "- NOT COMPLETED: Active Neurofeedback 2, Sham Neurofeedback 3\n"
+        "- Withdrawn, Lost to Follow-up: Active Neurofeedback 0, Sham Neurofeedback 1\n"
+        "- Withdrawn, Pursue medications: Active Neurofeedback 1, Sham Neurofeedback 2\n"
+        "- Withdrawn, Distance to center, poor grades: Active Neurofeedback 1, Sham "
+        "Neurofeedback 0"
+    )
+    baseline = blocks["Baseline characteristics"]
+    assert (
+        "- Age, Continuous [mean, years]\n  Active Neurofeedback 9.0 (standard deviation "
+        "1.5); Sham Neurofeedback 8.7 (standard deviation 2.1); Total 8.9 (standard "
+        "deviation 1.8)"
+    ) in baseline
+    assert "  Female: Active Neurofeedback 4; Sham Neurofeedback 9; Total 13" in baseline
+    outcomes = blocks["Outcome results"]
+    assert (
+        "- primary outcome: Frequency Advisability Outcome (2X vs. 3X/wk) #1 Parent & Child "
+        "Satisfaction [mean, units on a scale]\n"
+        "  Time frame: 24 treatments ~ 8-12 weeks\n"
+        "  Population: Those completing 24 treatments\n"
+        "  x2 wk Satisfaction: Active Neurofeedback 5.21 (standard deviation 1.80); Sham "
+        "Neurofeedback 5.40 (standard deviation 1.07)\n"
+        "  x 3/wk Satisfaction: Active Neurofeedback 5.62 (standard deviation 1.27); Sham "
+        "Neurofeedback 5.08 (standard deviation 1.73)"
+    ) in outcomes
+    assert "  Neurofeedback 26; Sham Neurofeedback 13\n" in outcomes  # no class title
+
+
+def test_registry_text_says_when_no_results_are_posted() -> None:
+    study = {
+        "protocolSection": {
+            "identificationModule": {"nctId": "NCT01883765", "briefTitle": "Efficacy"},
+            "designModule": {"enrollmentInfo": {"count": 118, "type": "ACTUAL"}},
+        }
+    }
+    assert registry_text(study) == (
+        "ClinicalTrials.gov registry record NCT01883765 (a trial registration, not an "
+        "article)\nTitle: Efficacy\n\nDesign\nEnrolment: 118 (actual)\n\n"
+        "Results: none posted on the registry."
+    )
+
+
+def test_registry_text_gives_limits_and_analyses_of_an_outcome() -> None:
+    measure = {
+        "type": "SECONDARY",
+        "title": "Symptoms",
+        "paramType": "MEDIAN",
+        "dispersionType": "Inter-Quartile Range",
+        "groups": [{"id": "OG000", "title": "NF"}],
+        "classes": [
+            {
+                "categories": [
+                    {
+                        "title": "Week 8",
+                        "measurements": [{"groupId": "OG000", "value": "3", "lowerLimit": "1"}],
+                    }
+                ]
+            }
+        ],
+        "analyses": [{"statisticalMethod": "ANCOVA", "pValue": "0.04"}, {}, {"pValue": "0.5"}],
+    }
+    study = {
+        "protocolSection": {"identificationModule": {"nctId": "NCT1"}},
+        "resultsSection": {"outcomeMeasuresModule": {"outcomeMeasures": [measure]}},
+    }
+    assert registry_text(study).endswith(
+        "Results posted on the registry\n\nOutcome results\n"
+        "- secondary outcome: Symptoms [median]\n"
+        "  Week 8: NF 3 (inter-quartile range 1 to ?)\n"
+        "  Analysis: ANCOVA, p = 0.04\n"
+        "  Analysis: method not given, p = 0.5"
+    )
+
+
+def test_registry_text_needs_the_nct_number() -> None:
+    with pytest.raises(SourceError, match=r"^clinicaltrials: the study has no NCT number$"):
+        registry_text({"protocolSection": {}})
+
+
+SPARSE = {
+    "protocolSection": {
+        "identificationModule": {"nctId": "NCT2"},
+        "descriptionModule": {"detailedDescription": "Two sites, twelve weeks."},
+        "conditionsModule": {"conditions": ["ADHD", "Insomnia"], "keywords": ["EEG", "sleep"]},
+        "designModule": {"phases": ["PHASE1", "PHASE2"], "enrollmentInfo": {"type": "ESTIMATED"}},
+        "armsInterventionsModule": {
+            "armGroups": [
+                {"type": "EXPERIMENTAL", "interventionNames": ["Device: A", "Device: B"]}
+            ],
+            "interventions": [{"type": "DEVICE"}],
+        },
+        "outcomesModule": {
+            "primaryOutcomes": [{"timeFrame": "8 weeks"}],
+            "secondaryOutcomes": [{"measure": "Sleep onset"}],
+        },
+    },
+    "resultsSection": {
+        "participantFlowModule": {
+            "groups": [{"id": "FG000", "title": "NF"}],
+            "periods": [
+                {
+                    "milestones": [{"achievements": [{"groupId": "FG000"}, {"groupId": "FG9"}]}],
+                    "dropWithdraws": [
+                        {"reasons": [{"groupId": "FG9", "numSubjects": "2"}, {"groupId": "FG000"}]}
+                    ],
+                }
+            ],
+        },
+        "baselineCharacteristicsModule": {
+            "groups": [{"id": "BG000", "title": "NF"}],
+            "measures": [
+                {
+                    "unitOfMeasure": "years",
+                    "classes": [
+                        {
+                            "title": "Age",
+                            "categories": [
+                                {
+                                    "title": "Women",
+                                    "measurements": [
+                                        {"groupId": "BG000", "value": "30", "spread": "4"},
+                                        {"groupId": "BG9"},
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+        "outcomeMeasuresModule": {
+            "outcomeMeasures": [
+                {
+                    "type": "PRIMARY",
+                    "groups": [{"id": "OG000", "title": "NF"}],
+                    "classes": [
+                        {
+                            "categories": [
+                                {
+                                    "measurements": [
+                                        {"groupId": "OG000", "value": "2", "upperLimit": "5"}
+                                    ]
+                                }
+                            ]
+                        }
+                    ],
+                    "analyses": [{"statisticalMethod": "t-test"}],
+                }
+            ]
+        },
+    },
+}
+
+
+def test_registry_text_of_a_sparse_record_names_what_is_missing() -> None:
+    assert registry_text(SPARSE) == (
+        "ClinicalTrials.gov registry record NCT2 (a trial registration, not an article)\n"
+        "Conditions: ADHD; Insomnia\n"
+        "Keywords: EEG; sleep\n\n"
+        "Detailed description\nTwo sites, twelve weeks.\n\n"
+        "Design\nPhases: phase1, phase2\n\n"
+        "Arms and interventions\n"
+        "- Arm (experimental)\n"
+        "  Interventions: Device: A; Device: B\n"
+        "- Intervention Intervention (device)\n\n"
+        "Outcomes\n"
+        "- Primary: [time frame: 8 weeks]\n"
+        "- Secondary: Sleep onset\n\n"
+        "Results posted on the registry\n\n"
+        "Participant flow\n"
+        "- Milestone: NF ?, group ?\n"
+        "- Withdrawn, reason not given: group 2, NF ?\n\n"
+        "Baseline characteristics\n"
+        "- Measure [years]\n"
+        "  Age / Women: NF 30 (spread 4); group not given\n\n"
+        "Outcome results\n"
+        "- primary outcome: title not given\n"
+        "  NF 2 (? to 5)\n"
+        "  Analysis: t-test"
+    )

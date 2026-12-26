@@ -2,6 +2,7 @@ import dataclasses
 import hashlib
 import io
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -24,6 +25,7 @@ from litpilot.adapters.full_text import (
 )
 from litpilot.adapters.http import USER_AGENT, Throttle
 from litpilot.domain.record import Record
+from litpilot.services.review import TextKind
 
 PDF = make_pdf([["Redacting customer data", "before prompting."], ["Second page."]])
 WORK = {
@@ -543,3 +545,54 @@ def test_extracted_text_is_made_encodable(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_text_without_surrogates_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     assert extract_text(PDF)[0] == "Redacting customer data\nbefore prompting.\n\nSecond page."
+
+
+# ------------------------------------------------------------- registry records
+
+STUDY_JSON = (
+    Path(__file__).parent.parent / "fixtures" / "api" / "clinicaltrials_study_NCT00886483.json"
+).read_bytes()
+TRIAL = Record("clinicaltrials", "NCT00886483", "Pilot Explorations of Neurofeedback Issues")
+
+
+def _no_openalex(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"OpenAlex must not be asked for a registry record: {request.url}")
+
+
+def test_a_registry_record_gets_its_whole_registry_record_as_its_text() -> None:
+    def registry(request: httpx.Request) -> httpx.Response:
+        assert request.url == "https://clinicaltrials.gov/api/v2/studies/NCT00886483"
+        return httpx.Response(200, content=STUDY_JSON)
+
+    fetcher, seen = _fetcher(_no_openalex, registry, api_key="secret")
+    found = fetcher.fetch(TRIAL)
+    assert (found.url, found.sha256, found.pages, found.kind) == (
+        "https://clinicaltrials.gov/api/v2/studies/NCT00886483",
+        hashlib.sha256(STUDY_JSON).hexdigest(),
+        0,
+        TextKind.REGISTRY,
+    )
+    assert found.text.startswith("ClinicalTrials.gov registry record NCT00886483 ")
+    assert "Enrolment: 39 (actual)" in found.text
+    assert len(seen) == 1
+    assert "authorization" not in seen[0].headers  # the OpenAlex key never leaves OpenAlex
+
+
+def test_an_article_is_still_an_article() -> None:
+    fetcher, _ = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
+    assert fetcher.fetch(_record()).kind is TextKind.ARTICLE
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (httpx.Response(404, text="not found"), r"^ClinicalTrials.gov: HTTP 404"),
+        (httpx.Response(200, text="<html>maintenance</html>"), r"^Expecting value"),
+    ],
+)
+def test_a_registry_record_that_cannot_be_read_fails_with_the_reason(
+    response: httpx.Response, reason: str
+) -> None:
+    fetcher, _ = _fetcher(_no_openalex, lambda _: response)
+    with pytest.raises(FullTextError, match=reason):
+        fetcher.fetch(TRIAL)

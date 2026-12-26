@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from litpilot.domain.chasing import ChaseResult, Seeds
-from litpilot.domain.export import CSV_COLUMNS
+from litpilot.domain.export import CSV_COLUMNS, MISSING_COLUMNS
 from litpilot.domain.extraction import FormField
 from litpilot.domain.protocol import Concept, Framework, Protocol
 from litpilot.domain.record import Record
@@ -67,6 +67,7 @@ def test_a_new_review_gets_every_file_with_headers_only_where_nothing_exists_yet
             "citations.csv",
             "included_title_abstract.csv",
             "included_full_text.csv",
+            "missing_full_texts.csv",
             "prisma.md",
             "prisma_flow.svg",
             "MANIFEST.json",
@@ -287,7 +288,8 @@ def test_the_manifest_gives_the_format_version_and_each_file_s_columns() -> None
     )
     columns = {name: entry.get("columns") for name, entry in manifest["files"].items()}
     assert columns["search.csv"] == list(CSV_COLUMNS)
-    assert columns["included_full_text.csv"] == list(CSV_COLUMNS)
+    assert columns["included_full_text.csv"] == [*CSV_COLUMNS, "basis"]
+    assert columns["missing_full_texts.csv"] == list(MISSING_COLUMNS)
     assert columns["citations.csv"] == [*CSV_COLUMNS, "round"]
     assert columns["extraction.csv"] == _rows(files["extraction.csv"])[0]
     assert (columns["STATUS.md"], columns["prisma.md"], columns["prisma_flow.svg"]) == (
