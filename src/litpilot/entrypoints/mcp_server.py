@@ -64,9 +64,10 @@ Steps:
    versions got contradictory verdicts are listed for the resolver), and
    screening_audit draws a sample for a human (reviewer="human");
    calling it again draws a new round of other records.
-   Then retrieve_full_texts (retry=True seeks failed ones again; add_full_text for PDFs
-   the user obtains another way, add_full_text_folder for a folder of them, matched by
-   DOI) and
+   Then retrieve_full_texts (retry=True seeks failed ones again). missing_full_texts
+   lists the texts it
+   could not get, for the user to request (library, the authors): add_full_text for a
+   PDF the user obtains, add_full_text_folder for a folder of them, matched by DOI. Then
    repeat with stage="full_text"; export_records with
    which="included_full_text" gives the included studies. To change a stage's criteria
    afterwards (a protocol amendment), amend_criteria records the new version, then the
@@ -116,6 +117,7 @@ TOOL_NAMES = (
     "retrieve_full_texts",
     "add_full_text",
     "add_full_text_folder",
+    "missing_full_texts",
     "import_included",
     "set_extraction_form",
     "run_extraction",

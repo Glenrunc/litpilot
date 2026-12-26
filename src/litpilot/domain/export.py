@@ -10,6 +10,7 @@ back to the PRISMA counts. The PMID goes in a note rather than AN, because impor
 import csv
 import io
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from litpilot.domain.dedup import MergedRecord
 
@@ -105,6 +106,65 @@ def to_csv(records: Sequence[MergedRecord], rounds: Sequence[int] | None = None)
                 "; ".join(merged.sources),
                 "; ".join(merged.members),
                 *([rounds[i - 1]] if rounds is not None else []),
+            ]
+        )
+    return buffer.getvalue()
+
+
+DOI_RESOLVER = "https://doi.org/"
+
+
+@dataclass(frozen=True)
+class MissingText:
+    """A record included on title and abstract whose full text was not retrieved."""
+
+    record_id: str
+    title: str
+    first_author: str | None
+    year: int | None
+    journal: str | None
+    doi: str | None
+    pmid: str | None
+    reason: str  # why it was not retrieved
+    has_abstract: bool
+
+    @property
+    def doi_url(self) -> str | None:
+        return DOI_RESOLVER + self.doi if self.doi else None
+
+
+MISSING_COLUMNS = (
+    "record_id",
+    "title",
+    "first_author",
+    "year",
+    "journal",
+    "doi",
+    "doi_url",
+    "pmid",
+    "reason",
+    "has_abstract",
+)
+
+
+def missing_csv(missing: Sequence[MissingText]) -> str:
+    """The full texts to obtain, one row per record; has_abstract is yes or no."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(MISSING_COLUMNS)
+    for m in missing:
+        writer.writerow(
+            [
+                m.record_id,
+                m.title,
+                m.first_author,
+                m.year,
+                m.journal,
+                m.doi,
+                m.doi_url,
+                m.pmid,
+                _one_line(m.reason),
+                "yes" if m.has_abstract else "no",
             ]
         )
     return buffer.getvalue()

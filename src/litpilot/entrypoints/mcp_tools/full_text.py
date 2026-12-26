@@ -1,5 +1,6 @@
 """MCP tools. Full texts: open-access retrieval and PDFs the user adds."""
 
+from dataclasses import asdict
 from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -12,6 +13,7 @@ from litpilot.services.full_text import (
     add_full_texts,
     forget_failed_retrievals,
     full_text_counts,
+    missing_full_texts,
     retrieve_full_texts,
 )
 from litpilot.services.screening import ScreeningError, Stage, included
@@ -22,7 +24,7 @@ STEP = "retrieve_full_texts"
 class FullTextTools:
     """Each name in NAMES is one MCP tool."""
 
-    NAMES = ("retrieve_full_texts", "add_full_text_folder", "add_full_text")
+    NAMES = ("retrieve_full_texts", "add_full_text_folder", "add_full_text", "missing_full_texts")
 
     def __init__(self, context: ToolContext) -> None:
         self.context = context
@@ -130,5 +132,20 @@ class FullTextTools:
             "record_id": key,
             "pages": found.pages,
             "chars": len(found.text),
+            "full_texts": full_text_counts(review)._asdict(),
+        }
+
+    def missing_full_texts(self, review_id: str) -> dict[str, Any]:
+        """The full texts to obtain: each record included on title and abstract whose
+        full text was sought but not retrieved, with its title, first author, year,
+        journal, DOI and doi.org link, PMID, why it failed and whether it has an
+        abstract. Obtain the PDFs (library,
+        the authors) and add them with add_full_text or add_full_text_folder; with an
+        output folder, the same list is missing_full_texts.csv."""
+        review = self.context.review(review_id)
+        missing = missing_full_texts(review)
+        return {
+            "missing": len(missing),
+            "records": [{**asdict(m), "doi_url": m.doi_url} for m in missing],
             "full_texts": full_text_counts(review)._asdict(),
         }

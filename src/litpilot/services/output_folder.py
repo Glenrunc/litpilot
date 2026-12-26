@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol as Port
 
-from litpilot.domain.export import to_csv
+from litpilot.domain.export import missing_csv, to_csv
 from litpilot.domain.extraction import charting_csv
 from litpilot.domain.prisma import flow_svg, to_markdown
 from litpilot.domain.record import text_file_name
@@ -29,7 +29,7 @@ from litpilot.services.citations import (
     stopping_verdict,
 )
 from litpilot.services.extraction import charting_rows
-from litpilot.services.full_text import full_text_counts
+from litpilot.services.full_text import full_text_counts, missing_full_texts
 from litpilot.services.report import build_report
 from litpilot.services.review import Review, stale_sources
 from litpilot.services.screening import (
@@ -48,6 +48,7 @@ FILE_NAMES = (
     "citations.csv",
     "included_title_abstract.csv",
     "included_full_text.csv",
+    "missing_full_texts.csv",
     "prisma.md",
     "prisma_flow.svg",
     "MANIFEST.json",
@@ -87,6 +88,7 @@ def output_files(
         "citations.csv": citation_export(review)[1],
         "included_title_abstract.csv": to_csv(included(review, Stage.TITLE_ABSTRACT)),
         "included_full_text.csv": to_csv(included(review, Stage.FULL_TEXT)),
+        "missing_full_texts.csv": missing_csv(missing_full_texts(review)),
         "prisma.md": to_markdown(report),
         "prisma_flow.svg": flow_svg(report),
     }
@@ -282,6 +284,18 @@ def _amendment_lines(review: Review) -> list[str]:
     ]
 
 
+def _missing_lines(missing: int) -> list[str]:
+    """Where the missing full texts are listed."""
+    if not missing:
+        return []
+    return [
+        f"{missing} full texts are missing: missing_full_texts.csv lists them (DOI link, "
+        "PMID, why each failed). Obtain the PDFs (library, the authors) and add them with "
+        "add_full_text or add_full_text_folder.",
+        "",
+    ]
+
+
 def status_markdown(review: Review, now: datetime, version: str, step: str) -> str:
     """The review's figures for both stages, its full texts and its citation rounds."""
     ta = screening_status(review, Stage.TITLE_ABSTRACT)
@@ -324,6 +338,7 @@ def status_markdown(review: Review, now: datetime, version: str, step: str) -> s
         f"Sought {texts.sought}, retrieved {texts.retrieved}, not retrieved "
         f"{texts.not_retrieved}, not sought yet {texts.pending}.",
         "",
+        *_missing_lines(texts.not_retrieved),
         "## Citation rounds",
         "",
     ]

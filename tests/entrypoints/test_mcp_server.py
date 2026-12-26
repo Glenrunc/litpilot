@@ -144,7 +144,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_thirty_two_tools_with_instructions() -> None:
+async def test_lists_the_thirty_three_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -173,6 +173,7 @@ async def test_lists_the_thirty_two_tools_with_instructions() -> None:
         "retrieve_full_texts",
         "add_full_text",
         "add_full_text_folder",
+        "missing_full_texts",
         "import_included",
         "set_extraction_form",
         "run_extraction",
@@ -1629,6 +1630,58 @@ async def test_full_texts_are_retrieved_then_screened_with_a_checked_quote(
     assert exported["records"] == 1
 
 
+def _openalex_with_abstract(_: Protocol) -> SourceResult:
+    abstract = "In this trial, interval training lowered HbA1c in 52 adults."
+    records = (
+        Record("openalex", "W1", TITLE, doi="10.1/a"),
+        Record(
+            "openalex",
+            "W2",
+            "Another study title long enough to compare",
+            authors=("Okafor, C",),
+            year=2024,
+            doi="10.1/b",
+            abstract=abstract,
+        ),
+    )
+    return SourceResult("openalex", "OA Q", 2, records)
+
+
+@pytest.mark.anyio
+async def test_the_full_texts_not_retrieved_are_listed_to_be_obtained() -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    searchers = {"pubmed": _pubmed, "openalex": _openalex_with_abstract}
+    sources = Sources(searchers, _chaser, _suggest, judge=lambda m: _Judge(m, []), finder=_Finder())
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        for reviewer in ("first", "second"):
+            await _screen(client, reviewer, {"pubmed:1": "include", "openalex:W2": "include"})
+        before = await _call(client, "missing_full_texts", review_id="r1")
+        await _call(client, "retrieve_full_texts", review_id="r1")
+        missing = await _call(client, "missing_full_texts", review_id="r1")
+    assert before["missing"] == 0  # not sought yet
+    assert missing == {
+        "missing": 1,
+        "records": [
+            {
+                "record_id": "openalex:W2",
+                "title": "Another study title long enough to compare",
+                "first_author": "Okafor, C",
+                "year": 2024,
+                "journal": None,
+                "doi": "10.1/b",
+                "doi_url": "https://doi.org/10.1/b",
+                "pmid": None,
+                "reason": "no open-access PDF found",
+                "has_abstract": True,
+            }
+        ],
+        "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 1, "pending": 0},
+    }
+
+
 @pytest.mark.anyio
 async def test_a_pdf_the_user_obtained_is_added_and_screened(tmp_path: Path) -> None:
     pdf = tmp_path / "w2.pdf"
@@ -2826,6 +2879,7 @@ async def test_output_folder_is_written_at_once_and_after_each_step(tmp_path: Pa
         "citations.csv",
         "included_title_abstract.csv",
         "included_full_text.csv",
+        "missing_full_texts.csv",
         "prisma.md",
         "prisma_flow.svg",
         "MANIFEST.json",

@@ -4,7 +4,8 @@ Each included record is sought once (forget_failed_retrievals lets the failed on
 sought again); the outcome (retrieved, or why not) is kept on the
 review with the PDF's link and SHA-256, and the extracted text is stored apart, so the
 review file stays small. Records sought but not retrieved are reported in the PRISMA flow
-diagram ("reports not retrieved") instead of being screened on their abstract.
+diagram ("reports not retrieved") and listed by missing_full_texts, for the user to obtain
+and add.
 """
 
 from collections.abc import Callable, Sequence
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from litpilot.domain.dedup import MergedRecord
+from litpilot.domain.export import MissingText
 from litpilot.services.review import Clock, FoundText, FullTextFinder, FullTextInfo, Review
 from litpilot.services.screening import ScreeningError, Stage, TextStore, included
 
@@ -160,3 +162,29 @@ def full_text_counts(review: Review) -> FullTextCounts:
     return FullTextCounts(
         len(keys), retrieved, not_retrieved, len(keys) - retrieved - not_retrieved
     )
+
+
+def missing_full_texts(review: Review) -> list[MissingText]:
+    """The records included on title and abstract whose full text was sought and not
+    retrieved, in screening order, with what is needed to request them (library, the
+    authors)."""
+    missing: list[MissingText] = []
+    for merged in included(review, Stage.TITLE_ABSTRACT):
+        key, r = merged.members[0], merged.record
+        info = review.full_texts.get(key)
+        if info is None or info.retrieved:
+            continue
+        missing.append(
+            MissingText(
+                record_id=key,
+                title=r.title,
+                first_author=r.authors[0] if r.authors else None,
+                year=r.year,
+                journal=r.journal,
+                doi=r.doi,
+                pmid=r.pmid,
+                reason=info.reason or "",
+                has_abstract=bool(r.abstract),
+            )
+        )
+    return missing
