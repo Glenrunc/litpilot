@@ -179,13 +179,29 @@ def test_edit_and_save_protocol(client: TestClient, store: ReviewStore) -> None:
     edit = client.get(f"{location}/edit").text
     assert 'action="/reviews/r1/protocol"' in edit
     assert "Diabetes Mellitus, Type 2</textarea>" in edit
+    assert '<input name="reason" value="" required' in edit
     saved = client.post(
-        f"{location}/protocol", data={**FORM, "title": "Renamed"}, follow_redirects=False
+        f"{location}/protocol",
+        data={**FORM, "title": "Renamed", "reason": "Clearer title"},
+        follow_redirects=False,
     )
     assert (saved.status_code, saved.headers["location"]) == (303, "/reviews/r1")
     review = store.get("r1")
     assert review is not None
-    assert review.protocol.title == "Renamed"
+    assert (review.protocol.title, review.protocol_version) == ("Renamed", 2)
+    assert review.protocol_amendments[0].reason == "Clearer title"
+
+
+def test_saving_a_protocol_needs_a_reason(client: TestClient) -> None:
+    location = _create(client)
+    response = client.post(f"{location}/protocol", data={**FORM, "title": "Renamed"})
+    assert response.status_code == 422
+    assert "Give the reason for changing the protocol" in response.text
+    assert "Edit protocol" in response.text
+
+
+def test_the_new_review_form_asks_for_no_reason(client: TestClient) -> None:
+    assert 'name="reason"' not in client.get("/").text
 
 
 def test_save_invalid_protocol_shows_edit_form(client: TestClient) -> None:

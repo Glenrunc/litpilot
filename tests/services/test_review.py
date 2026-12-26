@@ -87,19 +87,12 @@ def test_store_default_ids_are_12_hex_characters() -> None:
 # -------------------------------------------------------------------- protocol edit
 
 
-def test_update_protocol_drops_search_results() -> None:
-    review = _review()
-    review.searches = {"x": SourceSearch(SearchStatus.DONE, _result("x", "1"))}
-    update_protocol(review, OTHER)
-    assert (review.protocol, review.searches) == (OTHER, {})
-
-
 @pytest.mark.parametrize("status", [SearchStatus.PENDING, SearchStatus.RUNNING])
 def test_update_protocol_refused_while_searching(status: SearchStatus) -> None:
     review = _review()
     review.searches = {"x": SourceSearch(status)}
     with pytest.raises(ReviewBusyError, match="Wait for the running search"):
-        update_protocol(review, OTHER)
+        update_protocol(review, OTHER, "fix", lambda: NOON)
     assert review.protocol == PROTOCOL
 
 
@@ -321,7 +314,7 @@ def test_exact_error_messages() -> None:
     review = _review()
     review.searches = {"x": SourceSearch(SearchStatus.RUNNING)}
     with pytest.raises(ReviewBusyError) as busy:
-        update_protocol(review, OTHER)
+        update_protocol(review, OTHER, "fix", lambda: NOON)
     with pytest.raises(ImportFormatError) as unnamed:
         import_export(_review(), "f.ris", "", "TY  - JOUR\nER  - \n")
     assert (str(busy.value), str(unnamed.value)) == (
