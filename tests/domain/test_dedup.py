@@ -679,7 +679,7 @@ def test_data_prefix_counts_only_on_a_repository_doi(doi: str | None) -> None:
     assert _attached_groups(records) == [("db:a",), ("db:d",)]
 
 
-@pytest.mark.parametrize("prefix", ["Erratum for", "Retraction of", "Correction to:"])
+@pytest.mark.parametrize("prefix", ["Erratum for", "Retraction of:", "Correction to:"])
 def test_connecting_word_after_the_prefix_is_not_part_of_the_cited_title(prefix: str) -> None:
     records = [_rec("a", ARTICLE_TITLE, **BARTH), _rec("n", f"{prefix} {ARTICLE_TITLE}")]
     assert _attached(records).records[0].notices == (("db:n",),)
@@ -703,3 +703,73 @@ def test_deduplicate_alone_keeps_every_record_in_a_group() -> None:
     records = [_rec("a", ARTICLE_TITLE, **BARTH), _rec("n", "Erratum: " + ARTICLE_TITLE, **BARTH)]
     assert _groups(records) == [("db:a",), ("db:n",)]
     assert _attached_groups(records) == [("db:a",)]
+
+
+HALLUX = "Scarf osteotomy for hallux valgus: surgical technique and early results"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Correction of hallux valgus deformity with scarf osteotomy: a randomised trial",
+        "Retraction cord versus paste for gingival displacement before impressions",
+        "Retracted publications in orthopaedic surgery: a bibliometric study",
+        "Erratum rates in surgical journals over two decades",
+    ],
+)
+def test_an_article_starting_with_a_notice_word_is_not_a_notice(title: str) -> None:
+    # Adversarial review: such a study citing another record's DOI was hidden as its notice.
+    study = _rec(
+        "s", title, abstract="Technique described before (doi:10.1016/j.foot.2015.01.002)."
+    )
+    records = [_rec("a", HALLUX, doi="10.1016/j.foot.2015.01.002"), study]
+    assert [(m.members, m.notices) for m in _attached(records).records] == [
+        (("db:a",), ()),
+        (("db:s",), ()),
+    ]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Erratum",
+        "Erratum.",
+        "Correction to " + HALLUX,
+        "Author Correction : " + HALLUX,
+        "RETRACTED ARTICLE: " + HALLUX,
+        "Retraction of: " + HALLUX,
+        "Correction - " + HALLUX,
+    ],
+)
+def test_notice_forms_that_are_attached(title: str) -> None:
+    notice = _rec("n", title, abstract="Correction to doi:10.1016/j.foot.2015.01.002.")
+    records = [_rec("a", HALLUX, doi="10.1016/j.foot.2015.01.002"), notice]
+    assert _attached(records).records[0].notices == (("db:n",),)
+
+
+def test_notice_citing_two_articles_by_doi_is_not_attached_by_doi() -> None:
+    erratum = _rec(
+        "n",
+        "Erratum",
+        abstract="In doi:10.1016/j.zzz.2020.1, ref 12 should be 10.1016/j.aaa.2019.1.",
+    )
+    records = [
+        _rec(
+            "z", "Statins in older adults with chronic kidney disease", doi="10.1016/j.zzz.2020.1"
+        ),
+        _rec("a", "Aspirin for the primary prevention of stroke", doi="10.1016/j.aaa.2019.1"),
+        erratum,
+    ]
+    assert _attached_groups(records) == [("db:z",), ("db:a",), ("db:n",)]
+
+
+def test_notice_cited_by_doi_still_needs_an_author_in_common() -> None:
+    deposit = _rec(
+        "d",
+        "Data for: Air pollution and asthma admissions in Lisbon",
+        doi="10.5281/zenodo.123",
+        authors=("Silva, Ana",),
+        abstract="Methods follow 10.1016/j.aaa.2019.1.",
+    )
+    article = _rec("a", "Aspirin for stroke prevention", doi="10.1016/j.aaa.2019.1", **BARTH)
+    assert _attached_groups([article, deposit]) == [("db:a",), ("db:d",)]

@@ -51,7 +51,7 @@ MIN_TITLE_LENGTH = 30
 _CORRECTION_PREFIXES = (
     *("editorial expression of concern", "expression of concern", "notice of retraction"),
     *("publisher correction", "authors correction", "author correction"),
-    *("retraction notice", "retraction note", "retraction", "retracted"),
+    *("retraction notice", "retraction note", "retraction", "retracted article", "retracted"),
     *("erratum", "corrigendum", "correction"),
 )
 _OTHER_NOTICE_PREFIXES = ("comment", "reply")
@@ -66,6 +66,10 @@ _DEPOSIT_PREFIXES = (
 DEPOSIT_DOI_PREFIXES = (
     *("10.5281/zenodo.", "10.6084/", "10.5061/dryad.", "10.17605/", "10.7910/dvn/"),
 )
+# After a correction prefix, a notice's title goes on with a separator ("Erratum: ...",
+# "Correction - ...", "Erratum."), "to", "for" or "in" ("Correction to ..."), "of:" or
+# nothing: "Correction of hallux valgus ..." is a study, not a notice.
+_NOTICE_FORM = re.compile(r"(?:\s*[:.\-\u2013\u2014]|\s+(?:(?:to|for|in)\b|of\s*:)|\s*$)", re.I)
 _CITED_DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>]+")
 _FILLABLE = (
     *("authors", "year", "journal", "volume", "issue", "pages", "doi", "pmid"),
@@ -188,12 +192,27 @@ def _after_prefix(folded_title: str, prefixes: Sequence[str]) -> str | None:
     return None
 
 
-def _is_notice(folded_title: str) -> bool:
-    return _after_prefix(folded_title, _CORRECTION_PREFIXES + _OTHER_NOTICE_PREFIXES) is not None
+def _correction_cites(title: str) -> str | None:
+    """The folded rest of a correction notice's title after its prefix, or None when the
+    title is not a correction notice (_NOTICE_FORM)."""
+    folded = fold(title)
+    rest = _after_prefix(folded, _CORRECTION_PREFIXES)
+    if rest is None:
+        return None
+    words = folded.split()[: len(folded.split()) - len(rest.split())]
+    prefix = re.match(r"\W*" + r"\W+".join(words), title, re.I)
+    return rest if prefix and _NOTICE_FORM.match(title, prefix.end()) else None
+
+
+def _is_notice(title: str) -> bool:
+    return (
+        _correction_cites(title) is not None
+        or _after_prefix(fold(title), _OTHER_NOTICE_PREFIXES) is not None
+    )
 
 
 def _compatible(a: Record, b: Record) -> bool:
-    if _is_notice(fold(a.title)) != _is_notice(fold(b.title)):
+    if _is_notice(a.title) != _is_notice(b.title):
         return False
     if is_preprint(a) != is_preprint(b):  # a preprint has no volume or pages to compare
         return _same_first_author(a, b)
@@ -257,23 +276,21 @@ def _merge(members: list[Record]) -> Record:
 
 NOTICE_RULE = (
     "a correction notice (erratum, correction, retraction, expression of concern), or a "
-    "data or code deposit on a repository DOI, is attached to the article whose DOI its "
-    "abstract cites, or else to the one article whose normalised title it cites after its "
-    "prefix (at least "
-    f"{MIN_TITLE_LENGTH} characters) and which shares an author name with it"
+    "data or code deposit on a repository DOI, is attached to the one article that shares "
+    "an author name with it and whose DOI its abstract cites, or else whose normalised "
+    f"title it cites after its prefix (at least {MIN_TITLE_LENGTH} characters)"
 )
 
 
 def _cited_title(record: Record) -> str | None:
     """The folded title a notice or deposit cites, or None if the record is neither."""
-    title = fold(record.title)
-    cited = _after_prefix(title, _CORRECTION_PREFIXES)
+    cited = _correction_cites(record.title)
     if cited is None and record.doi and record.doi.startswith(DEPOSIT_DOI_PREFIXES):
-        cited = _after_prefix(title, _DEPOSIT_PREFIXES)
+        cited = _after_prefix(fold(record.title), _DEPOSIT_PREFIXES)
     if cited is None:
         return None
     first, _, rest = cited.partition(" ")
-    return rest if first in {"to", "for", "of"} else cited  # "Correction to: <title>"
+    return rest if first in {"to", "for", "in", "of"} else cited  # "Correction to: <title>"
 
 
 def _cited_dois(record: Record) -> set[str]:
@@ -301,11 +318,12 @@ def _attach_notices(merged: tuple[MergedRecord, ...]) -> tuple[MergedRecord, ...
         if title is None:
             continue
         notice = merged[i].record
-        target = next((by_doi[d] for d in sorted(_cited_dois(notice)) if d in by_doi), None)
-        if target is None and len(title) >= MIN_TITLE_LENGTH:
-            matches = [j for j in by_title.get(title, []) if _share_author(notice, merged[j])]
-            target = matches[0] if len(matches) == 1 else None
-        if target is not None:
+        matches = {by_doi[d] for d in _cited_dois(notice) if d in by_doi}
+        if not matches and len(title) >= MIN_TITLE_LENGTH:
+            matches = set(by_title.get(title, []))
+        matches = {j for j in matches if _share_author(notice, merged[j])}
+        if len(matches) == 1:
+            target = matches.pop()
             attached[target].append(merged[i].members)
             gone.add(i)
     return tuple(
