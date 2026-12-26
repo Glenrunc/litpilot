@@ -15,6 +15,7 @@ from litpilot.entrypoints.mcp_views import (
     convergence_summary,
     job_errors_summary,
     output_summary,
+    protocol_summary,
     round_summary,
     run_summary,
     screening_record,
@@ -181,6 +182,7 @@ class ScreeningTools:
             "citation_rounds": [round_summary(flow) for flow in citation_rounds(review)],
             "citation_convergence": convergence_summary(review),
             "stopping": stopping_summary(review),
+            "protocol": protocol_summary(review),
             "output_folder": output_summary(review) or None,
             "merged_away": [
                 {

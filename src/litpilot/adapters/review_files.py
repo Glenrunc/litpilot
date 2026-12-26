@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from litpilot.adapters.openalex import AUTHORS
 from litpilot.domain.chasing import ChaseResult, Seeds
 from litpilot.domain.extraction import FieldCheck, FieldValue, FormField
 from litpilot.domain.protocol import Protocol, ProtocolError
@@ -33,6 +34,7 @@ from litpilot.services.review import (
     JobError,
     OutputFolder,
     OutsideScreening,
+    ProtocolAmendment,
     Review,
     ReviewSummary,
     ScreeningDecision,
@@ -52,7 +54,9 @@ FULL_TEXT_FOLDER = "fulltext"
 
 # The review.json format this code writes. Raise it when a change could make an older
 # litpilot misread a file it writes; files from before versions existed are version 1.
-FORMAT_VERSION = 2  # 2: criteria versions; format 1 files load as version 1
+# 2: criteria versions; 3: protocol versions (an older litpilot would take stale results
+# for current ones and drop the earlier protocols when saving).
+FORMAT_VERSION = 3
 
 
 class ReviewFileError(ValueError):
@@ -178,9 +182,19 @@ def _to_dict(review: Review) -> dict[str, Any]:
                 "result": _result_to_dict(s.result),
                 "error": s.error,
                 "finished_at": _time(s.finished_at),
+                "protocol_version": s.protocol_version,
+                "limits_only": s.limits_only,
             }
             for name, s in review.searches.items()
         },
+        "protocol_amendments": [
+            {
+                "adopted_at": _time(a.adopted_at),
+                "reason": a.reason,
+                "replaced": a.replaced.to_dict(),
+            }
+            for a in review.protocol_amendments
+        ],
         "imports": [{**asdict(f), "imported_at": _time(f.imported_at)} for f in review.imports],
         "imported_records": [asdict(r) for r in review.imported_records],
         "chases": [_chase_to_dict(chase) for chase in review.chases],
@@ -338,13 +352,16 @@ def _screening(data: dict[str, Any]) -> dict[str, dict[str, dict[str, ScreeningD
     }
 
 
-def _search(data: dict[str, Any]) -> SourceSearch:
+def _search(name: str, data: dict[str, Any]) -> SourceSearch:
     status, interrupted = _status(data["status"])
     return SourceSearch(
         status=status,
         result=_result(data["result"]),
         error=interrupted or data["error"],
         finished_at=_parse_time(data["finished_at"]),
+        protocol_version=data.get("protocol_version", 1),  # absent before format 3
+        # absent before format 3, when only the author search used the limits alone
+        limits_only=data.get("limits_only", name == AUTHORS),
     )
 
 
@@ -382,7 +399,7 @@ def _from_dict(data: dict[str, Any]) -> Review:
     return Review(
         id=data["id"],
         protocol=Protocol.from_dict(data["protocol"]),
-        searches={name: _search(s) for name, s in data["searches"].items()},
+        searches={name: _search(name, s) for name, s in data["searches"].items()},
         imports=[
             ImportedFile(
                 f["filename"],
@@ -390,8 +407,17 @@ def _from_dict(data: dict[str, Any]) -> Review:
                 f["format"],
                 f["count"],
                 datetime.fromisoformat(f["imported_at"]),
+                f.get("protocol_version", 1),  # absent before format 3
             )
             for f in data["imports"]
+        ],
+        protocol_amendments=[  # absent before format 3
+            ProtocolAmendment(
+                datetime.fromisoformat(a["adopted_at"]),
+                a["reason"],
+                Protocol.from_dict(a["replaced"]),
+            )
+            for a in data.get("protocol_amendments", [])
         ],
         imported_records=list(_records(data["imported_records"])),
         chases=_chases(data),

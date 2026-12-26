@@ -41,6 +41,7 @@ from litpilot.services.review import (
     ApiKeys,
     Clock,
     NoSeedsError,
+    ProtocolChangeError,
     Review,
     ReviewBusyError,
     ReviewStore,
@@ -286,8 +287,8 @@ async def save_protocol(request: Request, review_id: str) -> Response:
     review = _review(request, review_id)
     fields = ProtocolFields.from_form(_text_fields(await request.form()))
     try:
-        update_protocol(review, protocol_from_fields(fields))
-    except (ProtocolError, ReviewBusyError) as exc:
+        update_protocol(review, protocol_from_fields(fields), fields.reason)
+    except (ProtocolError, ProtocolChangeError, ReviewBusyError) as exc:
         return _render_form(request, fields, f"/reviews/{review_id}/protocol", str(exc))
     return _redirect(f"/reviews/{review_id}")
 

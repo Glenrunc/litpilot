@@ -18,6 +18,7 @@ from litpilot.services.review import (
     CitationSearch,
     CriteriaVersion,
     OutputFolder,
+    ProtocolAmendment,
     Review,
     SearchStatus,
     SourceSearch,
@@ -380,3 +381,43 @@ def test_status_lists_the_criteria_amendments_of_each_stage() -> None:
 def test_status_has_no_amendment_section_without_an_amendment() -> None:
     status = output_files(_review(), NOON, "1", "set_output_folder")["STATUS.md"]
     assert "Criteria amendments" not in status
+
+
+def test_status_lists_the_protocol_versions_and_what_ran_an_earlier_one() -> None:
+    review = _review()
+    review.searches["fresh"] = SourceSearch(SearchStatus.DONE, protocol_version=2)
+    review.protocol_amendments = [ProtocolAmendment(NOON, "Fix a term", PROTOCOL)]
+    review.protocol = Protocol(
+        title="Data protection in code assistants",
+        framework=Framework.PCC,
+        concepts=(Concept(element="Context", label="c", free_text=("clinic*",)),),
+    )
+    status = output_files(review, NOON, "1", "update_protocol")["STATUS.md"]
+    assert (
+        "## Protocol versions\n"
+        "\n"
+        "| Version | Adopted | Reason |\n"
+        "|---:|---|---|\n"
+        "| 1 | unknown | Original protocol |\n"
+        "| 2 | 2026-12-10 | Fix a term |\n"
+        "\n"
+        "Stale, run under an earlier version (search or import them again): searches db.\n"
+        "\n"
+        "## Screening\n"
+    ) in status
+
+
+def test_status_says_when_nothing_ran_an_earlier_protocol_version() -> None:
+    review = _review()
+    review.protocol_amendments = [ProtocolAmendment(NOON, "Fix | a term", PROTOCOL)]
+    review.searches["db"].protocol_version = 2
+    status = output_files(review, NOON, "1", "search_sources")["STATUS.md"]
+    assert (
+        "| 2 | 2026-12-10 | Fix \\| a term |\n\n"
+        "Nothing stale: every search and import ran the current version.\n"
+    ) in status
+
+
+def test_status_has_no_protocol_section_before_any_change() -> None:
+    status = output_files(_review(), NOON, "1", "set_output_folder")["STATUS.md"]
+    assert "Protocol versions" not in status

@@ -31,7 +31,7 @@ from litpilot.services.citations import (
 from litpilot.services.extraction import charting_rows
 from litpilot.services.full_text import full_text_counts, missing_full_texts
 from litpilot.services.report import build_report
-from litpilot.services.review import Basis, Review
+from litpilot.services.review import Basis, Review, stale_sources
 from litpilot.services.screening import (
     ScreeningStatus,
     Stage,
@@ -233,6 +233,43 @@ def _convergence_lines(review: Review) -> list[str]:
     ]
 
 
+def _cell(text: str) -> str:
+    """Text safe inside a Markdown table cell."""
+    return text.replace("|", "\\|")
+
+
+def _protocol_lines(review: Review) -> list[str]:
+    """The protocol versions, once the protocol was changed, and what ran an earlier one."""
+    if not review.protocol_amendments:
+        return []
+    rows = [
+        f"| {number} | {a.adopted_at.date().isoformat()} | {_cell(a.reason)} |"
+        for number, a in enumerate(review.protocol_amendments, start=2)
+    ]
+    stale = stale_sources(review)
+    parts = [
+        f"{what} {', '.join(names)}"
+        for what, names in (("searches", stale.searches), ("imports", stale.imports))
+        if names
+    ]
+    state = (
+        f"Stale, run under an earlier version (search or import them again): {'; '.join(parts)}."
+        if parts
+        else "Nothing stale: every search and import ran the current version."
+    )
+    return [
+        "## Protocol versions",
+        "",
+        "| Version | Adopted | Reason |",
+        "|---:|---|---|",
+        "| 1 | unknown | Original protocol |",
+        *rows,
+        "",
+        state,
+        "",
+    ]
+
+
 def _amendment_lines(review: Review) -> list[str]:
     """The criteria amendments of both stages, if any: when, why, and their effect."""
     rows = [
@@ -308,6 +345,7 @@ def status_markdown(review: Review, now: datetime, version: str, step: str) -> s
         f"- Refreshed: {now:%Y-%m-%d %H:%M} UTC, after {step}",
         f"- litpilot {version}",
         "",
+        *_protocol_lines(review),
         "## Screening",
         "",
         "| | Title and abstract | Full text |",

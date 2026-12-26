@@ -15,11 +15,13 @@ from litpilot.domain.prisma import (
     CitationRound,
     CriteriaAmendment,
     PassMethod,
+    ProtocolChange,
     RoundSaturation,
     ScreeningCounts,
     SearchReport,
     SourceEntry,
 )
+from litpilot.domain.protocol import Protocol
 from litpilot.domain.query import DATABASE_LABELS, Database, build_search
 from litpilot.domain.screening import Verdict
 from litpilot.services.citations import (
@@ -29,7 +31,15 @@ from litpilot.services.citations import (
     stopping_verdict,
 )
 from litpilot.services.full_text import full_text_counts
-from litpilot.services.review import ImportedFile, Review, ScreeningRun, SearchStatus, SourceSearch
+from litpilot.services.review import (
+    ImportedFile,
+    Review,
+    ScreeningRun,
+    SearchStatus,
+    SourceSearch,
+    protocol_of,
+    search_is_stale,
+)
 from litpilot.services.screening import (
     Reviewer,
     Stage,
@@ -77,12 +87,23 @@ def _direct_entry(name: str, search: SourceSearch, review: Review) -> SourceEntr
     label, interface = DIRECT_SOURCES.get(name, (name, "searched by litpilot"))
     searched_on = search.finished_at.date() if search.finished_at else None
     kind = REGISTER if name in REGISTER_SOURCES else "database"
+    version = search.protocol_version
+    stale = search_is_stale(review, search)
     if search.result is None:
-        strategy = _direct_strategy(name, review)
+        strategy = _direct_strategy(name, protocol_of(review, version))
         notes = (f"Search failed: {search.error}",) if search.error else ()
         failed = search.status == SearchStatus.FAILED
         return SourceEntry(
-            label, interface, strategy, searched_on, 0, notes=notes, kind=kind, failed=failed
+            label,
+            interface,
+            strategy,
+            searched_on,
+            0,
+            notes=notes,
+            kind=kind,
+            failed=failed,
+            protocol_version=version,
+            stale=stale,
         )
     r = search.result
     return SourceEntry(
@@ -95,11 +116,12 @@ def _direct_entry(name: str, search: SourceSearch, review: Review) -> SourceEntr
         notes=r.notes,
         warnings=r.warnings,
         kind=kind,
+        protocol_version=version,
+        stale=stale,
     )
 
 
-def _direct_strategy(name: str, review: Review) -> str:
-    protocol = review.protocol
+def _direct_strategy(name: str, protocol: Protocol) -> str:
     if name == "openalex":
         return build_openalex(protocol).filter
     if name == "europepmc":
@@ -116,7 +138,7 @@ def _direct_strategy(name: str, review: Review) -> str:
 def _import_entry(imported: ImportedFile, review: Review) -> SourceEntry:
     if imported.source in Database:
         database = Database(imported.source)
-        generated = build_search(review.protocol, database)
+        generated = build_search(protocol_of(review, imported.protocol_version), database)
         name, strategy = DATABASE_LABELS[database], generated.query
         notes, strategy_note = generated.notes, _GENERATED_NOTE
     else:
@@ -130,6 +152,8 @@ def _import_entry(imported: ImportedFile, review: Review) -> SourceEntry:
         records=imported.count,
         strategy_note=strategy_note,
         notes=(*notes, _IMPORT_DATE_NOTE),
+        protocol_version=imported.protocol_version,
+        stale=imported.protocol_version < review.protocol_version,
     )
 
 
@@ -284,4 +308,8 @@ def build_report(review: Review, today: date, tool_version: str) -> SearchReport
         generated_on=today,
         tool_version=tool_version,
         screening=_screening(review),
+        protocol_changes=tuple(
+            ProtocolChange(number, a.adopted_at.date(), a.reason)
+            for number, a in enumerate(review.protocol_amendments, start=2)
+        ),
     )

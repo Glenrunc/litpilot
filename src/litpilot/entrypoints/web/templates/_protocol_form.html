@@ -75,6 +75,12 @@
   <p class="hint">Language limits are discouraged in systematic reviews (language bias);
     leave empty unless your protocol requires them.</p>
 
+  {% if action != "/reviews" %}
+  <label class="grow">Reason for the change (reported in the PRISMA-S log)
+    <input name="reason" value="{{ fields.reason }}" required
+           placeholder="Add a synonym the first search missed">
+  </label>
+  {% endif %}
   <button type="submit" class="primary">
     {% if action == "/reviews" %}Build search strings{% else %}Save protocol{% endif %}
   </button>

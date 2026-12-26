@@ -40,6 +40,7 @@ class ProtocolFields:
     year_to: str = ""
     languages: str = ""
     concepts: tuple[ConceptFields, ...] = field(default_factory=tuple)
+    reason: str = ""  # why an existing review's protocol is changed
 
     @property
     def elements(self) -> tuple[str, ...]:
@@ -74,6 +75,7 @@ class ProtocolFields:
             year_to=form.get("year_to", ""),
             languages=form.get("languages", ""),
             concepts=concepts,
+            reason=form.get("reason", ""),
         )
 
     @classmethod
