@@ -46,6 +46,13 @@ class Throttle:
         if slot > now:
             self.sleep(slot - now)
 
+    def defer(self, seconds: float) -> None:
+        """Hold every caller's next request until `seconds` from now (a server's
+        Retry-After, or a backoff after an error); a slot already given is kept."""
+        with self._lock:
+            held = self.now() + seconds - self.min_interval
+            self._last = held if self._last is None else max(self._last, held)
+
 
 class HostThrottles:
     """One Throttle per host, created on first use and shared by every caller: a listed
@@ -83,6 +90,13 @@ def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
     return float(header) if header.isdigit() else float(2**attempt)
 
 
+def _pause(throttle: Throttle, delay: float) -> None:
+    """Wait before a retry, holding the throttle's other callers (other workers asking
+    the same host) for as long: the server asked for a pause, not one request."""
+    throttle.defer(delay)
+    throttle.sleep(delay)
+
+
 def get(
     client: httpx.Client,
     url: str,
@@ -108,14 +122,14 @@ def get(
         try:
             response = send()
         except SourceError:
-            throttle.sleep(_retry_delay(None, attempt))
+            _pause(throttle, _retry_delay(None, attempt))
             continue
         if response.status_code not in RETRY_STATUSES:
             break
         delay = _retry_delay(response, attempt)
         if delay > MAX_RETRY_AFTER:
             break
-        throttle.sleep(delay)
+        _pause(throttle, delay)
     else:
         response = send()
     if response.is_error:

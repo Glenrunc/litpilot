@@ -263,3 +263,72 @@ def test_every_host_throttle_has_the_retries_it_was_given() -> None:
     hosts = HostThrottles({"arxiv.org": 3.0}, 1.0, retries=1)
     assert [hosts.for_url(u).retries for u in ("https://arxiv.org/", "https://x.test/")] == [1, 1]
     assert HostThrottles({}, 1.0).for_url("https://x.test/").retries == MAX_RETRIES
+
+
+# ------------------------- a server's Retry-After holds every caller sharing the throttle
+
+
+def test_a_deferred_throttle_holds_the_next_caller_until_then() -> None:
+    clock = FrozenClock()
+    throttle = Throttle(1.0, now=clock.now, sleep=clock.sleep)
+    throttle.wait()
+    throttle.defer(5.0)
+    throttle.wait()
+    throttle.wait()
+    assert clock.sleeps == [5.0, 6.0]
+
+
+def test_deferring_never_brings_a_reserved_slot_forward() -> None:
+    clock = FrozenClock()
+    throttle = Throttle(3.0, now=clock.now, sleep=clock.sleep)
+    throttle.wait()
+    throttle.wait()  # the slot at +3 s is taken
+    throttle.defer(1.0)
+    throttle.wait()
+    assert clock.sleeps == [3.0, 6.0]
+
+
+@pytest.mark.parametrize(
+    ("first", "held"),
+    [
+        (httpx.Response(429, headers={"Retry-After": "5"}), 5.0),
+        (httpx.Response(503), 1.0),  # the first backoff
+    ],
+)
+def test_a_retry_wait_holds_the_other_callers_of_the_throttle(
+    first: httpx.Response, held: float
+) -> None:
+    # Another worker asking the same host while this one waits to retry must wait too:
+    # the server asked for a pause, not for this one request to pause.
+    client, _ = _sequence(first, httpx.Response(200, text="ok"))
+    clock = FrozenClock()
+    throttle = Throttle(0.0, now=clock.now, sleep=clock.sleep)
+    get(client, "https://api.test/x", {}, throttle, "src")
+    before = len(clock.sleeps)
+    throttle.wait()  # the other worker, on a clock frozen at the retry's start
+    assert clock.sleeps[before:] == [held]
+
+
+def test_a_network_error_backoff_holds_the_other_callers_too() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ConnectError("no route", request=request)
+        return httpx.Response(200, text="ok")
+
+    clock = FrozenClock()
+    throttle = Throttle(0.0, now=clock.now, sleep=clock.sleep)
+    get(_client(handler), "https://api.test/x", {}, throttle, "src")
+    before = len(clock.sleeps)
+    throttle.wait()
+    assert clock.sleeps[before:] == [1.0]
+
+
+def test_deferring_a_throttle_not_used_yet_holds_its_first_caller() -> None:
+    clock = FrozenClock()
+    throttle = Throttle(1.0, now=clock.now, sleep=clock.sleep)
+    throttle.defer(4.0)
+    throttle.wait()
+    assert clock.sleeps == [4.0]
