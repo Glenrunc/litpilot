@@ -79,6 +79,8 @@ class FoundText(Port):
     def pages(self) -> int: ...
     @property
     def text(self) -> str: ...
+    @property
+    def found_by(self) -> str | None: ...  # how an id the record lacked was found
 
 
 class FullTextFinder(Port):
@@ -232,6 +234,7 @@ class FullTextInfo:
     chars: int = 0
     reason: str | None = None  # why it was not retrieved
     kind: TextKind = TextKind.ARTICLE  # what the retrieved text is
+    found_by: str | None = None  # how an id the record lacked was found, for the audit
 
 
 @dataclass(frozen=True)

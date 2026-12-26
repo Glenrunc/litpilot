@@ -6,7 +6,8 @@ import httpx
 import pytest
 
 from litpilot.adapters.claude_cli import ClaudeCli
-from litpilot.adapters.http import HostThrottles, Throttle
+from litpilot.adapters.full_text import FullTextFetcher
+from litpilot.adapters.http import Throttle
 from litpilot.adapters.mesh import MeshClient
 from litpilot.domain.api_queries import (
     build_arxiv,
@@ -252,59 +253,44 @@ def test_production_judge_is_the_isolated_claude_cli() -> None:
 def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[tuple[httpx.Client, httpx.Client, HostThrottles, str | None, httpx.Client]] = []
+    seen: list[FullTextFetcher] = []
 
-    class SpyFetcher:
-        def __init__(
-            self,
-            openalex: httpx.Client,
-            web: httpx.Client,
-            throttles: HostThrottles,
-            key: str | None,
-            *,
-            europepmc: httpx.Client,
-        ) -> None:
-            seen.append((openalex, web, throttles, key, europepmc))
+    def spy_fetch(self: FullTextFetcher, record: Record) -> str:
+        seen.append(self)
+        return f"fetched {record.source_id}"
 
-        def fetch(self, record: Record) -> str:
-            return f"fetched {record.source_id}"
-
-    monkeypatch.setattr(main, "FullTextFetcher", SpyFetcher)
-    finder = main.OpenAccessFinder("the-key")
+    monkeypatch.setattr(FullTextFetcher, "fetch", spy_fetch)
+    finder = main.OpenAccessFinder("the-key", "s2-key")
     assert finder.fetch(Record("db", "1", "t")) == "fetched 1"
-    [(openalex, web, _, key, europepmc)] = seen
+    [fetcher] = seen
+    openalex, web, semanticscholar = fetcher.openalex, fetcher.web, fetcher.semanticscholar
     assert openalex is not web
-    assert europepmc is web  # Europe PMC needs no key: it never gets the OpenAlex one
-    assert key == "the-key"
+    assert fetcher.europepmc is web  # Europe PMC needs no key: it never gets the OpenAlex one
+    assert semanticscholar is not None
+    assert semanticscholar is not web  # its key never reaches a publisher either
+    assert semanticscholar is not openalex
+    assert fetcher.api_key == "the-key"
+    assert fetcher.semanticscholar_key == "s2-key"
 
 
 def test_full_texts_fail_fast_and_keep_each_hosts_rate_across_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[tuple[httpx.Client, httpx.Client, HostThrottles]] = []
+    seen: list[FullTextFetcher] = []
 
-    class SpyFetcher:
-        def __init__(
-            self,
-            openalex: httpx.Client,
-            web: httpx.Client,
-            throttles: HostThrottles,
-            key: str | None,
-            *,
-            europepmc: httpx.Client,
-        ) -> None:
-            seen.append((openalex, web, throttles))
+    def spy_fetch(self: FullTextFetcher, record: Record) -> str:
+        seen.append(self)
+        return record.source_id
 
-        def fetch(self, record: Record) -> str:
-            return record.source_id
-
-    monkeypatch.setattr(main, "FullTextFetcher", SpyFetcher)
+    monkeypatch.setattr(FullTextFetcher, "fetch", spy_fetch)
     finder = main.OpenAccessFinder(None)
     finder.fetch(Record("db", "1", "t"))
     finder.fetch(Record("db", "2", "t"))
-    (openalex, web, throttles), (_, _, again) = seen
-    assert again is throttles  # one throttle per host for every record sought
-    assert openalex.timeout == web.timeout == httpx.Timeout(20.0, connect=10.0)
+    first, second = seen
+    throttles = first.throttles
+    assert second.throttles is throttles  # one throttle per host for every record sought
+    clients = (first.openalex, first.web, first.semanticscholar)
+    assert all(c is not None and c.timeout == httpx.Timeout(20.0, connect=10.0) for c in clients)
     intervals = {
         url: throttles.for_url(url).min_interval
         for url in (
@@ -313,18 +299,19 @@ def test_full_texts_fail_fast_and_keep_each_hosts_rate_across_records(
             "https://api.openalex.org/works/doi:10.1/a",
             "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
             "https://clinicaltrials.gov/api/v2/studies/NCT1",
+            "https://api.semanticscholar.org/graph/v1/paper/abc",
             "https://www.nature.com/articles/a.pdf",
         )
     }
-    assert list(intervals.values()) == [3.0, 3.0, 0.1, 0.2, 1.3, 1.0]
+    assert list(intervals.values()) == [3.0, 3.0, 0.1, 0.2, 1.3, 1.1, 1.0]
     assert throttles.for_url("https://www.nature.com/b.pdf").retries == 1
     assert finder.workers == 6
     assert main.OpenAccessFinder(None).throttles is not throttles  # not a shared default
 
 
 def test_production_finder_uses_the_users_openalex_key() -> None:
-    sources = main.production_sources(ApiKeys(openalex="user-key"))
-    assert sources.finder == main.OpenAccessFinder("user-key")
+    sources = main.production_sources(ApiKeys(openalex="user-key", semantic_scholar="s2"))
+    assert sources.finder == main.OpenAccessFinder("user-key", "s2")
 
 
 def test_production_sources_say_whether_an_openalex_key_is_set(

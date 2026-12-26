@@ -1,4 +1,5 @@
-"""OpenAlex works search (https://help.openalex.org).
+"""OpenAlex works search (https://help.openalex.org), and the lookup of one work by its
+title, for a record that has no id to find its full text by.
 
 A free API key is required to follow the cursor past the first page; without one,
 searches with more than one page of results are refused rather than truncated.
@@ -14,7 +15,14 @@ from litpilot.adapters.http import Throttle, get
 from litpilot.domain.api_queries import OpenAlexQuery
 from litpilot.domain.chasing import BACKWARD, FORWARD, SEED, ChaseResult, Seeds
 from litpilot.domain.json_values import at, integer, items, objects, string, strings
-from litpilot.domain.record import Record, join_pages, normalise_doi, normalise_pmid
+from litpilot.domain.record import (
+    Record,
+    first_author_surname,
+    fold,
+    join_pages,
+    normalise_doi,
+    normalise_pmid,
+)
 from litpilot.domain.sources import SourceError, SourceResult, TooManyResultsError
 
 URL = "https://api.openalex.org/works"
@@ -262,3 +270,106 @@ def chase_openalex(
         forward=tuple(forward),
         notes=tuple(notes),
     )
+
+
+# ------------------------------------------------------------------ lookup by title
+
+TITLE_SELECT = "id,doi,display_name,publication_year,authorships,ids"
+TITLE_CANDIDATES = 25  # the most relevant works compared with the record
+YEAR_TOLERANCE = 1  # an online-first and a print year often differ by one
+
+
+class TitleMatchError(ValueError):
+    """Raised when a title lookup finds no work, or more than one, to accept."""
+
+
+def same_surname(one: str, other: str | None) -> bool:
+    """Whether two folded surnames name the same person as sources write them: equal,
+    equal without their spaces ("heydari nasab" from "Heydari-nasab", "heydarinasab"),
+    or one the last words of the other, since a name written given name first loses its
+    particles and first surnames ("berg" from "A. van der Berg", "van der berg" from
+    "van der Berg, A."; "lopez" from "María García López", "garcia lopez" from "García
+    López, M.")."""
+    if other is None:
+        return False
+    if one.replace(" ", "") == other.replace(" ", ""):
+        return True
+    shorter, longer = sorted((one.split(), other.split()), key=len)
+    return longer[len(longer) - len(shorter) :] == shorter
+
+
+def _year_fits(record: Record, work: Record) -> bool:
+    if record.year is None:
+        return True
+    return work.year is not None and abs(work.year - record.year) <= YEAR_TOLERANCE
+
+
+def _described(work: Record) -> str:
+    return f"{work.source_id} ({first_author_surname(work.authors)}, {work.year})"
+
+
+def _title_to_look_up(record: Record) -> str:
+    """The record's folded title, if it can be looked up: it needs a year or a first
+    author to confirm a match."""
+    title = fold(record.title)
+    if not title:
+        raise TitleMatchError("no title to look up")
+    if first_author_surname(record.authors) is None and record.year is None:
+        raise TitleMatchError("no year or first author to confirm a title match")
+    return title
+
+
+def match_title(record: Record, works: Sequence[Record]) -> Record:
+    """The one work with the record's title (folded: case, accents and punctuation
+    ignored), the same first author's surname (same_surname) and a year at most a year
+    apart; the
+    author or the year is not compared when the record lacks it, but it must have one
+    of them. Never a guess: no such work, or several, raise TitleMatchError."""
+    title = _title_to_look_up(record)
+    surname = first_author_surname(record.authors)
+    same_title = [w for w in works if fold(w.title) == title]
+    if not same_title:
+        raise TitleMatchError("no work with this title")
+    accepted = [
+        w
+        for w in same_title
+        if (surname is None or same_surname(surname, first_author_surname(w.authors)))
+        and _year_fits(record, w)
+    ]
+    if len(accepted) > 1:
+        found = ", ".join(_described(w) for w in accepted)
+        raise TitleMatchError(f"ambiguous: {found} have this title, year and first author")
+    if not accepted:
+        found = ", ".join(_described(w) for w in same_title)
+        raise TitleMatchError(f"this title but another first author or year: {found}")
+    return accepted[0]
+
+
+def find_by_title(
+    record: Record, client: httpx.Client, throttle: Throttle, api_key: str | None = None
+) -> Record:
+    """The OpenAlex work of a record that has no id, by match_title among the works
+    found for its folded title (and within a year of its year, if it has one); refused
+    when more are found than are compared, as for a title as common as "Editorial"."""
+    title = _title_to_look_up(record)  # before any request
+    if api_key:  # a header, never the URL; the client is dedicated to OpenAlex
+        client.headers["Authorization"] = f"Bearer {api_key}"
+    filters = f"title.search:{title}"  # folded: no "," or "|" left to split the filter
+    if record.year is not None:
+        filters += (
+            f",publication_year:{record.year - YEAR_TOLERANCE}-{record.year + YEAR_TOLERANCE}"
+        )
+    params = {
+        "filter": filters,
+        "select": TITLE_SELECT,
+        "per_page": str(TITLE_CANDIDATES),
+        "sort": "relevance_score:desc",
+    }
+    data = get(client, URL, params, throttle, "openalex").json()
+    works = objects(at(data, "results"))
+    found = integer(at(data, "meta", "count")) or len(works)
+    if found > len(works):  # a work left out could be the one: never a guess
+        raise TitleMatchError(
+            f"{found} works found for this title, more than the {len(works)} compared"
+        )
+    return match_title(record, [_record(w) for w in works])

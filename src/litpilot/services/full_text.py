@@ -122,6 +122,7 @@ def _info(found: FoundText, now: Clock) -> FullTextInfo:
         found.pages,
         len(found.text),
         kind=found.kind,
+        found_by=found.found_by,
     )
 
 

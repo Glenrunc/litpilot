@@ -232,12 +232,38 @@ Unpaywall is not used, since it needs an email address with every request. A lin
 only if it really returns a PDF, read with pypdf. When no PDF can be read, Europe PMC's
 open-access subset gives the article as JATS XML.
 
+A record with neither a DOI nor an OpenAlex id is not given up on:
+
+1. With a PMID, or a PMCID (a Europe PMC record of its PMC collection, `PMC:PMC123`), it
+   goes straight to Europe PMC; a PMCID needs no search.
+2. A record found through Semantic Scholar is looked up there by its paper id, for its
+   DOI, PMID, PMCID, Microsoft Academic Graph id (which OpenAlex resolves) and
+   open-access PDF link. `SEMANTIC_SCHOLAR_API_KEY` is used when set; without it,
+   Semantic Scholar often refuses at busy times, and the title lookup below still runs.
+3. Otherwise it is looked up in OpenAlex by its title, folded (case, accents and
+   punctuation ignored), among the works found for it within a year of its year (at
+   most 25: a title found more often, such as "Editorial", is refused, since a work
+   left out could be the one). A work is accepted only if it has exactly the same
+   folded title, the same first author's surname and a year at most one apart (the
+   author or the year is not compared when the record lacks it, but it needs one of
+   them). A surname still matches when a source drops its particles or first surname
+   (`van der Berg, A.` and `A. van der Berg`; `García López, M.` and `María García
+   López`) or writes it with or without a hyphen (`Heydari-nasab`, `Heydarinasab`).
+   Several such works make the match ambiguous: the record fails with the candidates
+   named, never a guess. A work with the same title but another first author or year
+   is refused and named too.
+
+A text found through an id looked up this way keeps how it was found (`found_by` in
+`review.json`, e.g. `OpenAlex title lookup: W2625729250 (same title, year 2015, first
+author roberts)`), so the match can be audited; a failure after the lookup names it in
+its reason.
+
 - The link and SHA-256 of what was downloaded are kept with the review; `retry=True` seeks
   failed records again.
 - Six records are sought at the same time, while each host keeps its own rate: one
   request every 3 s to arXiv, 10 a second to OpenAlex, 5 a second to Europe PMC, one
-  every 1.3 s to ClinicalTrials.gov and one a second to any other host (publishers,
-  repositories). A host that is slow or down costs a record seconds, not minutes: 10 s to
+  every 1.1 s to Semantic Scholar, one every 1.3 s to ClinicalTrials.gov and one a second
+  to any other host (publishers, repositories). A host that is slow or down costs a record seconds, not minutes: 10 s to
   connect, 20 s for each read, and one retry of an API request (searches keep 60 s and
   three retries). A server's Retry-After pauses every worker asking that host, not
   only the request that got it. The review is saved after each record, by one writer,

@@ -59,17 +59,18 @@ ARXIV_INTERVAL = 3.0
 SEMANTIC_SCHOLAR_INTERVAL = 1.1
 
 # Full texts: several records are sought at once, each host keeping its own rate. arXiv
-# asks for 3 s; OpenAlex allows 10 requests/s for single works; Europe PMC states no
-# limit (not verified): the rate of its searches is kept. Publishers state none either:
-# one request a second to each is polite. A publisher that is slow or down should cost a
-# record seconds, not minutes: shorter timeouts and one retry, against 60 s and three
-# for the searches, which keep theirs.
+# asks for 3 s; OpenAlex allows 10 requests/s for single works; Semantic Scholar 1/s
+# with a key; Europe PMC states no limit (not verified): the rate of its searches is
+# kept. Publishers state none either: one request a second to each is polite. A
+# publisher that is slow or down should cost a record seconds, not minutes: shorter
+# timeouts and one retry, against 60 s and three for the searches, which keep theirs.
 FULL_TEXT_WORKERS = 6
 FULL_TEXT_INTERVALS = {
     "arxiv.org": ARXIV_INTERVAL,
     "api.openalex.org": 0.1,
     "ebi.ac.uk": 0.2,
     "clinicaltrials.gov": CLINICALTRIALS_INTERVAL,
+    "api.semanticscholar.org": SEMANTIC_SCHOLAR_INTERVAL,
 }
 PUBLISHER_INTERVAL = 1.0
 FULL_TEXT_TIMEOUT = httpx.Timeout(20.0, connect=10.0)
@@ -84,9 +85,13 @@ def _openalex_key(keys: ApiKeys | None) -> str | None:
     return (keys and keys.openalex) or _env("OPENALEX_API_KEY")
 
 
+def _semantic_scholar_key(keys: ApiKeys | None) -> str | None:
+    return (keys and keys.semantic_scholar) or _env("SEMANTIC_SCHOLAR_API_KEY")
+
+
 def production_searchers(keys: ApiKeys | None = None) -> dict[str, Searcher]:
     openalex_key = _openalex_key(keys)
-    s2_key = (keys and keys.semantic_scholar) or _env("SEMANTIC_SCHOLAR_API_KEY")
+    s2_key = _semantic_scholar_key(keys)
     ncbi_key, ncbi_email = _env("NCBI_API_KEY"), _env("NCBI_EMAIL")
 
     def pubmed(protocol: Protocol) -> SourceResult:
@@ -178,7 +183,7 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
         production_chaser(keys),
         production_suggester(),
         judge=lambda model: ClaudeCli(model=model),
-        finder=OpenAccessFinder(_openalex_key(keys)),
+        finder=OpenAccessFinder(_openalex_key(keys), _semantic_scholar_key(keys)),
         openalex_keyed=_openalex_key(keys) is not None,
         author_searcher=production_author_searcher(keys),
     )
@@ -191,16 +196,29 @@ def full_text_throttles() -> HostThrottles:
 @dataclass(frozen=True)
 class OpenAccessFinder:
     """Open-access full texts through OpenAlex and arXiv, then Europe PMC, with fresh
-    clients per record: one for OpenAlex (with the key), one for publishers and Europe
-    PMC (never with the key). Its host throttles are shared by every record it seeks,
-    FULL_TEXT_WORKERS at a time."""
+    clients per record: one for OpenAlex (with its key), one for Semantic Scholar (with
+    its key), one for publishers and Europe PMC (never with a key). Its host throttles
+    are shared by every record it seeks, FULL_TEXT_WORKERS at a time."""
 
     api_key: str | None
+    semantic_scholar_key: str | None = None
     workers: int = FULL_TEXT_WORKERS
     throttles: HostThrottles = field(default_factory=full_text_throttles, compare=False)
 
     def fetch(self, record: Record) -> FullText:
         timeout = FULL_TEXT_TIMEOUT
-        with httpx.Client(timeout=timeout) as openalex, httpx.Client(timeout=timeout) as web:
-            fetcher = FullTextFetcher(openalex, web, self.throttles, self.api_key, europepmc=web)
+        with (
+            httpx.Client(timeout=timeout) as openalex,
+            httpx.Client(timeout=timeout) as web,
+            httpx.Client(timeout=timeout) as semanticscholar,
+        ):
+            fetcher = FullTextFetcher(
+                openalex,
+                web,
+                self.throttles,
+                self.api_key,
+                europepmc=web,
+                semanticscholar=semanticscholar,
+                semanticscholar_key=self.semantic_scholar_key,
+            )
             return fetcher.fetch(record)

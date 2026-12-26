@@ -320,6 +320,7 @@ class _Found:
     sha256: str = "cd" * 32
     pages: int = 7
     kind: TextKind = TextKind.ARTICLE
+    found_by: str | None = None
 
 
 # -------------------------------------------------------- PDFs to obtain

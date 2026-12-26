@@ -1,0 +1,57 @@
+{
+  "meta": {
+    "count": 2
+  },
+  "results": [
+    {
+      "id": "https://openalex.org/W783634620",
+      "doi": null,
+      "display_name": "Neurofeedback of slow cortical potentials for adults with attention-deficit/hyperactivity disorder",
+      "publication_year": 2013,
+      "ids": {
+        "openalex": "https://openalex.org/W783634620",
+        "mag": "783634620"
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Kerstin Mayer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "https://openalex.org/W2068928226",
+      "doi": "https://doi.org/10.1080/10874208.2012.650113",
+      "display_name": "Neurofeedback for Adult Attention-Deficit/Hyperactivity Disorder: Investigation of Slow Cortical Potential Neurofeedback—Preliminary Results",
+      "publication_year": 2012,
+      "ids": {
+        "openalex": "https://openalex.org/W2068928226",
+        "doi": "https://doi.org/10.1080/10874208.2012.650113",
+        "mag": "2068928226"
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Kerstin Mayer"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Sarah Nicole Wyckoff"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Ulrike Schulz"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Ute Strehl"
+          }
+        }
+      ]
+    }
+  ]
+}
