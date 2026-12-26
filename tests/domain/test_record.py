@@ -133,6 +133,7 @@ def test_fold(text: str, expected: str) -> None:
         (("JAIN Rajesh Panacea Biotec Ltd B-1 Extn./A-27",), "jain"),
         (("BERNSTEIN Lawrence Richard Dr.",), "bernstein"),
         (("LI Wei Peking University",), "li"),
+        (("KOPECKO Dennis J.",), "kopecko"),
         (("Rajesh A.B. Kumar",), "kumar"),  # dotted capitals are initials
         # All in capitals: read family name first, initials skipped
         (("FREDERICK P. GAY",), "frederick"),

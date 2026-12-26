@@ -114,10 +114,12 @@ def _surname(name: str) -> str:
     if name.upper() == name:
         names = [w for w in words if "." not in w and len(_LETTERS.sub("", w)) >= 2]
         return names[0] if names else ""
-    if _INITIALS.match(words[-1]) and not _INITIALS.match(words[0]):
-        return " ".join(words[:-1])
-    capitalised = [w for w in words if _is_capitalised_name(w)]
-    return capitalised[0] if len(capitalised) == 1 else words[-1]
+    initials_last = _INITIALS.match(words[-1]) and not _INITIALS.match(words[0])
+    names = words[:-1] if initials_last else words
+    capitalised = [w for w in names if _is_capitalised_name(w)]
+    if len(capitalised) == 1:  # "KOPECKO Dennis J."
+        return capitalised[0]
+    return " ".join(names) if initials_last else words[-1]
 
 
 def first_author_surname(authors: tuple[str, ...]) -> str | None:
