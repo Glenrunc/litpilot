@@ -430,3 +430,92 @@ def test_titles_of_exactly_thirty_characters_can_link() -> None:
         _rec("1", title=title, authors=("Ma, Wei",)), _rec("2", title=title, authors=("Wei Ma",))
     )
     assert link_versions(records) == (("db:1", "db:2"),)
+
+
+# --------------------------- real pairs left apart in an EEG neurofeedback review (2026)
+
+# OpenAlex and Semantic Scholar write names given name first ("Alycia M. Roberts"); the
+# first word was read as the surname, so these exact duplicates were never merged.
+REAL_PAIRS = [
+    (
+        "Randomized Control Study of Neurofeedback With College Students With ADHD",
+        2015,
+        {"authors": ("Alycia M. Roberts",), "journal": "Scholar Commons"},
+        {"authors": ("A. M. Roberts",)},
+    ),
+    (
+        "EFFECTS OF NEUROFEEDBACK TRAINING ON FEMALE STUDENTS WITH ATTENTION DEFICIT AND "
+        "HYPERACTIVITY DISORDER",
+        2013,
+        {"authors": ("Mohammad Narimani", "Soran Rajabi"), "volume": "16", "pages": "91-103"},
+        {"authors": ("M. Narimani", "S. Rajabi"), "volume": "16", "pages": "91-103"},
+    ),
+    (
+        "Surveying Effectiveness of Neuro-feedback in Reduction of Attention and "
+        "Concentration Deficit Symptoms in ADHD",
+        2015,
+        {"authors": ("Afarine Madani", "L Heidarinasab"), "volume": "2", "pages": "85-98"},
+        {"authors": ("A. Madani", "L. Heidarinasab"), "volume": "2", "pages": "85-98"},
+    ),
+    (
+        "The effectiveness of neurofeedback with computrized training in improving working "
+        "memory in adults with attention deficit hyperactivity disorder",
+        2016,
+        {"authors": ("lila Heydarinasab", "Azam Sadat Madani"), "volume": "18"},
+        {"authors": ("L. Heydari-nasab", "A. Madani"), "volume": "18"},
+    ),
+    (
+        "Neurofeedback treatment for Attention Deficit Hyperactivity Disorder in adults",
+        2024,
+        {"authors": ("Fernández B", "Barros J")},  # Europe PMC, no DOI
+        {"authors": ("B. Fernández", "J. M. Barros"), "doi": "10.1192/j.eurpsy.2024.1288"},
+    ),
+]
+
+
+@pytest.mark.parametrize(("title", "year", "a", "b"), REAL_PAIRS)
+def test_real_duplicates_with_given_name_first_are_merged(
+    title: str, year: int, a: dict[str, Any], b: dict[str, Any]
+) -> None:
+    records = [
+        _rec("oa", title=title, source="openalex", year=year, **a),
+        _rec("s2", title=title, source="semanticscholar", year=year, **b),
+    ]
+    result = deduplicate(records)
+    assert [(m.members, m.reasons) for m in result.records] == [
+        (("openalex:oa", "semanticscholar:s2"), ("title",))
+    ]
+
+
+def test_real_thesis_listing_its_supervisors_is_not_merged() -> None:
+    # Semantic Scholar lists the supervisors of Kerstin Mayer's 2013 thesis as its
+    # authors: no author in common, so nothing tells it apart from another work.
+    title = "Neurofeedback of slow cortical potentials for adults with attention-deficit"
+    records = [
+        _rec("oa", title=title, year=2013, authors=("Kerstin Mayer",)),
+        _rec("s2", title=title, year=2013, authors=("W. Rosenstiel", "M. Hautzinger")),
+    ]
+    assert _groups(records) == [("db:oa",), ("db:s2",)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "merged"),
+    [
+        # Real case: an IEEE 2007 paper, Semantic Scholar records with and without DOI
+        ("J. A. Gnecchi", "J. Gutiérrez-Gnecchi", True),
+        ("Mayer-Carius, Kerstin", "Kerstin Mayer", True),
+        ("Gutiérrez, J", "Gnecchi, J", False),
+        ("Gnecchi Rossi, J", "Gutiérrez Gnecchi, J", False),
+    ],
+)
+def test_compound_surname_matches_one_of_its_words(first: str, second: str, merged: bool) -> None:
+    records = [_rec("1", authors=(first,)), _rec("2", authors=(second,))]
+    assert (len(_groups(records)) == 1) is merged
+
+
+def test_given_name_first_still_refuses_a_different_first_author() -> None:
+    records = [
+        _rec("1", authors=("Alycia M. Roberts",)),
+        _rec("2", authors=("Alycia M. Robinson",)),
+    ]
+    assert _groups(records) == [("db:1",), ("db:2",)]

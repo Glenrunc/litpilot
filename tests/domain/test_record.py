@@ -3,7 +3,7 @@ import pytest
 from litpilot.domain.record import (
     Record,
     clean,
-    first_author_surname,
+    first_author_surnames,
     first_page,
     fold,
     join_pages,
@@ -114,20 +114,52 @@ def test_fold(text: str, expected: str) -> None:
     assert fold(text) == expected
 
 
+NO_NAME: set[str] = set()
+
+
 @pytest.mark.parametrize(
     ("authors", "expected"),
     [
-        (("Zhu, Na", "Zhang, D"), "zhu"),
-        (("Zhu N",), "zhu"),
-        (("Zhu N.",), "zhu"),
-        (("van der Berg, A",), "van der berg"),
-        (("Müller K.",), "muller"),
-        (("--",), None),
-        ((), None),
+        (("Zhu, Na", "Zhang, D"), {"zhu"}),
+        (("Zhu N",), {"zhu"}),
+        (("Zhu N.",), {"zhu"}),
+        (("van der Berg, A",), {"van der berg"}),
+        (("Müller K.",), {"muller"}),
+        (("Wyckoff SN",), {"wyckoff"}),
+        (("van der Berg A",), {"van der berg"}),
+        # Given name first, as OpenAlex and Semantic Scholar write names
+        (("Alycia M. Roberts",), {"roberts"}),
+        (("A. M. Roberts",), {"roberts"}),
+        (("Kerstin Mayer\u2010Carius",), {"mayer carius"}),  # OpenAlex writes U+2010
+        (("Mohammad NARIMANI",), {"narimani"}),
+        # Europe PMC patents: the family name in capitals, then given names, affiliation
+        (("JAIN Rajesh Panacea Biotec Ltd B-1 Extn./A-27",), {"jain"}),
+        (("BERNSTEIN Lawrence Richard Dr.",), {"bernstein"}),
+        (("LI Wei Peking University",), {"li"}),
+        (("Rajesh A.B. Kumar",), {"kumar"}),  # dotted capitals are initials
+        # All in capitals: the order is unknown, initials are left out
+        (("FREDERICK P. GAY",), {"frederick", "gay"}),
+        (("BERNSTEIN LAWRENCE R",), {"bernstein", "lawrence"}),
+        (("LONGLEY B. J",), {"longley"}),
+        (("J. LI",), {"li"}),
+        (("J.K. ROWLING",), {"rowling"}),
+        (("A. B.",), NO_NAME),
+        (("Roberts",), {"roberts"}),
+        # Name suffixes and titles are not names
+        (("John Smith Jr.",), {"smith"}),
+        (("Martin Luther King III",), {"king"}),
+        (("Widmer Ulrich Dr.",), {"ulrich"}),  # Europe PMC patent: still ambiguous
+        (("WIDMER ULRICH",), {"widmer", "ulrich"}),
+        (("Prof. Jan Novak",), {"novak"}),
+        (("Jr.",), {"jr"}),
+        (("Smith, John, Jr.",), {"smith"}),
+        (("   ",), NO_NAME),
+        (("--",), NO_NAME),
+        ((), NO_NAME),
     ],
 )
-def test_first_author_surname(authors: tuple[str, ...], expected: str | None) -> None:
-    assert first_author_surname(authors) == expected
+def test_first_author_surnames(authors: tuple[str, ...], expected: set[str]) -> None:
+    assert first_author_surnames(authors) == expected
 
 
 @pytest.mark.parametrize(
