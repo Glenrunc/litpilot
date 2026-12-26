@@ -1,6 +1,7 @@
 import dataclasses
 import hashlib
 import io
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,9 @@ from litpilot.domain.record import Record
 from litpilot.services.review import TextKind
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "api"
+NO_TITLE_LOOKUP = (
+    "no DOI or OpenAlex id; OpenAlex title lookup: no year or first author to confirm a title match"
+)
 PDF = make_pdf([["Redacting customer data", "before prompting."], ["Second page."]])
 WORK = {
     "best_oa_location": {"pdf_url": "https://journal.test/a.pdf", "is_oa": True},
@@ -165,9 +169,11 @@ def test_work_id_unknown_to_openalex_has_no_pdf() -> None:
     ],
 )
 def test_record_without_doi_or_openalex_id_cannot_be_looked_for(record: Record) -> None:
+    # Without a year or an author, not even its title can be looked up.
     fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
-    with pytest.raises(FullTextError, match=r"^no DOI or OpenAlex id: cannot look for a full"):
+    with pytest.raises(FullTextError) as exc_info:
         fetcher.fetch(record)
+    assert str(exc_info.value) == NO_TITLE_LOOKUP
     assert seen == []
 
 
@@ -428,12 +434,14 @@ def test_a_pmcid_spares_the_europe_pmc_search_when_openalex_has_no_pdf() -> None
 )
 def test_only_a_europe_pmc_id_in_its_pmc_collection_gives_a_pmcid(record: Record) -> None:
     fetcher, seen = _with_epmc(_pmc_xml)
-    with pytest.raises(FullTextError, match=r"^no DOI or OpenAlex id: cannot look for a full"):
+    with pytest.raises(FullTextError) as exc_info:
         fetcher.fetch(record)
+    assert str(exc_info.value) == NO_TITLE_LOOKUP
     assert seen == []
 
 
 def test_a_pmcid_without_the_europe_pmc_client_is_not_looked_for() -> None:
+    # No title lookup either: an id is known, it just cannot be used here.
     fetcher, seen = _fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)
     with pytest.raises(FullTextError, match=r"^no DOI or OpenAlex id: cannot look for a full"):
         fetcher.fetch(Record("europepmc", "PMC:PMC11861986", "A title"))
@@ -707,7 +715,7 @@ def _recorded(path: Path) -> Handler:
 
 
 def _s2_record(paper_id: str) -> Record:
-    return Record("semanticscholar", paper_id, "A title")
+    return Record("semanticscholar", paper_id, "A title")  # no year or author: no title lookup
 
 
 def test_a_semantic_scholar_paper_id_gives_the_doi_then_the_pdf() -> None:
@@ -764,7 +772,10 @@ def test_a_semantic_scholar_paper_without_ids_fails_with_the_lookup_named() -> N
     fetcher, seen = _with_s2(_recorded(S2_NO_IDS))
     with pytest.raises(FullTextError) as exc_info:
         fetcher.fetch(_s2_record(paper))
-    assert str(exc_info.value) == f"no DOI or OpenAlex id; Semantic Scholar paper {paper}: no id"
+    assert str(exc_info.value) == (
+        f"no DOI or OpenAlex id; Semantic Scholar paper {paper}: no id; OpenAlex title "
+        "lookup: no year or first author to confirm a title match"
+    )
     assert len(seen) == 1
 
 
@@ -783,7 +794,8 @@ def test_a_semantic_scholar_error_is_reported() -> None:
     with pytest.raises(FullTextError) as exc_info:
         fetcher.fetch(_s2_record("0" * 40))
     assert str(exc_info.value) == (
-        "no DOI or OpenAlex id; Semantic Scholar: HTTP 404: Paper not found"
+        "no DOI or OpenAlex id; Semantic Scholar: HTTP 404: Paper not found; OpenAlex title "
+        "lookup: no year or first author to confirm a title match"
     )
 
 
@@ -793,7 +805,8 @@ def test_only_a_semantic_scholar_paper_id_is_looked_up(paper: str) -> None:
     with pytest.raises(FullTextError) as exc_info:
         fetcher.fetch(_s2_record(paper))
     assert str(exc_info.value) == (
-        f"no DOI or OpenAlex id; Semantic Scholar: {paper!r} is not a Semantic Scholar paper id"
+        f"no DOI or OpenAlex id; Semantic Scholar: {paper!r} is not a Semantic Scholar paper "
+        "id; OpenAlex title lookup: no year or first author to confirm a title match"
     )
     assert seen == []
 
@@ -823,3 +836,251 @@ def test_semantic_scholar_ids_are_read_as_given_and_checked(
 def test_paper_ids_describe_themselves() -> None:
     assert PaperIds().described() == "no id"
     assert PaperIds(pmid="1", mag="2").described() == "PMID 1, MAG id 2"
+
+
+# ----------------------------------------------------------- OpenAlex title lookup
+
+TITLE_ONE_MATCH = FIXTURES / "openalex_title_one_match.json"  # recorded
+TITLE_AMBIGUOUS = FIXTURES / "openalex_title_ambiguous.json"  # recorded
+TITLE_OTHER_AUTHOR = FIXTURES / "openalex_title_other_first_author.json"  # recorded
+NO_PDF: dict[str, Any] = {"best_oa_location": None, "locations": []}
+ROBERTS = Record(
+    "ris",
+    "#3",  # an imported record: no id
+    "Randomized control study of neurofeedback with college students with ADHD.",
+    authors=("Roberts, A M",),
+    year=2015,
+)
+
+
+def _title_lookup(found: Path | dict[str, Any], work: dict[str, Any] = WORK) -> Handler:
+    """OpenAlex answering the title search with found, and any work with work."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/works":
+            if isinstance(found, Path):
+                return httpx.Response(200, content=found.read_bytes())
+            return httpx.Response(200, json=found)
+        return httpx.Response(200, json=work)
+
+    return handler
+
+
+def test_a_record_without_ids_is_found_by_its_title_year_and_first_author() -> None:
+    fetcher, seen = _fetcher(_title_lookup(TITLE_ONE_MATCH), _pdf, api_key="secret")
+    result = fetcher.fetch(ROBERTS)
+    assert result.url == "https://journal.test/a.pdf"
+    assert result.found_by == (
+        "OpenAlex title lookup: W2625729250 (same title, year 2015, first author roberts)"
+    )
+    search, work, _ = seen
+    assert dict(search.url.params) == {
+        "filter": "title.search:randomized control study of neurofeedback with college "
+        "students with adhd,publication_year:2014-2016",
+        "select": "id,doi,display_name,publication_year,authorships,ids",
+        "per_page": "25",
+        "sort": "relevance_score:desc",
+    }
+    assert search.headers["Authorization"] == "Bearer secret"
+    assert str(work.url) == (
+        "https://api.openalex.org/works/W2625729250?select=best_oa_location%2Clocations"
+    )
+
+
+def test_an_ambiguous_title_match_is_a_failure_naming_the_candidates() -> None:
+    record = Record(
+        "ris",
+        "#1",
+        "Neurofeedback for children with ADHD: a comparison of SCP- and theta/beta protocols",
+        authors=("Leins, U.",),
+        year=2007,
+    )
+    fetcher, seen = _fetcher(_title_lookup(TITLE_AMBIGUOUS), _pdf)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(record)
+    assert str(exc_info.value) == (
+        "no DOI or OpenAlex id; OpenAlex title lookup: ambiguous: W2052528567 (leins, 2007), "
+        "W7240482614 (leins, 2006) have this title, year and first author"
+    )
+    assert len(seen) == 1  # no work is looked for
+
+
+def test_a_title_match_with_another_first_author_is_refused() -> None:
+    # Semantic Scholar names a later author first; OpenAlex has the same title by Mayer.
+    record = Record(
+        "ris",
+        "#2",
+        "Neurofeedback of slow cortical potentials for adults with "
+        "attention-deficit/hyperactivity disorder",
+        authors=("W. Rosenstiel",),
+        year=2013,
+    )
+    fetcher, _ = _fetcher(_title_lookup(TITLE_OTHER_AUTHOR), _pdf)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(record)
+    assert str(exc_info.value) == (
+        "no DOI or OpenAlex id; OpenAlex title lookup: this title but another first author "
+        "or year: W783634620 (mayer, 2013)"
+    )
+
+
+def test_a_title_unknown_to_openalex_is_a_failure() -> None:
+    fetcher, _ = _fetcher(_title_lookup({"meta": {"count": 0}, "results": []}), _pdf)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(ROBERTS)
+    assert str(exc_info.value) == (
+        "no DOI or OpenAlex id; OpenAlex title lookup: no work with this title"
+    )
+
+
+def test_a_title_lookup_error_is_reported() -> None:
+    fetcher, _ = _fetcher(lambda _: httpx.Response(400, text="bad filter"), _pdf)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(ROBERTS)
+    assert str(exc_info.value) == (
+        "no DOI or OpenAlex id; OpenAlex title lookup: HTTP 400: bad filter"
+    )
+
+
+def test_a_failure_after_a_title_match_names_the_match() -> None:
+    fetcher, _ = _fetcher(_title_lookup(TITLE_ONE_MATCH, NO_PDF), _pdf)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(ROBERTS)
+    assert str(exc_info.value) == (
+        "OpenAlex title lookup: W2625729250 (same title, year 2015, first author roberts); "
+        "no open-access PDF found"
+    )
+
+
+def test_the_doi_of_a_title_match_leads_to_europe_pmc() -> None:
+    found = {
+        "results": [
+            {
+                "id": "https://openalex.org/W9",
+                "doi": "https://doi.org/10.1/x",
+                "display_name": ROBERTS.title,
+                "publication_year": 2016,
+                "authorships": [{"author": {"display_name": "Alycia Roberts"}}],
+                "ids": {"pmid": "https://pubmed.ncbi.nlm.nih.gov/123"},
+            }
+        ]
+    }
+    fetcher, epmc_seen = _with_epmc(_epmc, openalex=_title_lookup(found, NO_PDF))
+    result = fetcher.fetch(ROBERTS)
+    assert result.text == JATS_TEXT
+    assert result.found_by == (
+        "OpenAlex title lookup: W9 (same title, year 2016, first author roberts)"
+    )
+    assert epmc_seen[0].url.params["query"] == 'DOI:"10.1/x"'
+
+
+def test_a_semantic_scholar_paper_without_ids_is_looked_up_by_its_title() -> None:
+    fetcher, seen = _with_s2(
+        lambda _: httpx.Response(200, json={"externalIds": {"CorpusId": 1}}),
+        openalex=_title_lookup(TITLE_ONE_MATCH),
+    )
+    record = dataclasses.replace(ROBERTS, source="semanticscholar", source_id="8c" * 20)
+    result = fetcher.fetch(record)
+    assert result.found_by == (
+        "OpenAlex title lookup: W2625729250 (same title, year 2015, first author roberts)"
+    )
+    assert [r.url.host for r in seen[:2]] == ["api.semanticscholar.org", "api.openalex.org"]
+
+
+def test_a_semantic_scholar_error_still_leaves_the_title_lookup() -> None:
+    fetcher, _ = _with_s2(
+        lambda _: httpx.Response(404, text="Paper not found"),
+        openalex=_title_lookup(TITLE_ONE_MATCH),
+    )
+    record = dataclasses.replace(ROBERTS, source="semanticscholar", source_id="8c" * 20)
+    assert fetcher.fetch(record).url == "https://journal.test/a.pdf"
+
+
+def test_a_title_lookup_without_a_year_does_not_filter_on_it() -> None:
+    fetcher, seen = _fetcher(_title_lookup(TITLE_ONE_MATCH), _pdf)
+    result = fetcher.fetch(dataclasses.replace(ROBERTS, year=None))
+    assert (
+        result.found_by == "OpenAlex title lookup: W2625729250 (same title, first author roberts)"
+    )
+    assert seen[0].url.params["filter"] == (
+        "title.search:randomized control study of neurofeedback with college students with adhd"
+    )
+    assert "Authorization" not in seen[0].headers  # no key given: none sent
+
+
+def test_a_title_lookup_without_authors_is_confirmed_by_the_year() -> None:
+    fetcher, _ = _fetcher(_title_lookup(TITLE_ONE_MATCH), _pdf)
+    result = fetcher.fetch(dataclasses.replace(ROBERTS, authors=()))
+    assert result.found_by == "OpenAlex title lookup: W2625729250 (same title, year 2015)"
+
+
+@pytest.mark.parametrize(
+    ("external_ids", "query"),
+    [
+        ({"DOI": "10.1/S2"}, 'DOI:"10.1/s2"'),
+        ({"PubMed": "28348527"}, "EXT_ID:28348527 AND SRC:MED"),
+    ],
+)
+def test_a_doi_or_pmid_from_semantic_scholar_is_searched_in_europe_pmc(
+    external_ids: dict[str, str], query: str
+) -> None:
+    fetcher, seen = _with_s2(
+        lambda _: httpx.Response(200, json={"externalIds": external_ids}),
+        openalex=lambda _: httpx.Response(200, json=NO_PDF),
+        epmc=_epmc,
+    )
+    assert fetcher.fetch(_s2_record("1f" * 20)).text == JATS_TEXT
+    [search] = [r for r in seen if r.url.path.endswith("/search")]
+    assert search.url.params["query"] == query
+
+
+def test_a_semantic_scholar_pdf_link_alone_asks_openalex_nothing() -> None:
+    paper = {"externalIds": {}, "openAccessPdf": {"url": "https://repo.test/s2.pdf"}}
+    fetcher, seen = _with_s2(lambda _: httpx.Response(200, json=paper))
+    result = fetcher.fetch(_s2_record("1f" * 20))
+    assert result.url == "https://repo.test/s2.pdf"
+    assert [r.url.host for r in seen] == ["api.semanticscholar.org", "repo.test"]
+
+
+def test_the_pmid_of_a_title_match_without_a_doi_leads_to_europe_pmc() -> None:
+    found = {
+        "results": [
+            {
+                "id": "https://openalex.org/W9",
+                "doi": None,
+                "display_name": ROBERTS.title,
+                "publication_year": 2015,
+                "authorships": [{"author": {"display_name": "Alycia Roberts"}}],
+                "ids": {"pmid": "https://pubmed.ncbi.nlm.nih.gov/123"},
+            }
+        ]
+    }
+    fetcher, epmc_seen = _with_epmc(_epmc, openalex=_title_lookup(found, NO_PDF))
+    assert fetcher.fetch(ROBERTS).text == JATS_TEXT
+    assert epmc_seen[0].url.params["query"] == "EXT_ID:123 AND SRC:MED"
+
+
+def _counted(count: int | None) -> dict[str, Any]:
+    found: dict[str, Any] = json.loads(TITLE_ONE_MATCH.read_bytes())  # one work, count 1
+    found["meta"] = {"count": count} if count is not None else {}
+    return found
+
+
+def test_a_title_found_more_often_than_compared_is_refused() -> None:
+    # "Editorial" or "Depression": a work beyond those compared could be the one.
+    fetcher, seen = _fetcher(_title_lookup(_counted(2)), _pdf)
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(ROBERTS)
+    assert str(exc_info.value) == (
+        "no DOI or OpenAlex id; OpenAlex title lookup: 2 works found for this title, more "
+        "than the 1 compared"
+    )
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("count", [1, None])  # None: no count given, the works are all
+def test_a_title_found_as_often_as_compared_is_matched(count: int | None) -> None:
+    fetcher, _ = _fetcher(_title_lookup(_counted(count)), _pdf)
+    assert fetcher.fetch(ROBERTS).found_by == (
+        "OpenAlex title lookup: W2625729250 (same title, year 2015, first author roberts)"
+    )

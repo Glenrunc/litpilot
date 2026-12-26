@@ -14,8 +14,11 @@ Europe PMC at all. A record with neither a DOI nor an OpenAlex id but a PMID, or
 (a Europe PMC record of its PMC collection, id "PMC:PMC123"), goes to Europe PMC at once;
 a PMCID needs no search. A record found through Semantic Scholar with none of these is
 looked up there by its paper id, for its DOI, PMID, PMCID, Microsoft Academic Graph id
-(which OpenAlex resolves) and open-access PDF link; the text then says how it was
-found (`found_by`). Unpaywall is not used: it requires an email
+(which OpenAlex resolves) and open-access PDF link. Any other record with no id, or a
+Semantic Scholar one without ids there, is looked up in OpenAlex by its title, accepted
+only when exactly one work has the same title, first author and year (within a year);
+an ambiguous match is a failure, never a guess. A text found through an id looked up
+this way says how (`found_by`), for the audit. Unpaywall is not used: it requires an email
 address with every request. A ClinicalTrials.gov record has no article: its whole registry
 record (API v2) is its text, marked as a registry text.
 
@@ -41,9 +44,10 @@ from pypdf.errors import PdfReadError
 
 from litpilot.adapters.clinicaltrials import STUDY_URL, registry_text
 from litpilot.adapters.http import USER_AGENT, Throttle, get
+from litpilot.adapters.openalex import TitleMatchError, find_by_title
 from litpilot.adapters.semanticscholar import paper_ids
 from litpilot.domain.json_values import at, items, objects, string
-from litpilot.domain.record import Record, normalise_doi
+from litpilot.domain.record import Record, first_author_surname, normalise_doi
 from litpilot.domain.sources import SourceError
 from litpilot.services.review import TextKind
 
@@ -272,7 +276,8 @@ class FullTextFetcher:
         """An open-access PDF through OpenAlex (or arXiv) first; if none can be read,
         Europe PMC's full text (JATS XML) of a record with a DOI, a PMID or a PMCID; a
         record with neither a DOI nor an OpenAlex id goes to Europe PMC at once. A
-        Semantic Scholar record with none of these is looked up there first. A
+        Semantic Scholar record with none of these is looked up there first, any other
+        one (or a Semantic Scholar one without ids there) in OpenAlex by its title. A
         ClinicalTrials.gov record gets its registry record instead."""
         if record.source == "clinicaltrials":
             return self._registry(record)
@@ -281,7 +286,7 @@ class FullTextFetcher:
         if work is None and pmcid is None and record.pmid is None:
             if record.source == "semanticscholar" and self.semanticscholar is not None:
                 return self._semantic_scholar(record, self.semanticscholar)
-            raise FullTextError("no DOI or OpenAlex id: cannot look for a full text")
+            return self._by_title(record)
         return self._by_ids(record, work, pmcid)
 
     def _by_ids(
@@ -311,15 +316,47 @@ class FullTextFetcher:
             ids = paper_ids(record.source_id, client, self.throttle, self.semanticscholar_key)
         except SourceError as exc:
             reason = str(exc).removeprefix("semanticscholar: ")
-            raise FullTextError(f"no DOI or OpenAlex id; Semantic Scholar: {reason}") from exc
+            return self._by_title(record, f"Semantic Scholar: {reason}; ")
         found_by = f"Semantic Scholar paper {record.source_id}: {ids.described()}"
         work = f"doi:{ids.doi}" if ids.doi else f"mag:{ids.mag}" if ids.mag else None
         links = [ids.pdf_url] if ids.pdf_url else []
         if work is None and links == [] and ids.pmcid is None and ids.pmid is None:
-            raise FullTextError(f"no DOI or OpenAlex id; {found_by}")
+            return self._by_title(record, f"{found_by}; ")
         found = replace(record, doi=ids.doi, pmid=ids.pmid)
+        return self._found_by(found_by, found, work, ids.pmcid, links)
+
+    def _by_title(self, record: Record, tried: str = "") -> FullText:
+        """The full text of the one OpenAlex work with the record's title, first author
+        and year; tried says what was looked up before, for the failure."""
         try:
-            text = self._by_ids(found, work, ids.pmcid, links)
+            work = find_by_title(record, self.openalex, self.throttle, self.api_key)
+        except (SourceError, TitleMatchError) as exc:
+            reason = str(exc).removeprefix("openalex: ")
+            raise FullTextError(
+                f"no DOI or OpenAlex id; {tried}OpenAlex title lookup: {reason}"
+            ) from exc
+        surname = first_author_surname(record.authors)
+        checked = [
+            "same title",
+            *([f"year {work.year}"] if record.year is not None else []),
+            *([f"first author {surname}"] if surname is not None else []),
+        ]
+        found_by = f"OpenAlex title lookup: {work.source_id} ({', '.join(checked)})"
+        found = replace(record, doi=work.doi, pmid=work.pmid)
+        return self._found_by(found_by, found, work.source_id, None)
+
+    def _found_by(
+        self,
+        found_by: str,
+        record: Record,
+        work: str | None,
+        pmcid: str | None,
+        links: Sequence[str] = (),
+    ) -> FullText:
+        """The full text through ids that were looked up (record carries the DOI and
+        PMID found), marked with how they were found; a failure says it too."""
+        try:
+            text = self._by_ids(record, work, pmcid, links)
         except FullTextError as exc:
             raise FullTextError(f"{found_by}; {exc}") from exc
         return replace(text, found_by=found_by)
