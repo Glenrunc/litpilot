@@ -86,7 +86,8 @@ Steps:
 8. prisma_report: PRISMA-S search report and PRISMA flow diagram.
 set_output_folder keeps a folder up to date with the review's files (STATUS.md, the
 exports, the PRISMA report), rewritten after every step; refresh_output_folder rewrites
-them on demand.
+them on demand. The folder is created if its parent exists and must lie outside
+litpilot's own data folder.
 Reviews are saved on this computer and survive restarts: list_reviews finds their
 review_id. All file paths must be absolute.
 """

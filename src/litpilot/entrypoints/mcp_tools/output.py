@@ -65,9 +65,11 @@ class OutputTools:
 
     def set_output_folder(self, review_id: str, folder: str | None) -> dict[str, Any]:
         """Keep a folder (absolute path; None turns it off) up to date with the review's
-        files, rewritten under fixed names at the end of every step that changes the
-        review: STATUS.md (the review's figures), search.csv, citations.csv,
-        included_title_abstract.csv, included_full_text.csv, extraction.csv (once a
+        files. The folder is created when its parent exists (never the parents); it must
+        be writable and outside litpilot's own data folder (LITPILOT_REVIEWS_DIR when
+        set), which is refused. The files are rewritten under fixed names at the end of
+        every step that changes the review: STATUS.md (the review's figures), search.csv,
+        citations.csv, included_title_abstract.csv, included_full_text.csv, extraction.csv (once a
         charting form exists), prisma.md, prisma_flow.svg, and the full text of each
         study included on full text as fulltext/<record id>.txt (':' and other
         characters unsafe in a file name become '_'). MANIFEST.json gives the folder's
@@ -82,13 +84,18 @@ class OutputTools:
             self.context.store.save(review)
             return {"output_folder": None, "written": []}
         path = absolute_path(folder)
+        data = data_folder().resolve()
+        if path.resolve().is_relative_to(data):
+            raise ToolError(f"{path} is inside litpilot's own data folder: choose another folder")
+        if not path.exists() and path.parent.is_dir():
+            try:
+                path.mkdir()
+            except OSError as exc:
+                raise ToolError(f"Cannot create {path}: {exc}") from exc
         if not path.is_dir():
             raise ToolError(f"No folder at {path}")
         if not os.access(path, os.W_OK):
             raise ToolError(f"{path} is not writable")
-        data = data_folder().resolve()
-        if path.resolve().is_relative_to(data):
-            raise ToolError(f"{path} is inside litpilot's own data folder: choose another folder")
         review.output_folder = OutputFolder(str(path))
         return self._refreshed(review, "set_output_folder")
 
