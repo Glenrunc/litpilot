@@ -351,18 +351,34 @@ def test_clinicaltrials_many_truncated_words_stay_small() -> None:
     assert build_clinicaltrials(_protocol(Limits(), concept)).term.count(" OR ") == 7
 
 
-def test_clinicaltrials_query_too_long_for_one_request_is_warned() -> None:
-    # Measured December 2026: ClinicalTrials.gov answers HTTP 414 when query.term is
-    # between 8,106 and 8,202 bytes URL-encoded (spaces as '+'). "(" and ")" are 3 bytes
-    # each encoded, so a 7,994-letter term gives exactly 8,000.
-    at_limit = Concept(element="Population", label="p", free_text=("x" * 7994,))
-    over = Concept(element="Population", label="p", free_text=("x" * 7995,))
-    assert build_clinicaltrials(_protocol(Limits(), at_limit)).warnings == ()
-    assert build_clinicaltrials(_protocol(Limits(), over)).warnings == (
-        "The query is 8001 bytes once URL-encoded, over the 8000 ClinicalTrials.gov accepts "
-        "(a longer one fails with HTTP 414): remove terms, or replace truncated terms by the "
-        "word forms you need",
+def _ct_size_warning(size: int) -> str:
+    return (
+        f"The query and its year filter are {size} bytes once URL-encoded, over the 7800 "
+        "ClinicalTrials.gov accepts with the rest of the request (a longer one fails with "
+        "HTTP 414): remove terms, or replace truncated terms by the word forms you need"
     )
+
+
+def test_clinicaltrials_query_too_long_for_one_request_is_warned() -> None:
+    # Measured December 2026: the registry answers HTTP 414 when the whole request URL
+    # passes about 8,190 bytes; the rest of the request (address, fields, page size, page
+    # token) takes about 260. "(" and ")" are 3 bytes each encoded, so a 7,794-letter term
+    # gives exactly 7,800.
+    at_limit = Concept(element="Population", label="p", free_text=("x" * 7794,))
+    over = Concept(element="Population", label="p", free_text=("x" * 7795,))
+    assert build_clinicaltrials(_protocol(Limits(), at_limit)).warnings == ()
+    assert build_clinicaltrials(_protocol(Limits(), over)).warnings == (_ct_size_warning(7801),)
+
+
+def test_clinicaltrials_year_filter_counts_towards_the_request_size() -> None:
+    # A real request with a 7,994-byte term passed without the year filter and failed with
+    # it (HTTP 414). The filter "AREA[StudyFirstPostDate]RANGE[2010-01-01,2024-12-31]" is
+    # 52 characters, 62 bytes encoded ([, ], and ',' take 3 each): 7,732 + 6 + 62 = 7,800.
+    years = Limits(year_from=2010, year_to=2024)
+    at_limit = Concept(element="Population", label="p", free_text=("x" * 7732,))
+    over = Concept(element="Population", label="p", free_text=("x" * 7733,))
+    assert build_clinicaltrials(_protocol(years, at_limit)).warnings == ()
+    assert build_clinicaltrials(_protocol(years, over)).warnings == (_ct_size_warning(7801),)
 
 
 def test_clinicaltrials_without_years_sends_no_filter() -> None:

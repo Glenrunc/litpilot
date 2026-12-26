@@ -42,8 +42,8 @@ ADHD review to 1 trial, against 33 with word forms typed by hand; the generated 
 51: 32 of those 33 (the other only says "adulthood", an ending not generated) and 19 more,
 from the truncations the protocol asked for. When most free-text terms of a concept are
 truncated, a warning asks the user to check the forms. MeSH headings are searched in the
-condition and intervention MeSH fields. A query.term over about 8,100 bytes URL-encoded
-is refused (HTTP 414), so a longer one is warned of.
+condition and intervention MeSH fields. A request URL over about 8,190 bytes is refused
+(HTTP 414), so a query and year filter too long for one request are warned of.
 
 arXiv (checked December 2026) matches word stems and applies '*' to the stemmed index
 terms, which makes truncation unreliable: "hospital*" finds 92 records against 4,741 for
@@ -266,8 +266,10 @@ def build_europepmc(protocol: Protocol) -> EuropePmcQuery:
 # Endings that complete a truncated root into a word ClinicalTrials.gov then stems;
 # measured on a real review: these found as many trials as a list twice as long.
 CLINICALTRIALS_ENDINGS = ("", "e", "s", "es", "y", "ic", "al", "ion")
-# query.term URL-encoded (spaces as '+', as httpx sends it); HTTP 414 from 8,106-8,202.
-CLINICALTRIALS_MAX_TERM_BYTES = 8000
+# query.term and filter.advanced URL-encoded (spaces as '+', as httpx sends them): the
+# registry refuses a request URL over about 8,190 bytes (HTTP 414), and the rest of the
+# request (address, fields, page size, page token) takes about 260.
+CLINICALTRIALS_MAX_QUERY_BYTES = 7800
 
 
 def _registry_forms(term: str) -> list[str]:
@@ -337,11 +339,13 @@ def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
     if limits.languages:
         notes.append("Language limit not applied: registry records are in English")
     term = " AND ".join(concepts)
-    if (size := len(quote_plus(term))) > CLINICALTRIALS_MAX_TERM_BYTES:
+    size = len(quote_plus(term)) + len(quote_plus(year_filter or ""))
+    if size > CLINICALTRIALS_MAX_QUERY_BYTES:
         warnings.append(
-            f"The query is {size} bytes once URL-encoded, over the "
-            f"{CLINICALTRIALS_MAX_TERM_BYTES} ClinicalTrials.gov accepts (a longer one fails "
-            "with HTTP 414): remove terms, or replace truncated terms by the word forms you need"
+            f"The query and its year filter are {size} bytes once URL-encoded, over the "
+            f"{CLINICALTRIALS_MAX_QUERY_BYTES} ClinicalTrials.gov accepts with the rest of the "
+            "request (a longer one fails with HTTP 414): remove terms, or replace truncated "
+            "terms by the word forms you need"
         )
     return ClinicalTrialsQuery(
         term=term,
