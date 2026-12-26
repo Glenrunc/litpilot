@@ -292,3 +292,10 @@ def test_author_search_sends_the_key_and_pages_past_100_works() -> None:
     assert all(r.headers["Authorization"] == "Bearer secret" for r in seen)
     assert seen[0].url.path == "/authors/orcid:0000-0002-1825-009X"
     assert result.notes[0].startswith("0000-0002-1825-009X = A5023888391")
+
+
+def test_query_warnings_become_search_warnings() -> None:
+    warned = OpenAlexQuery(filter=FILTER, notes=("a note",), warnings=("a warning",))
+    client, _ = _serve(_page(0, [], None))
+    result = search_openalex(warned, client, _throttle())
+    assert (result.notes, result.warnings) == (("a note",), ("a warning",))

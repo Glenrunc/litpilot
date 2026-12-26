@@ -113,7 +113,7 @@ Claude Desktop does not find it, e.g. from `which uv`):
 
 | Step | Tools |
 |---|---|
-| Question and search strings | `suggest_terms`, `create_review`, `list_reviews` |
+| Question and search strings | `suggest_terms`, `create_review`, `update_protocol`, `list_reviews` |
 | Search | `search_sources`, `search_status`, `search_authors`, `import_export`, `deduplicate`, `check_known_studies` |
 | Citation searching | `chase_citations`, `chase_next_round`, `drop_last_citation_round`, `set_stopping_rule` |
 | Screening | `screening_batch`, `record_screening`, `run_screening_pass`, `screening_status`, `screening_audit`, `amend_criteria`, `import_included` |
@@ -125,6 +125,26 @@ Searches run in the background: `search_sources` returns after at most 2 minutes
 `search_status` reports progress, so a slow source never blocks the conversation. A
 failed source can be rerun alone; the other results are kept. Tools return summaries;
 full record lists go to files you name (absolute paths).
+
+To correct the protocol of a review (a term a source refuses, a synonym the search
+missed), call `update_protocol` with the whole new protocol and the reason, rather than
+creating a new review. It returns the new search strings, as `create_review` does.
+
+- The new protocol becomes the review's next version. Earlier versions are kept, with
+  their date and reason, and the PRISMA report and `STATUS.md` list them.
+- Results searched or imported under an earlier version stay in the review, and are
+  screened, until replaced. `search_status` and `screening_status` list them as stale.
+  An author search uses only the protocol's limits, so it goes stale only when they
+  change.
+- To replace them, run `search_sources` (and `search_authors`) again, and run the new
+  strings in the other databases and import each new export with
+  `import_export(replaces=...)`, naming the earlier file. The replaced file's records
+  leave the review; a record keeps its screening decisions only when the new export
+  gives it the same exported id (a numbered record, `#1`, is never matched by its
+  number). In the PRISMA report, each strategy names the version it ran.
+- Screening decisions follow their records.
+- The change is refused while a search, a citation search, a screening pass or data
+  charting is running.
 
 ### Where your data goes
 

@@ -12,6 +12,10 @@ quoted: unquoted, "de-identification" is split on the hyphen (148,146 works agai
 quoted), and a comma would end the filter. On the recall benchmark (18 reviews) the
 change cut OpenAlex hits by 9% and lost 3 of 446 included studies, all three still found
 by Europe PMC; on a software-engineering review it cut OpenAlex hits from 2,519 to 357.
+OpenAlex also splits a term on its punctuation and refuses (HTTP 400, losing the whole
+source) a '*' with fewer than 3 characters before it in the last piece: "grown-up*",
+"covid-19*" (checked live, December 2026). Such a term is sent without its '*', with a
+warning; "anti-tnf*" and "EEG/ERP*" run as written.
 
 Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase,
 and a quoted phrase does not find its plural ("inhaled corticosteroid": 5,074 hits;
@@ -29,9 +33,17 @@ small fraction of PubMed's MeSH hits (3,552 versus 205,318 for "Diabetes Mellitu
 2"), so headings are not used.
 
 ClinicalTrials.gov (API v2, checked December 2026) has no truncation: "diabet*" finds 82
-studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. Truncated
-terms are therefore left out (with a note) rather than sent as roots that match nothing.
-MeSH headings are searched in the condition and intervention MeSH fields.
+studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. It stems
+the words it is given ("hyperactive" and "hyperactivity" both find 3,442, "child" finds
+"children"), so a truncated term is sent as its root and the root with a few endings
+(CLINICALTRIALS_ENDINGS); a form that is not a word matches nothing, and every form is
+one the truncation asks for. Leaving truncated terms out, as before, cut a real adult
+ADHD review to 1 trial, against 33 with word forms typed by hand; the generated forms find
+51: 32 of those 33 (the other only says "adulthood", an ending not generated) and 19 more,
+from the truncations the protocol asked for. When most free-text terms of a concept are
+truncated, a warning asks the user to check the forms. MeSH headings are searched in the
+condition and intervention MeSH fields. A request URL over about 8,190 bytes is refused
+(HTTP 414), so a query and year filter too long for one request are warned of.
 
 arXiv (checked December 2026) matches word stems and applies '*' to the stemmed index
 terms, which makes truncation unreliable: "hospital*" finds 92 records against 4,741 for
@@ -54,7 +66,7 @@ import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 from litpilot.domain.protocol import Concept, Limits, Protocol
 
@@ -83,6 +95,7 @@ _PHRASE_NOTE = (
 class OpenAlexQuery:
     filter: str  # value of filter=: one exact title/abstract filter per concept, then limits
     notes: tuple[str, ...]
+    warnings: tuple[str, ...] = ()  # terms searched differently from how they are written
 
 
 @dataclass(frozen=True)
@@ -90,6 +103,7 @@ class ClinicalTrialsQuery:
     term: str  # value of query.term; empty when no concept has a searchable term
     filter: str | None  # value of filter.advanced, or None
     notes: tuple[str, ...]
+    warnings: tuple[str, ...] = ()  # concepts searched mostly through generated word forms
 
 
 @dataclass(frozen=True)
@@ -166,23 +180,52 @@ def _openalex_years(limits: Limits) -> str | None:
     return None
 
 
-def _openalex_value(term: str) -> str:
-    return term if _PLAIN_TERM.fullmatch(term) else f'"{term}"'
+_OPENALEX_MIN_ROOT = 3  # characters before '*' in the last piece of a word
+_PUNCTUATION = re.compile(r"[^\w*]+")
+_OPENALEX_WARNING = (
+    "Truncated term {term!r} searched without truncation as {sent!r}: OpenAlex splits it "
+    "at the punctuation and refuses '*' after fewer than 3 characters ({piece!r}); add the "
+    "other word forms you need"
+)
 
 
-def _openalex_concept(concept: Concept) -> str:
-    values = "|".join(_openalex_value(t) for t in concept.free_text)
+def _openalex_word(word: str) -> tuple[str, str | None]:
+    """The word as OpenAlex can run it, and the piece it would refuse, if any."""
+    piece = _PUNCTUATION.split(word)[-1]
+    if piece.endswith("*") and len(piece) <= _OPENALEX_MIN_ROOT:
+        return word.removesuffix("*"), piece
+    return word, None
+
+
+def _openalex_value(term: str, warnings: list[str]) -> str:
+    if _PLAIN_TERM.fullmatch(term):
+        return term
+    words = [_openalex_word(w) for w in term.split()]
+    sent = " ".join(w for w, _ in words)
+    for _, piece in words:
+        if piece is not None:
+            warnings.append(_OPENALEX_WARNING.format(term=term, sent=sent, piece=piece))
+    return f'"{sent}"'
+
+
+def _openalex_concept(concept: Concept, warnings: list[str]) -> str:
+    values = "|".join(_openalex_value(t, warnings) for t in concept.free_text)
     return f"title_abstract_keywords.search.exact:{values}"
 
 
 def build_openalex(protocol: Protocol) -> OpenAlexQuery:
     notes = _heading_notes(protocol.concepts, "OpenAlex")
-    filters = [_openalex_concept(c) for c in protocol.concepts]
+    warnings: list[str] = []
+    filters = [_openalex_concept(c, warnings) for c in protocol.concepts]
     if (years := _openalex_years(protocol.limits)) is not None:
         filters.append(years)
     if codes := _language_codes(protocol.limits, 0, notes):
         filters.append("language:" + "|".join(codes))
-    return OpenAlexQuery(filter=",".join(filters), notes=tuple(dict.fromkeys(notes)))
+    return OpenAlexQuery(
+        filter=",".join(filters),
+        notes=tuple(dict.fromkeys(notes)),
+        warnings=tuple(dict.fromkeys(warnings)),
+    )
 
 
 MAX_AUTHORS = 100  # OpenAlex accepts up to 100 OR'd values in one filter
@@ -220,32 +263,67 @@ def build_europepmc(protocol: Protocol) -> EuropePmcQuery:
     return EuropePmcQuery(" AND ".join(parts), tuple(dict.fromkeys(notes)), checks)
 
 
-def _registry_concept(concept: Concept, notes: list[str]) -> str | None:
+# Endings that complete a truncated root into a word ClinicalTrials.gov then stems;
+# measured on a real review: these found as many trials as a list twice as long.
+CLINICALTRIALS_ENDINGS = ("", "e", "s", "es", "y", "ic", "al", "ion")
+# query.term and filter.advanced URL-encoded (spaces as '+', as httpx sends them): the
+# registry refuses a request URL over about 8,190 bytes (HTTP 414), and the rest of the
+# request (address, fields, page size, page token) takes about 260.
+CLINICALTRIALS_MAX_QUERY_BYTES = 7800
+
+
+def _registry_forms(term: str) -> list[str]:
+    """The term with its last truncated word completed by each ending. Other truncated
+    words lose their '*': every combination would be 8^n forms, too many to send."""
+    head, star, tail = term.rpartition("*")
+    if not star:
+        return [term]
+    stem = head.replace("*", "")
+    return [stem + ending + tail for ending in CLINICALTRIALS_ENDINGS]
+
+
+def _stripped_roots(term: str) -> list[str]:
+    """The truncated words of a term searched as their bare root (all but the last)."""
+    return [w[:-1] for w in term.split() if w.endswith("*")][:-1]
+
+
+def _registry_concept(concept: Concept, notes: list[str], warnings: list[str]) -> str:
     parts = [
         f'AREA[{field}]"{heading}"'
         for heading in concept.mesh
         for field in ("ConditionMeshTerm", "InterventionMeshTerm")
     ]
-    kept = [t for t in concept.free_text if "*" not in t]
-    dropped = [t for t in concept.free_text if "*" in t]
-    parts += [f'"{t}"' if " " in t else t for t in kept]
-    if dropped:
+    forms = [form for t in concept.free_text for form in _registry_forms(t)]
+    parts += [f'"{f}"' if " " in f else f for f in dict.fromkeys(forms)]
+    truncated = [t for t in concept.free_text if "*" in t]
+    for term in truncated:
+        if roots := _stripped_roots(term):
+            warnings.append(
+                f"{concept.label}: phrase {term!r} has several truncated words; "
+                "ClinicalTrials.gov gets endings only on the last one, the others are "
+                f"searched as their root ({', '.join(map(repr, roots))}): add the word "
+                "forms you need"
+            )
+    if truncated:
+        endings = ", ".join(f"-{e}" for e in CLINICALTRIALS_ENDINGS if e)
         notes.append(
-            f"{concept.label}: truncated terms left out (ClinicalTrials.gov has no "
-            f"truncation): {', '.join(dropped)}; add full word forms if needed"
+            f"{concept.label}: ClinicalTrials.gov has no truncation, so each truncated term "
+            f"is searched as its root and the root with the endings {endings} (the registry "
+            f"then stems each word): {', '.join(truncated)}; add the word forms these miss"
         )
-    if not parts:
-        notes.append(
-            f"{concept.label}: no term usable without truncation, concept left out of the "
-            "ClinicalTrials.gov query (broader search)"
+    if 2 * len(truncated) > len(concept.free_text):
+        warnings.append(
+            f"{concept.label}: {len(truncated)} of {len(concept.free_text)} free-text terms "
+            "rely on truncation, which ClinicalTrials.gov lacks; they are searched as "
+            "generated word forms (see notes), so check that these cover the words you need"
         )
-        return None
     return "(" + " OR ".join(parts) + ")"
 
 
 def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
     notes: list[str] = []
-    concepts = [q for c in protocol.concepts if (q := _registry_concept(c, notes)) is not None]
+    warnings: list[str] = []
+    concepts = [_registry_concept(c, notes, warnings) for c in protocol.concepts]
     notes += [
         f"{c.label}: Emtree headings not used in ClinicalTrials.gov"
         for c in protocol.concepts
@@ -260,8 +338,20 @@ def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
         notes.append("Year limit applied to the date the study was first posted")
     if limits.languages:
         notes.append("Language limit not applied: registry records are in English")
+    term = " AND ".join(concepts)
+    size = len(quote_plus(term)) + len(quote_plus(year_filter or ""))
+    if size > CLINICALTRIALS_MAX_QUERY_BYTES:
+        warnings.append(
+            f"The query and its year filter are {size} bytes once URL-encoded, over the "
+            f"{CLINICALTRIALS_MAX_QUERY_BYTES} ClinicalTrials.gov accepts with the rest of the "
+            "request (a longer one fails with HTTP 414): remove terms, or replace truncated "
+            "terms by the word forms you need"
+        )
     return ClinicalTrialsQuery(
-        term=" AND ".join(concepts), filter=year_filter, notes=tuple(dict.fromkeys(notes))
+        term=term,
+        filter=year_filter,
+        notes=tuple(dict.fromkeys(notes)),
+        warnings=tuple(warnings),
     )
 
 

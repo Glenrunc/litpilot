@@ -179,13 +179,29 @@ def test_edit_and_save_protocol(client: TestClient, store: ReviewStore) -> None:
     edit = client.get(f"{location}/edit").text
     assert 'action="/reviews/r1/protocol"' in edit
     assert "Diabetes Mellitus, Type 2</textarea>" in edit
+    assert '<input name="reason" value="" required' in edit
     saved = client.post(
-        f"{location}/protocol", data={**FORM, "title": "Renamed"}, follow_redirects=False
+        f"{location}/protocol",
+        data={**FORM, "title": "Renamed", "reason": "Clearer title"},
+        follow_redirects=False,
     )
     assert (saved.status_code, saved.headers["location"]) == (303, "/reviews/r1")
     review = store.get("r1")
     assert review is not None
-    assert review.protocol.title == "Renamed"
+    assert (review.protocol.title, review.protocol_version) == ("Renamed", 2)
+    assert review.protocol_amendments[0].reason == "Clearer title"
+
+
+def test_saving_a_protocol_needs_a_reason(client: TestClient) -> None:
+    location = _create(client)
+    response = client.post(f"{location}/protocol", data={**FORM, "title": "Renamed"})
+    assert response.status_code == 422
+    assert "Give the reason for changing the protocol" in response.text
+    assert "Edit protocol" in response.text
+
+
+def test_the_new_review_form_asks_for_no_reason(client: TestClient) -> None:
+    assert 'name="reason"' not in client.get("/").text
 
 
 def test_save_invalid_protocol_shows_edit_form(client: TestClient) -> None:
@@ -539,12 +555,13 @@ def test_review_page_shows_registry_query_and_search_button(client: TestClient) 
     assert "(ti:HIIT OR abs:HIIT)" in page
 
 
-def test_review_page_shows_placeholder_when_registry_query_is_empty(client: TestClient) -> None:
+def test_review_page_shows_registry_word_forms_of_truncated_terms(client: TestClient) -> None:
     form = {**FORM, "c0_free_text": "diabet*", "c0_mesh": "", "c1_free_text": "hiit*"}
     page = client.get(
         client.post("/reviews", data=form, follow_redirects=False).headers["location"]
     ).text
-    assert "(no searchable term)" in page
+    assert "(diabet OR diabete OR diabets OR diabetes OR diabety OR diabetic" in page
+    assert "(no searchable term)" not in page
 
 
 # ------------------------------------------------------------- MeSH suggestions
@@ -691,3 +708,27 @@ def test_search_shows_a_source_warning(store: ReviewStore) -> None:
     with TestClient(create_app(store, _fixed(sources), _run_now)) as test_client:
         fragment = test_client.post(f"{_create(test_client)}/search").text
     assert '<div class="warning-text">Warning: PubMed ignored x</div>' in fragment
+
+
+def test_review_page_shows_open_source_warnings_outside_the_folded_queries(
+    client: TestClient,
+) -> None:
+    form = {**FORM, "c1_free_text": "grown-up*"}
+    page = client.get(
+        client.post("/reviews", data=form, follow_redirects=False).headers["location"]
+    ).text
+    openalex = (
+        "Warning (OpenAlex): Truncated term &#39;grown-up*&#39; searched without truncation "
+        "as &#39;grown-up&#39;"
+    )
+    registry = "Warning (ClinicalTrials.gov): HIIT: 1 of 1 free-text terms rely on truncation"
+    folded = page.index("<summary>Queries sent</summary>")
+    assert page.index("<h2>2. Search open sources") < page.index(openalex) < folded
+    assert page.index(openalex) < page.index(registry) < folded
+
+
+def test_review_page_without_warnings_shows_none(client: TestClient) -> None:
+    page = client.get(
+        client.post("/reviews", data=FORM, follow_redirects=False).headers["location"]
+    ).text
+    assert "Warning (" not in page

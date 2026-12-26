@@ -118,7 +118,7 @@ def search_openalex(
     described = f"filter={query.filter}"
     total, works = _fetch(params, client, throttle, api_key, max_records)
     records = tuple(_record(work) for work in works)
-    return SourceResult("openalex", described, total, records, query.notes)
+    return SourceResult("openalex", described, total, records, query.notes, query.warnings)
 
 
 # ---------------------------------------------------------------------- author search

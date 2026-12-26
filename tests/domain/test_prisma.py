@@ -12,6 +12,7 @@ from litpilot.domain.prisma import (
     CitationRound,
     CriteriaAmendment,
     PassMethod,
+    ProtocolChange,
     RoundSaturation,
     ScreeningCounts,
     SearchReport,
@@ -858,3 +859,27 @@ def test_an_amendment_that_excluded_nothing_lists_no_reasons() -> None:
     kept = dataclasses.replace(amendment, excluded=0, reasons=())
     text = to_markdown(_report(screening=dataclasses.replace(AMENDED, amendments=(kept,))))
     assert "Excluded after the criteria amendment (version 2): 0. " in text
+
+
+def test_the_report_states_each_protocol_change_and_the_version_of_each_strategy() -> None:
+    changes = (
+        ProtocolChange(2, date(2026, 11, 5), "grown-up* made OpenAlex fail."),
+        ProtocolChange(3, date(2026, 11, 6), "Truncation lost in ClinicalTrials.gov"),
+    )
+    pubmed = dataclasses.replace(PUBMED, protocol_version=3)
+    embase = dataclasses.replace(EMBASE, stale=True)
+    text = to_markdown(_report(sources=(pubmed, embase), protocol_changes=changes))
+    assert (
+        "**8. Full search strategies.**\n\nThe search protocol was changed after searching "
+        "began: version 2, adopted on 2026-11-05: grown-up* made OpenAlex fail; version 3, "
+        "adopted on 2026-11-06: Truncation lost in ClinicalTrials.gov. Each strategy names "
+        "the protocol version it ran; the records of a stale strategy (an earlier version) "
+        "stay in the review until it is run again.\n\n#### PubMed, protocol version 3\n\n" in text
+    )
+    assert "#### Embase, protocol version 1 (stale)\n\n" in text
+
+
+def test_a_report_without_protocol_changes_names_no_versions() -> None:
+    text = to_markdown(_report())
+    assert "**8. Full search strategies.**\n\n#### PubMed\n\n" in text
+    assert "protocol version" not in text
