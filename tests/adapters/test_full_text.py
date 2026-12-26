@@ -24,6 +24,7 @@ from litpilot.adapters.full_text import (
     pdf_dois,
 )
 from litpilot.adapters.http import USER_AGENT, Throttle
+from litpilot.adapters.semanticscholar import PaperIds, paper_ids
 from litpilot.domain.record import Record
 from litpilot.services.review import TextKind
 
@@ -665,3 +666,160 @@ def test_a_registry_record_that_cannot_be_read_fails_with_the_reason(
     fetcher, _ = _fetcher(_no_openalex, lambda _: response)
     with pytest.raises(FullTextError, match=reason):
         fetcher.fetch(TRIAL)
+
+
+# ------------------------------------------------- Semantic Scholar paper id lookup
+
+S2_DOI_PMC_PDF = FIXTURES / "semanticscholar_paper_doi_pmc_pdf.json"  # recorded
+S2_MAG_ONLY = FIXTURES / "semanticscholar_paper_mag_only.json"  # recorded
+S2_NO_IDS = FIXTURES / "semanticscholar_paper_no_ids.json"  # recorded
+FRONTIERS_PDF = "https://www.frontiersin.org/articles/10.3389/fnagi.2017.00052/pdf"
+
+
+def _with_s2(
+    s2: Handler,
+    openalex: Handler = lambda _: httpx.Response(404),
+    web: Handler = _pdf,
+    epmc: Handler | None = None,
+) -> tuple[FullTextFetcher, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def client(handler: Handler) -> httpx.Client:
+        def inner(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return handler(request)
+
+        return httpx.Client(transport=httpx.MockTransport(inner))
+
+    fetcher = FullTextFetcher(
+        openalex=client(openalex),
+        web=client(web),
+        throttle=Throttle(0, sleep=lambda _: None),
+        europepmc=client(epmc) if epmc is not None else None,
+        semanticscholar=client(s2),
+        semanticscholar_key="s2-secret",
+    )
+    return fetcher, seen
+
+
+def _recorded(path: Path) -> Handler:
+    return lambda _: httpx.Response(200, content=path.read_bytes())
+
+
+def _s2_record(paper_id: str) -> Record:
+    return Record("semanticscholar", paper_id, "A title")
+
+
+def test_a_semantic_scholar_paper_id_gives_the_doi_then_the_pdf() -> None:
+    paper = "1ff02effff503f13ef794a24a4ad5a2d17bc2246"
+    fetcher, seen = _with_s2(_recorded(S2_DOI_PMC_PDF))
+    result = fetcher.fetch(_s2_record(paper))
+    assert result.url == FRONTIERS_PDF  # OpenAlex does not know it: Semantic Scholar's link
+    assert result.found_by == (
+        f"Semantic Scholar paper {paper}: DOI 10.3389/fnagi.2017.00052, PMID 28348527, "
+        f"PMCID PMC5346575, MAG id 2739200020, open-access PDF {FRONTIERS_PDF}"
+    )
+    lookup, work, download = seen
+    assert str(lookup.url) == (
+        f"https://api.semanticscholar.org/graph/v1/paper/{paper}?fields=externalIds%2CopenAccessPdf"
+    )
+    assert lookup.headers["x-api-key"] == "s2-secret"
+    assert str(work.url).startswith("https://api.openalex.org/works/doi:10.3389/fnagi.2017.00052?")
+    assert str(download.url) == FRONTIERS_PDF
+    assert "x-api-key" not in download.headers  # the key never reaches a publisher
+    assert "x-api-key" not in work.headers
+    assert "s2-secret" not in str(lookup.url)
+
+
+def test_a_semantic_scholar_pmcid_goes_to_europe_pmc_without_a_search() -> None:
+    paper = "1ff02effff503f13ef794a24a4ad5a2d17bc2246"
+    fetcher, seen = _with_s2(
+        _recorded(S2_DOI_PMC_PDF), web=lambda _: httpx.Response(403), epmc=_epmc
+    )
+    result = fetcher.fetch(_s2_record(paper))
+    url = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC5346575/fullTextXML"
+    assert result.url == url
+    assert result.text == JATS_TEXT
+    assert result.found_by is not None
+    assert result.found_by.startswith(f"Semantic Scholar paper {paper}: DOI ")
+    assert str(seen[-1].url) == url
+    assert not any(r.url.path.endswith("/search") for r in seen)
+
+
+def test_a_semantic_scholar_mag_id_is_resolved_by_openalex() -> None:
+    paper = "9298041255b29f6fc9c2fb8550a055794cac8ad3"
+    fetcher, seen = _with_s2(
+        _recorded(S2_MAG_ONLY), openalex=lambda _: httpx.Response(200, json=WORK)
+    )
+    result = fetcher.fetch(_s2_record(paper))
+    assert result.url == "https://journal.test/a.pdf"
+    assert result.found_by == f"Semantic Scholar paper {paper}: MAG id 2949794886"
+    assert str(seen[1].url) == (
+        "https://api.openalex.org/works/mag:2949794886?select=best_oa_location%2Clocations"
+    )
+
+
+def test_a_semantic_scholar_paper_without_ids_fails_with_the_lookup_named() -> None:
+    paper = "0edcb4534802844d9192aef69018332a23ecc8a3"
+    fetcher, seen = _with_s2(_recorded(S2_NO_IDS))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_s2_record(paper))
+    assert str(exc_info.value) == f"no DOI or OpenAlex id; Semantic Scholar paper {paper}: no id"
+    assert len(seen) == 1
+
+
+def test_a_failure_after_the_semantic_scholar_lookup_names_the_ids_found() -> None:
+    paper = "9298041255b29f6fc9c2fb8550a055794cac8ad3"
+    fetcher, _ = _with_s2(_recorded(S2_MAG_ONLY))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_s2_record(paper))
+    assert str(exc_info.value) == (
+        f"Semantic Scholar paper {paper}: MAG id 2949794886; no open-access PDF found"
+    )
+
+
+def test_a_semantic_scholar_error_is_reported() -> None:
+    fetcher, _ = _with_s2(lambda _: httpx.Response(404, text="Paper not found"))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_s2_record("0" * 40))
+    assert str(exc_info.value) == (
+        "no DOI or OpenAlex id; Semantic Scholar: HTTP 404: Paper not found"
+    )
+
+
+@pytest.mark.parametrize("paper", ["#3", "0" * 39, "0" * 41, "../" + "0" * 37, "A" * 40])
+def test_only_a_semantic_scholar_paper_id_is_looked_up(paper: str) -> None:
+    fetcher, seen = _with_s2(_recorded(S2_NO_IDS))
+    with pytest.raises(FullTextError) as exc_info:
+        fetcher.fetch(_s2_record(paper))
+    assert str(exc_info.value) == (
+        f"no DOI or OpenAlex id; Semantic Scholar: {paper!r} is not a Semantic Scholar paper id"
+    )
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("paper", "ids"),
+    [
+        ({"externalIds": {"PubMedCentral": "PMC12"}}, {}),  # not digits alone: not used
+        ({"externalIds": {"MAG": "W12"}}, {}),
+        (
+            {"externalIds": {"PubMed": "12", "PubMedCentral": "34"}},
+            {"pmid": "12", "pmcid": "PMC34"},
+        ),
+        ({"openAccessPdf": {"url": " https://x.test/a.pdf "}}, {"pdf_url": "https://x.test/a.pdf"}),
+        ({"externalIds": {"DOI": "10.1/A"}, "openAccessPdf": None}, {"doi": "10.1/a"}),
+    ],
+)
+def test_semantic_scholar_ids_are_read_as_given_and_checked(
+    paper: dict[str, Any], ids: dict[str, str]
+) -> None:
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=paper)))
+    found = paper_ids("0" * 40, client, Throttle(0, sleep=lambda _: None))
+    assert found == PaperIds(**ids)
+    assert "x-api-key" not in client.headers  # no key given: none sent
+
+
+def test_paper_ids_describe_themselves() -> None:
+    assert PaperIds().described() == "no id"
+    assert PaperIds(pmid="1", mag="2").described() == "PMID 1, MAG id 2"

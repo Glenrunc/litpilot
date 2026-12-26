@@ -44,6 +44,7 @@ class Found:
     pages: int
     text: str
     kind: TextKind = TextKind.ARTICLE
+    found_by: str | None = None
 
 
 class FakeFinder:
@@ -108,6 +109,18 @@ def test_full_texts_are_sought_for_included_records_only_and_stored() -> None:
     }
     assert store.texts == {("r1", "db:1"): "Full text of study one."}
     assert len(saves) == 2  # after each record
+
+
+def test_how_a_missing_id_was_found_is_kept_with_the_full_text() -> None:
+    review = _review(("db:1",))
+    how = "OpenAlex title lookup: W1 (same title, year 2015, first author roberts)"
+
+    class Finder:
+        def fetch(self, record: Record) -> Found:
+            return Found("https://x.test/1.pdf", "ab" * 32, 9, "Text.", found_by=how)
+
+    retrieve_full_texts(review, Finder(), MemoryStore(), lambda: NOON, lambda _: None)
+    assert review.full_texts["db:1"].found_by == how
 
 
 def test_records_already_sought_are_not_sought_again() -> None:

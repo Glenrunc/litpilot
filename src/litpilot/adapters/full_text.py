@@ -12,20 +12,24 @@ XML (title, abstract and body are kept). It comes second, after the PDF links, s
 that has a PDF costs no extra request; most records of a non-biomedical review are not in
 Europe PMC at all. A record with neither a DOI nor an OpenAlex id but a PMID, or a PMCID
 (a Europe PMC record of its PMC collection, id "PMC:PMC123"), goes to Europe PMC at once;
-a PMCID needs no search. Unpaywall is not used: it requires an email
+a PMCID needs no search. A record found through Semantic Scholar with none of these is
+looked up there by its paper id, for its DOI, PMID, PMCID, Microsoft Academic Graph id
+(which OpenAlex resolves) and open-access PDF link; the text then says how it was
+found (`found_by`). Unpaywall is not used: it requires an email
 address with every request. A ClinicalTrials.gov record has no article: its whole registry
 record (API v2) is its text, marked as a registry text.
 
-Two HTTP clients are used on purpose: the OpenAlex key goes in a header of the OpenAlex
-client only, so it never reaches a publisher's server.
+Separate HTTP clients are used on purpose: the OpenAlex key goes in a header of the
+OpenAlex client only, and the Semantic Scholar key in one of the Semantic Scholar client,
+so neither ever reaches a publisher's server.
 """
 
 import hashlib
 import io
 import json
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 from xml.etree.ElementTree import Element
@@ -37,6 +41,7 @@ from pypdf.errors import PdfReadError
 
 from litpilot.adapters.clinicaltrials import STUDY_URL, registry_text
 from litpilot.adapters.http import USER_AGENT, Throttle, get
+from litpilot.adapters.semanticscholar import paper_ids
 from litpilot.domain.json_values import at, items, objects, string
 from litpilot.domain.record import Record, normalise_doi
 from litpilot.domain.sources import SourceError
@@ -67,6 +72,7 @@ class FullText:
     pages: int  # 0 for Europe PMC's XML and registry records, which have no pages
     text: str
     kind: TextKind = TextKind.ARTICLE  # REGISTRY for a trial registry record
+    found_by: str | None = None  # how an id the record lacked was found, for the audit
 
 
 def encodable(text: str) -> str:
@@ -185,8 +191,9 @@ def europe_pmc_pmcid(record: Record) -> str | None:
     return None
 
 
-def _pdf_links(work: object, doi: str | None) -> list[str]:
-    """Open-access PDF links of an OpenAlex work (None: unknown to OpenAlex)."""
+def _pdf_links(work: object, doi: str | None, extra: Sequence[str] = ()) -> list[str]:
+    """Open-access PDF links of an OpenAlex work (None: unknown to OpenAlex), then the
+    extra links given (Semantic Scholar's)."""
     links: list[str] = []
     if work is not None:
         locations = [at(work, "best_oa_location"), *items(at(work, "locations"))]
@@ -195,7 +202,7 @@ def _pdf_links(work: object, doi: str | None) -> list[str]:
         ]
     if doi is not None and doi.startswith(ARXIV_PREFIX):
         links.append(ARXIV_PDF.format(arxiv_id=doi.removeprefix(ARXIV_PREFIX)))
-    return list(dict.fromkeys(links))
+    return list(dict.fromkeys([*links, *extra]))
 
 
 @dataclass(frozen=True)
@@ -205,6 +212,9 @@ class FullTextFetcher:
     throttle: Throttle
     api_key: str | None = None
     europepmc: httpx.Client | None = None  # None: the Europe PMC route is not tried
+    # None: a Semantic Scholar record without ids is not looked up there
+    semanticscholar: httpx.Client | None = None  # may carry the Semantic Scholar key
+    semanticscholar_key: str | None = None
 
     def _work(self, work: str) -> object:
         if self.api_key:
@@ -262,16 +272,28 @@ class FullTextFetcher:
         """An open-access PDF through OpenAlex (or arXiv) first; if none can be read,
         Europe PMC's full text (JATS XML) of a record with a DOI, a PMID or a PMCID; a
         record with neither a DOI nor an OpenAlex id goes to Europe PMC at once. A
+        Semantic Scholar record with none of these is looked up there first. A
         ClinicalTrials.gov record gets its registry record instead."""
         if record.source == "clinicaltrials":
             return self._registry(record)
         pmcid = europe_pmc_pmcid(record)
-        europepmc = self.europepmc if pmcid or record.doi or record.pmid else None
         work = f"doi:{record.doi}" if record.doi else openalex_id(record)
+        if work is None and pmcid is None and record.pmid is None:
+            if record.source == "semanticscholar" and self.semanticscholar is not None:
+                return self._semantic_scholar(record, self.semanticscholar)
+            raise FullTextError("no DOI or OpenAlex id: cannot look for a full text")
+        return self._by_ids(record, work, pmcid)
+
+    def _by_ids(
+        self, record: Record, work: str | None, pmcid: str | None, links: Sequence[str] = ()
+    ) -> FullText:
+        """The PDF of the OpenAlex work (or of the extra links), then Europe PMC's full
+        text of the PMCID, DOI or PMID."""
+        europepmc = self.europepmc if pmcid or record.doi or record.pmid else None
         pdf_failure = ""
-        if work is not None:
+        if work is not None or links:
             try:
-                return self._open_access_pdf(work, record.doi)
+                return self._open_access_pdf(work, record.doi, links)
             except FullTextError as exc:
                 if europepmc is None:
                     raise
@@ -282,6 +304,25 @@ class FullTextFetcher:
             return self._europe_pmc(record, europepmc, pmcid)
         except FullTextError as epmc:
             raise FullTextError(f"{pdf_failure}Europe PMC: {epmc}") from epmc
+
+    def _semantic_scholar(self, record: Record, client: httpx.Client) -> FullText:
+        """The full text through the ids Semantic Scholar gives for the record's paper."""
+        try:
+            ids = paper_ids(record.source_id, client, self.throttle, self.semanticscholar_key)
+        except SourceError as exc:
+            reason = str(exc).removeprefix("semanticscholar: ")
+            raise FullTextError(f"no DOI or OpenAlex id; Semantic Scholar: {reason}") from exc
+        found_by = f"Semantic Scholar paper {record.source_id}: {ids.described()}"
+        work = f"doi:{ids.doi}" if ids.doi else f"mag:{ids.mag}" if ids.mag else None
+        links = [ids.pdf_url] if ids.pdf_url else []
+        if work is None and links == [] and ids.pmcid is None and ids.pmid is None:
+            raise FullTextError(f"no DOI or OpenAlex id; {found_by}")
+        found = replace(record, doi=ids.doi, pmid=ids.pmid)
+        try:
+            text = self._by_ids(found, work, ids.pmcid, links)
+        except FullTextError as exc:
+            raise FullTextError(f"{found_by}; {exc}") from exc
+        return replace(text, found_by=found_by)
 
     def _registry(self, record: Record) -> FullText:
         """The study's whole ClinicalTrials.gov record, as text (no key is ever sent)."""
@@ -320,10 +361,13 @@ class FullTextFetcher:
             raise FullTextError("not in Europe PMC")
         return pmcid
 
-    def _open_access_pdf(self, work: str, doi: str | None) -> FullText:
+    def _open_access_pdf(
+        self, work: str | None, doi: str | None, extra: Sequence[str] = ()
+    ) -> FullText:
         """The first readable PDF among the open-access links of an OpenAlex work
-        ("doi:<DOI>" or a work id)."""
-        links = _pdf_links(self._work(work), doi)
+        ("doi:<DOI>", "mag:<id>" or a work id; None: no work), then the extra links."""
+        found = self._work(work) if work is not None else None
+        links = _pdf_links(found, doi, extra)
         if not links:
             raise FullTextError("no open-access PDF found")
         failures: list[str] = []
