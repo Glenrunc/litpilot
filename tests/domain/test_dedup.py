@@ -664,7 +664,9 @@ def test_data_prefix_counts_only_on_a_repository_doi(doi: str | None) -> None:
     assert _attached_groups(records) == [("db:a",), ("db:d",)]
 
 
-@pytest.mark.parametrize("prefix", ["Erratum for", "Retraction of:", "Correction to:"])
+@pytest.mark.parametrize(
+    "prefix", ["Erratum for", "Erratum in:", "Retraction of:", "Correction to:"]
+)
 def test_connecting_word_after_the_prefix_is_not_part_of_the_cited_title(prefix: str) -> None:
     records = [_rec("a", ARTICLE_TITLE, **BARTH), _rec("n", f"{prefix} {ARTICLE_TITLE}")]
     assert _attached(records).records[0].notices == (("db:n",),)
