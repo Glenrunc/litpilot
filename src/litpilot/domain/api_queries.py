@@ -12,6 +12,10 @@ quoted: unquoted, "de-identification" is split on the hyphen (148,146 works agai
 quoted), and a comma would end the filter. On the recall benchmark (18 reviews) the
 change cut OpenAlex hits by 9% and lost 3 of 446 included studies, all three still found
 by Europe PMC; on a software-engineering review it cut OpenAlex hits from 2,519 to 357.
+OpenAlex also splits a term on its punctuation and refuses (HTTP 400, losing the whole
+source) a '*' with fewer than 3 characters before it in the last piece: "grown-up*",
+"covid-19*" (checked live, December 2026). Such a term is sent without its '*', with a
+warning; "anti-tnf*" and "EEG/ERP*" run as written.
 
 Europe PMC (November 2026) silently returns 0 hits for truncation inside a quoted phrase,
 and a quoted phrase does not find its plural ("inhaled corticosteroid": 5,074 hits;
@@ -83,6 +87,7 @@ _PHRASE_NOTE = (
 class OpenAlexQuery:
     filter: str  # value of filter=: one exact title/abstract filter per concept, then limits
     notes: tuple[str, ...]
+    warnings: tuple[str, ...] = ()  # terms searched differently from how they are written
 
 
 @dataclass(frozen=True)
@@ -166,23 +171,52 @@ def _openalex_years(limits: Limits) -> str | None:
     return None
 
 
-def _openalex_value(term: str) -> str:
-    return term if _PLAIN_TERM.fullmatch(term) else f'"{term}"'
+_OPENALEX_MIN_ROOT = 3  # characters before '*' in the last piece of a word
+_PUNCTUATION = re.compile(r"[^\w*]+")
+_OPENALEX_WARNING = (
+    "Truncated term {term!r} searched without truncation as {sent!r}: OpenAlex splits it "
+    "at the punctuation and refuses '*' after fewer than 3 characters ({piece!r}); add the "
+    "other word forms you need"
+)
 
 
-def _openalex_concept(concept: Concept) -> str:
-    values = "|".join(_openalex_value(t) for t in concept.free_text)
+def _openalex_word(word: str) -> tuple[str, str | None]:
+    """The word as OpenAlex can run it, and the piece it would refuse, if any."""
+    piece = _PUNCTUATION.split(word)[-1]
+    if piece.endswith("*") and len(piece) <= _OPENALEX_MIN_ROOT:
+        return word.removesuffix("*"), piece
+    return word, None
+
+
+def _openalex_value(term: str, warnings: list[str]) -> str:
+    if _PLAIN_TERM.fullmatch(term):
+        return term
+    words = [_openalex_word(w) for w in term.split()]
+    sent = " ".join(w for w, _ in words)
+    for _, piece in words:
+        if piece is not None:
+            warnings.append(_OPENALEX_WARNING.format(term=term, sent=sent, piece=piece))
+    return f'"{sent}"'
+
+
+def _openalex_concept(concept: Concept, warnings: list[str]) -> str:
+    values = "|".join(_openalex_value(t, warnings) for t in concept.free_text)
     return f"title_abstract_keywords.search.exact:{values}"
 
 
 def build_openalex(protocol: Protocol) -> OpenAlexQuery:
     notes = _heading_notes(protocol.concepts, "OpenAlex")
-    filters = [_openalex_concept(c) for c in protocol.concepts]
+    warnings: list[str] = []
+    filters = [_openalex_concept(c, warnings) for c in protocol.concepts]
     if (years := _openalex_years(protocol.limits)) is not None:
         filters.append(years)
     if codes := _language_codes(protocol.limits, 0, notes):
         filters.append("language:" + "|".join(codes))
-    return OpenAlexQuery(filter=",".join(filters), notes=tuple(dict.fromkeys(notes)))
+    return OpenAlexQuery(
+        filter=",".join(filters),
+        notes=tuple(dict.fromkeys(notes)),
+        warnings=tuple(dict.fromkeys(warnings)),
+    )
 
 
 MAX_AUTHORS = 100  # OpenAlex accepts up to 100 OR'd values in one filter

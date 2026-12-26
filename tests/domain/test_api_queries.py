@@ -96,6 +96,35 @@ def test_openalex_quotes_phrases_and_words_with_punctuation() -> None:
     )
 
 
+def test_openalex_rewrites_truncations_it_cannot_run_and_warns() -> None:
+    # Checked live (December 2026): OpenAlex answers HTTP 400 for "grown-up*", "covid-19*"
+    # and "abc.de*" (it splits the term on punctuation and needs at least 3 characters
+    # before '*' in the last word), and runs "anti-tnf*", "EEG/ERP*" and "non-respon*".
+    terms = ("adult*", "grown-up*", "young grown-up*", "covid-19*", "anti-tnf*", "EEG/ERP*")
+    concept = Concept(element="Population", label="p", free_text=terms)
+    query = build_openalex(_protocol(Limits(), concept))
+    assert query.filter == (
+        'title_abstract_keywords.search.exact:adult*|"grown-up"|"young grown-up"|"covid-19"'
+        '|"anti-tnf*"|"EEG/ERP*"'
+    )
+    warning = (
+        "Truncated term {term!r} searched without truncation as {sent!r}: OpenAlex splits "
+        "it at the punctuation and refuses '*' after fewer than 3 characters ({piece!r}); "
+        "add the other word forms you need"
+    )
+    assert query.warnings == (
+        warning.format(term="grown-up*", sent="grown-up", piece="up*"),
+        warning.format(term="young grown-up*", sent="young grown-up", piece="up*"),
+        warning.format(term="covid-19*", sent="covid-19", piece="19*"),
+    )
+    assert query.notes == ()
+
+
+def test_openalex_runnable_truncations_give_no_warning() -> None:
+    query = build_openalex(_protocol())
+    assert query.warnings == ()
+
+
 def test_openalex_authors_filter_keeps_the_protocol_limits() -> None:
     limits = Limits(year_from=2015, year_to=2024, languages=("english",))
     query = build_openalex_authors(_protocol(limits), ["A5023888391", "A5000000001"])

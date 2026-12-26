@@ -93,7 +93,9 @@ class ReviewTools:
         framework is PICO, PICOC (PICO plus Context, common outside health), PCC or
         SPIDER. Concepts are combined with AND and the terms of one concept with OR.
         Search strings, and the queries of the open sources searched directly, come with
-        notes on what a database cannot express or how litpilot works around it. Run the strings
+        notes on what a database cannot express or how litpilot works around it; warnings
+        list the terms an open source searches differently from how they are written (show
+        them to the user and fix the protocol if needed). Run the strings
         in Embase, Scopus, Web of Science, Cochrane or IEEE Xplore yourself, then import the exports
         with import_export.
         """
@@ -111,6 +113,9 @@ class ReviewTools:
         return {
             "review_id": review.id,
             "notes": [] if self.context.sources.openalex_keyed else [NO_OPENALEX_KEY],
+            "warnings": [
+                *(f"OpenAlex: {w}" for w in openalex.warnings),
+            ],
             "search_strings": [
                 {"database": DATABASE_LABELS[s.database], "query": s.query, "notes": list(s.notes)}
                 for s in build_all(protocol)
