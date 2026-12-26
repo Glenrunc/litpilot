@@ -24,7 +24,7 @@ from litpilot.adapters.full_text import (
     local_pdf,
     pdf_dois,
 )
-from litpilot.adapters.http import USER_AGENT, Throttle
+from litpilot.adapters.http import USER_AGENT, HostThrottles, Throttle
 from litpilot.adapters.semanticscholar import PaperIds, paper_ids
 from litpilot.domain.record import Record
 from litpilot.services.review import TextKind
@@ -67,7 +67,7 @@ def _fetcher(
     fetcher = FullTextFetcher(
         openalex=httpx.Client(transport=httpx.MockTransport(wrap(openalex))),
         web=httpx.Client(transport=httpx.MockTransport(wrap(web))),
-        throttle=Throttle(0, sleep=lambda _: None),
+        throttles=HostThrottles({}, 0, clock=(lambda: 0.0, lambda _: None)),
         api_key=api_key,
     )
     return fetcher, seen
@@ -676,6 +676,66 @@ def test_a_registry_record_that_cannot_be_read_fails_with_the_reason(
         fetcher.fetch(TRIAL)
 
 
+def test_each_host_waits_for_its_own_throttle_shared_across_records() -> None:
+    sleeps: list[float] = []
+
+    def web(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "journal.test":
+            return httpx.Response(200, text="<html>Just a moment...</html>")
+        return _pdf(request)
+
+    fetcher = FullTextFetcher(
+        openalex=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=WORK))
+        ),
+        web=httpx.Client(transport=httpx.MockTransport(web)),
+        throttles=HostThrottles({}, 1.0, clock=(lambda: 0.0, sleeps.append)),
+    )
+    fetcher.fetch(_record())  # api.openalex.org, journal.test, repo.test: one request each
+    assert sleeps == []
+    fetcher.fetch(_record())  # the next record waits on each host once
+    assert sleeps == [1.0, 1.0, 1.0]
+
+
+LISTED = {
+    "api.openalex.org": 5.0,
+    "clinicaltrials.gov": 7.0,
+    "ebi.ac.uk": 11.0,
+    "api.semanticscholar.org": 13.0,
+}
+
+
+def _listed(fetcher: FullTextFetcher) -> tuple[FullTextFetcher, list[float]]:
+    """The fetcher with a distinct interval for each API host, on a clock that does not
+    move: each sleep names the host it waited for."""
+    sleeps: list[float] = []
+    throttles = HostThrottles(LISTED, 1.0, clock=(lambda: 0.0, sleeps.append))
+    return dataclasses.replace(fetcher, throttles=throttles), sleeps
+
+
+def test_openalex_lookups_wait_for_the_openalex_throttle() -> None:
+    fetcher, sleeps = _listed(_fetcher(lambda _: httpx.Response(200, json=WORK), _pdf)[0])
+    fetcher.fetch(_record())
+    fetcher.fetch(_record())
+    assert sleeps == [5.0, 1.0]  # the second lookup, then the PDF on its own host
+
+
+def test_registry_records_wait_for_the_registry_throttle() -> None:
+    def registry(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=STUDY_JSON)
+
+    fetcher, sleeps = _listed(_fetcher(_no_openalex, registry)[0])
+    fetcher.fetch(TRIAL)
+    fetcher.fetch(TRIAL)
+    assert sleeps == [7.0]
+
+
+def test_europe_pmc_search_and_full_text_wait_for_the_europe_pmc_throttle() -> None:
+    fetcher, sleeps = _listed(_with_epmc(_epmc)[0])
+    fetcher.fetch(_record("10.1073/pnas.2011796118"))
+    assert sleeps == [11.0]  # the XML after the search, both on www.ebi.ac.uk
+
+
 # ------------------------------------------------- Semantic Scholar paper id lookup
 
 S2_DOI_PMC_PDF = FIXTURES / "semanticscholar_paper_doi_pmc_pdf.json"  # recorded
@@ -702,7 +762,7 @@ def _with_s2(
     fetcher = FullTextFetcher(
         openalex=client(openalex),
         web=client(web),
-        throttle=Throttle(0, sleep=lambda _: None),
+        throttles=HostThrottles({}, 0, clock=(lambda: 0.0, lambda _: None)),
         europepmc=client(epmc) if epmc is not None else None,
         semanticscholar=client(s2),
         semanticscholar_key="s2-secret",
@@ -1084,3 +1144,25 @@ def test_a_title_found_as_often_as_compared_is_matched(count: int | None) -> Non
     assert fetcher.fetch(ROBERTS).found_by == (
         "OpenAlex title lookup: W2625729250 (same title, year 2015, first author roberts)"
     )
+
+
+def test_a_pmcid_full_text_waits_for_the_europe_pmc_throttle() -> None:
+    fetcher, sleeps = _listed(_with_epmc(_epmc)[0])
+    record = Record("europepmc", "PMC:PMC11861986", "A title")
+    fetcher.fetch(record)  # the XML alone: no search
+    fetcher.fetch(record)
+    assert sleeps == [11.0]
+
+
+def test_semantic_scholar_lookups_wait_for_the_semantic_scholar_throttle() -> None:
+    fetcher, sleeps = _listed(_with_s2(_recorded(S2_DOI_PMC_PDF))[0])
+    record = _s2_record("1ff02effff503f13ef794a24a4ad5a2d17bc2246")
+    fetcher.fetch(record)  # api.semanticscholar.org, api.openalex.org, the publisher
+    fetcher.fetch(record)
+    assert sleeps == [13.0, 5.0, 1.0]
+
+
+def test_title_lookups_wait_for_the_openalex_throttle() -> None:
+    fetcher, sleeps = _listed(_fetcher(_title_lookup(TITLE_ONE_MATCH), _pdf)[0])
+    fetcher.fetch(ROBERTS)
+    assert sleeps == [5.0]  # the work, after the title search on the same host

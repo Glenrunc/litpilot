@@ -24,7 +24,8 @@ record (API v2) is its text, marked as a registry text.
 
 Separate HTTP clients are used on purpose: the OpenAlex key goes in a header of the
 OpenAlex client only, and the Semantic Scholar key in one of the Semantic Scholar client,
-so neither ever reaches a publisher's server.
+so neither ever reaches a publisher's server. Every request waits for its own host's
+throttle, shared by all the records sought at the same time.
 """
 
 import hashlib
@@ -43,9 +44,10 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from litpilot.adapters.clinicaltrials import STUDY_URL, registry_text
-from litpilot.adapters.http import USER_AGENT, Throttle, get
+from litpilot.adapters.http import USER_AGENT, HostThrottles, get
+from litpilot.adapters.openalex import URL as OPENALEX_WORKS
 from litpilot.adapters.openalex import TitleMatchError, find_by_title
-from litpilot.adapters.semanticscholar import paper_ids
+from litpilot.adapters.semanticscholar import PAPER_URL, paper_ids
 from litpilot.domain.json_values import at, items, objects, string
 from litpilot.domain.record import Record, first_author_surname, normalise_doi
 from litpilot.domain.sources import SourceError
@@ -213,7 +215,7 @@ def _pdf_links(work: object, doi: str | None, extra: Sequence[str] = ()) -> list
 class FullTextFetcher:
     openalex: httpx.Client  # may carry the OpenAlex key
     web: httpx.Client  # for publishers and repositories: never carries a key
-    throttle: Throttle
+    throttles: HostThrottles  # one per host, shared by every record being sought
     api_key: str | None = None
     europepmc: httpx.Client | None = None  # None: the Europe PMC route is not tried
     # None: a Semantic Scholar record without ids is not looked up there
@@ -224,10 +226,9 @@ class FullTextFetcher:
         if self.api_key:
             self.openalex.headers["Authorization"] = f"Bearer {self.api_key}"
         params = {"select": "best_oa_location,locations"}
+        url = WORKS.format(work=work)
         try:
-            return get(
-                self.openalex, WORKS.format(work=work), params, self.throttle, "full text"
-            ).json()
+            return get(self.openalex, url, params, self.throttles.for_url(url), "full text").json()
         except SourceError as exc:
             if "HTTP 404" in str(exc):
                 return None  # unknown to OpenAlex: an arXiv DOI may still give a PDF
@@ -235,7 +236,7 @@ class FullTextFetcher:
 
     def _get(self, url: str) -> tuple[bytes, str, str]:
         """(body, content type, final URL after redirects), at most MAX_PDF_BYTES."""
-        self.throttle.wait()
+        self.throttles.for_url(url).wait()
         try:
             with self.web.stream(
                 "GET", url, headers={"User-Agent": USER_AGENT}, follow_redirects=True
@@ -313,7 +314,8 @@ class FullTextFetcher:
     def _semantic_scholar(self, record: Record, client: httpx.Client) -> FullText:
         """The full text through the ids Semantic Scholar gives for the record's paper."""
         try:
-            ids = paper_ids(record.source_id, client, self.throttle, self.semanticscholar_key)
+            throttle = self.throttles.for_url(PAPER_URL)
+            ids = paper_ids(record.source_id, client, throttle, self.semanticscholar_key)
         except SourceError as exc:
             reason = str(exc).removeprefix("semanticscholar: ")
             return self._by_title(record, f"Semantic Scholar: {reason}; ")
@@ -329,7 +331,8 @@ class FullTextFetcher:
         """The full text of the one OpenAlex work with the record's title, first author
         and year; tried says what was looked up before, for the failure."""
         try:
-            work = find_by_title(record, self.openalex, self.throttle, self.api_key)
+            throttle = self.throttles.for_url(OPENALEX_WORKS)
+            work = find_by_title(record, self.openalex, throttle, self.api_key)
         except (SourceError, TitleMatchError) as exc:
             reason = str(exc).removeprefix("openalex: ")
             raise FullTextError(
@@ -365,7 +368,8 @@ class FullTextFetcher:
         """The study's whole ClinicalTrials.gov record, as text (no key is ever sent)."""
         url = STUDY_URL.format(nct_id=record.source_id)
         try:
-            data = get(self.web, url, {}, self.throttle, "ClinicalTrials.gov").content
+            throttle = self.throttles.for_url(url)
+            data = get(self.web, url, {}, throttle, "ClinicalTrials.gov").content
             text = registry_text(json.loads(data))
         except (SourceError, ValueError) as exc:  # ValueError: not JSON
             raise FullTextError(str(exc)) from exc
@@ -380,7 +384,7 @@ class FullTextFetcher:
             if pmcid is None:
                 pmcid = self._europe_pmc_search(record, client)
             url = EUROPE_PMC_XML.format(pmcid=pmcid)
-            data = get(client, url, {}, self.throttle, "Europe PMC").content
+            data = get(client, url, {}, self.throttles.for_url(url), "Europe PMC").content
         except SourceError as exc:
             raise FullTextError(str(exc).removeprefix("Europe PMC: ")) from exc
         return FullText(url, hashlib.sha256(data).hexdigest(), 0, jats_text(data))
@@ -388,7 +392,8 @@ class FullTextFetcher:
     def _europe_pmc_search(self, record: Record, client: httpx.Client) -> str:
         query = f'DOI:"{record.doi}"' if record.doi else f"EXT_ID:{record.pmid} AND SRC:MED"
         params = {"query": query, "format": "json", "resultType": "lite"}
-        found = get(client, EUROPE_PMC_SEARCH, params, self.throttle, "Europe PMC").json()
+        throttle = self.throttles.for_url(EUROPE_PMC_SEARCH)
+        found = get(client, EUROPE_PMC_SEARCH, params, throttle, "Europe PMC").json()
         results = objects(at(found, "resultList", "result"))
         pmcid = next(
             (p for r in results if (p := string(r.get("pmcid"))) and r.get("inEPMC") == "Y"),

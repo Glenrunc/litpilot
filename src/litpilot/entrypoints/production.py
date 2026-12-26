@@ -7,7 +7,7 @@ NCBI_EMAIL. Keys given by a user (web interface) take precedence over the enviro
 import datetime
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -16,7 +16,7 @@ from litpilot.adapters.claude_cli import ClaudeCli
 from litpilot.adapters.clinicaltrials import search_clinicaltrials
 from litpilot.adapters.europepmc import search_europepmc
 from litpilot.adapters.full_text import FullText, FullTextFetcher
-from litpilot.adapters.http import Throttle
+from litpilot.adapters.http import HostThrottles, Throttle
 from litpilot.adapters.mesh import MeshClient, suggest_mesh
 from litpilot.adapters.openalex import chase_openalex, search_openalex, search_openalex_authors
 from litpilot.adapters.pubmed import PubMedClient, search_pubmed
@@ -56,8 +56,25 @@ CLINICALTRIALS_INTERVAL = 1.3
 # arXiv asks for one request every 3 seconds; Semantic Scholar allows 1 per second with
 # a key (requests without a key share a pool that is often saturated).
 ARXIV_INTERVAL = 3.0
-FULL_TEXT_INTERVAL = 3.0  # arXiv's rate, the strictest host a PDF may come from
 SEMANTIC_SCHOLAR_INTERVAL = 1.1
+
+# Full texts: several records are sought at once, each host keeping its own rate. arXiv
+# asks for 3 s; OpenAlex allows 10 requests/s for single works; Semantic Scholar 1/s
+# with a key; Europe PMC states no limit (not verified): the rate of its searches is
+# kept. Publishers state none either: one request a second to each is polite. A
+# publisher that is slow or down should cost a record seconds, not minutes: shorter
+# timeouts and one retry, against 60 s and three for the searches, which keep theirs.
+FULL_TEXT_WORKERS = 6
+FULL_TEXT_INTERVALS = {
+    "arxiv.org": ARXIV_INTERVAL,
+    "api.openalex.org": 0.1,
+    "ebi.ac.uk": 0.2,
+    "clinicaltrials.gov": CLINICALTRIALS_INTERVAL,
+    "api.semanticscholar.org": SEMANTIC_SCHOLAR_INTERVAL,
+}
+PUBLISHER_INTERVAL = 1.0
+FULL_TEXT_TIMEOUT = httpx.Timeout(20.0, connect=10.0)
+FULL_TEXT_RETRIES = 1
 
 
 def _env(name: str) -> str | None:
@@ -172,25 +189,33 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
     )
 
 
+def full_text_throttles() -> HostThrottles:
+    return HostThrottles(FULL_TEXT_INTERVALS, PUBLISHER_INTERVAL, FULL_TEXT_RETRIES)
+
+
 @dataclass(frozen=True)
 class OpenAccessFinder:
     """Open-access full texts through OpenAlex and arXiv, then Europe PMC, with fresh
     clients per record: one for OpenAlex (with its key), one for Semantic Scholar (with
-    its key), one for publishers and Europe PMC (never with a key)."""
+    its key), one for publishers and Europe PMC (never with a key). Its host throttles
+    are shared by every record it seeks, FULL_TEXT_WORKERS at a time."""
 
     api_key: str | None
     semantic_scholar_key: str | None = None
+    workers: int = FULL_TEXT_WORKERS
+    throttles: HostThrottles = field(default_factory=full_text_throttles, compare=False)
 
     def fetch(self, record: Record) -> FullText:
+        timeout = FULL_TEXT_TIMEOUT
         with (
-            httpx.Client(timeout=TIMEOUT) as openalex,
-            httpx.Client(timeout=TIMEOUT) as web,
-            httpx.Client(timeout=TIMEOUT) as semanticscholar,
+            httpx.Client(timeout=timeout) as openalex,
+            httpx.Client(timeout=timeout) as web,
+            httpx.Client(timeout=timeout) as semanticscholar,
         ):
             fetcher = FullTextFetcher(
                 openalex,
                 web,
-                Throttle(FULL_TEXT_INTERVAL),
+                self.throttles,
                 self.api_key,
                 europepmc=web,
                 semanticscholar=semanticscholar,

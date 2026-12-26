@@ -260,6 +260,16 @@ its reason.
 
 - The link and SHA-256 of what was downloaded are kept with the review; `retry=True` seeks
   failed records again.
+- Six records are sought at the same time, while each host keeps its own rate: one
+  request every 3 s to arXiv, 10 a second to OpenAlex, 5 a second to Europe PMC, one
+  every 1.1 s to Semantic Scholar, one every 1.3 s to ClinicalTrials.gov and one a second
+  to any other host (publishers, repositories). A host that is slow or down costs a record seconds, not minutes: 10 s to
+  connect, 20 s for each read, and one retry of an API request (searches keep 60 s and
+  three retries). A server's Retry-After pauses every worker asking that host, not
+  only the request that got it. The review is saved after each record, by one writer,
+  with outcomes in screening order whatever order they finish in; an interrupted run
+  resumes with the records not saved yet. `retrieve_full_texts` and `screening_status`
+  show the counts as they grow.
 - A ClinicalTrials.gov record has no article: its whole registry record (API v2) is its
   text, kept as a registry text rather than an article: titles, conditions, summary,
   design, arms and interventions, enrolment, eligibility, outcomes and, when posted, the

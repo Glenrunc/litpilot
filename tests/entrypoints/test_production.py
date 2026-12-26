@@ -269,11 +269,44 @@ def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     assert semanticscholar is not None
     assert semanticscholar is not web  # its key never reaches a publisher either
     assert semanticscholar is not openalex
-    assert openalex.timeout == httpx.Timeout(60.0)
-    assert web.timeout == httpx.Timeout(60.0)
-    assert semanticscholar.timeout == httpx.Timeout(60.0)
-    assert (fetcher.throttle.min_interval, fetcher.api_key) == (3.0, "the-key")
+    assert fetcher.api_key == "the-key"
     assert fetcher.semanticscholar_key == "s2-key"
+
+
+def test_full_texts_fail_fast_and_keep_each_hosts_rate_across_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[FullTextFetcher] = []
+
+    def spy_fetch(self: FullTextFetcher, record: Record) -> str:
+        seen.append(self)
+        return record.source_id
+
+    monkeypatch.setattr(FullTextFetcher, "fetch", spy_fetch)
+    finder = main.OpenAccessFinder(None)
+    finder.fetch(Record("db", "1", "t"))
+    finder.fetch(Record("db", "2", "t"))
+    first, second = seen
+    throttles = first.throttles
+    assert second.throttles is throttles  # one throttle per host for every record sought
+    clients = (first.openalex, first.web, first.semanticscholar)
+    assert all(c is not None and c.timeout == httpx.Timeout(20.0, connect=10.0) for c in clients)
+    intervals = {
+        url: throttles.for_url(url).min_interval
+        for url in (
+            "https://arxiv.org/pdf/1",
+            "https://export.arxiv.org/pdf/2",
+            "https://api.openalex.org/works/doi:10.1/a",
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            "https://clinicaltrials.gov/api/v2/studies/NCT1",
+            "https://api.semanticscholar.org/graph/v1/paper/abc",
+            "https://www.nature.com/articles/a.pdf",
+        )
+    }
+    assert list(intervals.values()) == [3.0, 3.0, 0.1, 0.2, 1.3, 1.1, 1.0]
+    assert throttles.for_url("https://www.nature.com/b.pdf").retries == 1
+    assert finder.workers == 6
+    assert main.OpenAccessFinder(None).throttles is not throttles  # not a shared default
 
 
 def test_production_finder_uses_the_users_openalex_key() -> None:

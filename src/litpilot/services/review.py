@@ -85,8 +85,11 @@ class FoundText(Port):
 
 class FullTextFinder(Port):
     """Finds and reads a record's open-access full text; raises, with the reason, when it
-    cannot (port; see adapters.full_text)."""
+    cannot (port; see adapters.full_text). fetch may be called from `workers` threads at
+    once: the finder keeps each host's rate itself."""
 
+    @property
+    def workers(self) -> int: ...
     def fetch(self, record: Record) -> FoundText: ...
 
 

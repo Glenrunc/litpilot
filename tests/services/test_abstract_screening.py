@@ -298,6 +298,8 @@ def test_a_full_text_found_on_retry_replaces_the_decisions_on_its_abstract() -> 
     _both_passes(review, texts)
 
     class Finder:
+        workers = 1
+
         def fetch(self, record: Record) -> "_Found":
             if record.source_id == "2":
                 return _Found("We randomised adults with ADHD to EEG neurofeedback.")
