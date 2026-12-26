@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from litpilot.adapters.claude_cli import ClaudeCli
+from litpilot.adapters.full_text import FullTextFetcher
 from litpilot.adapters.http import Throttle
 from litpilot.adapters.mesh import MeshClient
 from litpilot.domain.api_queries import (
@@ -252,37 +253,32 @@ def test_production_judge_is_the_isolated_claude_cli() -> None:
 def test_open_access_finder_keeps_the_key_on_the_openalex_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[tuple[httpx.Client, httpx.Client, Throttle, str | None, httpx.Client]] = []
+    seen: list[FullTextFetcher] = []
 
-    class SpyFetcher:
-        def __init__(
-            self,
-            openalex: httpx.Client,
-            web: httpx.Client,
-            throttle: Throttle,
-            key: str | None,
-            *,
-            europepmc: httpx.Client,
-        ) -> None:
-            seen.append((openalex, web, throttle, key, europepmc))
+    def spy_fetch(self: FullTextFetcher, record: Record) -> str:
+        seen.append(self)
+        return f"fetched {record.source_id}"
 
-        def fetch(self, record: Record) -> str:
-            return f"fetched {record.source_id}"
-
-    monkeypatch.setattr(main, "FullTextFetcher", SpyFetcher)
-    finder = main.OpenAccessFinder("the-key")
+    monkeypatch.setattr(FullTextFetcher, "fetch", spy_fetch)
+    finder = main.OpenAccessFinder("the-key", "s2-key")
     assert finder.fetch(Record("db", "1", "t")) == "fetched 1"
-    [(openalex, web, throttle, key, europepmc)] = seen
+    [fetcher] = seen
+    openalex, web, semanticscholar = fetcher.openalex, fetcher.web, fetcher.semanticscholar
     assert openalex is not web
-    assert europepmc is web  # Europe PMC needs no key: it never gets the OpenAlex one
+    assert fetcher.europepmc is web  # Europe PMC needs no key: it never gets the OpenAlex one
+    assert semanticscholar is not None
+    assert semanticscholar is not web  # its key never reaches a publisher either
+    assert semanticscholar is not openalex
     assert openalex.timeout == httpx.Timeout(60.0)
     assert web.timeout == httpx.Timeout(60.0)
-    assert (throttle.min_interval, key) == (3.0, "the-key")
+    assert semanticscholar.timeout == httpx.Timeout(60.0)
+    assert (fetcher.throttle.min_interval, fetcher.api_key) == (3.0, "the-key")
+    assert fetcher.semanticscholar_key == "s2-key"
 
 
 def test_production_finder_uses_the_users_openalex_key() -> None:
-    sources = main.production_sources(ApiKeys(openalex="user-key"))
-    assert sources.finder == main.OpenAccessFinder("user-key")
+    sources = main.production_sources(ApiKeys(openalex="user-key", semantic_scholar="s2"))
+    assert sources.finder == main.OpenAccessFinder("user-key", "s2")
 
 
 def test_production_sources_say_whether_an_openalex_key_is_set(

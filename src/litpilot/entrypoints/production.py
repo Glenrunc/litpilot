@@ -68,9 +68,13 @@ def _openalex_key(keys: ApiKeys | None) -> str | None:
     return (keys and keys.openalex) or _env("OPENALEX_API_KEY")
 
 
+def _semantic_scholar_key(keys: ApiKeys | None) -> str | None:
+    return (keys and keys.semantic_scholar) or _env("SEMANTIC_SCHOLAR_API_KEY")
+
+
 def production_searchers(keys: ApiKeys | None = None) -> dict[str, Searcher]:
     openalex_key = _openalex_key(keys)
-    s2_key = (keys and keys.semantic_scholar) or _env("SEMANTIC_SCHOLAR_API_KEY")
+    s2_key = _semantic_scholar_key(keys)
     ncbi_key, ncbi_email = _env("NCBI_API_KEY"), _env("NCBI_EMAIL")
 
     def pubmed(protocol: Protocol) -> SourceResult:
@@ -162,7 +166,7 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
         production_chaser(keys),
         production_suggester(),
         judge=lambda model: ClaudeCli(model=model),
-        finder=OpenAccessFinder(_openalex_key(keys)),
+        finder=OpenAccessFinder(_openalex_key(keys), _semantic_scholar_key(keys)),
         openalex_keyed=_openalex_key(keys) is not None,
         author_searcher=production_author_searcher(keys),
     )
@@ -171,14 +175,25 @@ def production_sources(keys: ApiKeys | None = None) -> Sources:
 @dataclass(frozen=True)
 class OpenAccessFinder:
     """Open-access full texts through OpenAlex and arXiv, then Europe PMC, with fresh
-    clients per record: one for OpenAlex (with the key), one for publishers and Europe
-    PMC (never with the key)."""
+    clients per record: one for OpenAlex (with its key), one for Semantic Scholar (with
+    its key), one for publishers and Europe PMC (never with a key)."""
 
     api_key: str | None
+    semantic_scholar_key: str | None = None
 
     def fetch(self, record: Record) -> FullText:
-        with httpx.Client(timeout=TIMEOUT) as openalex, httpx.Client(timeout=TIMEOUT) as web:
+        with (
+            httpx.Client(timeout=TIMEOUT) as openalex,
+            httpx.Client(timeout=TIMEOUT) as web,
+            httpx.Client(timeout=TIMEOUT) as semanticscholar,
+        ):
             fetcher = FullTextFetcher(
-                openalex, web, Throttle(FULL_TEXT_INTERVAL), self.api_key, europepmc=web
+                openalex,
+                web,
+                Throttle(FULL_TEXT_INTERVAL),
+                self.api_key,
+                europepmc=web,
+                semanticscholar=semanticscholar,
+                semanticscholar_key=self.semantic_scholar_key,
             )
             return fetcher.fetch(record)

@@ -1,0 +1,93 @@
+{
+  "meta": {
+    "count": 2
+  },
+  "results": [
+    {
+      "id": "https://openalex.org/W2052528567",
+      "doi": "https://doi.org/10.1007/s10484-007-9031-0",
+      "display_name": "Neurofeedback for Children with ADHD: A Comparison of SCP and Theta/Beta Protocols",
+      "publication_year": 2007,
+      "ids": {
+        "openalex": "https://openalex.org/W2052528567",
+        "doi": "https://doi.org/10.1007/s10484-007-9031-0",
+        "mag": "2052528567",
+        "pmid": "https://pubmed.ncbi.nlm.nih.gov/17356905"
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Ulrike Leins"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Gabriella Goth"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Thilo Hinterberger"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Christoph Klinger"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Nicola Rumpf"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Ute Strehl"
+          }
+        }
+      ]
+    },
+    {
+      "id": "https://openalex.org/W7240482614",
+      "doi": null,
+      "display_name": "Neurofeedback for children with ADHD: a comparison of SCP- and theta/beta-protocols",
+      "publication_year": 2006,
+      "ids": {
+        "openalex": "https://openalex.org/W7240482614",
+        "pmid": "https://pubmed.ncbi.nlm.nih.gov/16869483"
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Ulrike Leins"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Thilo Hinterberger"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Sonja Kaller"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Franziska Schober"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Cornelia Weber"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Ute Strehl"
+          }
+        }
+      ]
+    }
+  ]
+}

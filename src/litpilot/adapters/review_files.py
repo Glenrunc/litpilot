@@ -57,8 +57,9 @@ FULL_TEXT_FOLDER = "fulltext"
 # 2: criteria versions; 3: protocol versions (an older litpilot would take stale results
 # for current ones and drop the earlier protocols when saving); 4: full-text decisions
 # made on the abstract and registry texts (an older litpilot would count decisions on
-# abstracts as full-text ones, and cannot read a full text's kind).
-FORMAT_VERSION = 4
+# abstracts as full-text ones, and cannot read a full text's kind); 5: how a full text's
+# missing id was found (an older litpilot cannot read a full text's found_by).
+FORMAT_VERSION = 5
 
 
 class ReviewFileError(ValueError):

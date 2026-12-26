@@ -1576,6 +1576,7 @@ class _Found:
     pages: int
     text: str
     kind: TextKind = TextKind.ARTICLE
+    found_by: str | None = None
 
 
 class _Finder:
