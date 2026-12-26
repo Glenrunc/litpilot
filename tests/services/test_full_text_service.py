@@ -379,14 +379,15 @@ def test_the_output_folder_lists_the_texts_to_obtain_and_status_points_to_them()
     review = _review(("db:1", "db:2"))
     before = output_files(review, NOON, "1.0", "x")
     assert before["missing_full_texts.csv"] == (
-        "record_id,title,first_author,year,journal,doi,doi_url,pmid,reason,has_abstract\n"
+        "record_id,title,first_author,year,journal,doi,doi_url,pmid,reason,has_abstract,"
+        "abstract_verdict\n"
     )
     assert "missing" not in before["STATUS.md"]
     retrieve_full_texts(review, FakeFinder(), MemoryStore(), lambda: NOON, lambda _: None)
     files = output_files(review, NOON, "1.0", "retrieve_full_texts")
     assert files["missing_full_texts.csv"].splitlines()[1] == (
         "db:2,Distinct study number 2 about hospital records,,,,10.1/2,https://doi.org/10.1/2,"
-        ",no open-access PDF found,no"
+        ",no open-access PDF found,no,"
     )
     assert (
         "Sought 2, retrieved 1, not retrieved 1, not sought yet 0.\n\n"

@@ -1679,6 +1679,7 @@ async def test_the_full_texts_not_retrieved_are_listed_to_be_obtained() -> None:
                 "pmid": None,
                 "reason": "no open-access PDF found",
                 "has_abstract": True,
+                "abstract_verdict": None,
             }
         ],
         "full_texts": {"sought": 2, "retrieved": 1, "not_retrieved": 1, "pending": 0},
