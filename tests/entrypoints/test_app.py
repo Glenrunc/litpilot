@@ -539,12 +539,13 @@ def test_review_page_shows_registry_query_and_search_button(client: TestClient) 
     assert "(ti:HIIT OR abs:HIIT)" in page
 
 
-def test_review_page_shows_placeholder_when_registry_query_is_empty(client: TestClient) -> None:
+def test_review_page_shows_registry_word_forms_of_truncated_terms(client: TestClient) -> None:
     form = {**FORM, "c0_free_text": "diabet*", "c0_mesh": "", "c1_free_text": "hiit*"}
     page = client.get(
         client.post("/reviews", data=form, follow_redirects=False).headers["location"]
     ).text
-    assert "(no searchable term)" in page
+    assert "(diabet OR diabete OR diabets OR diabetes OR diabety OR diabetic" in page
+    assert "(no searchable term)" not in page
 
 
 # ------------------------------------------------------------- MeSH suggestions

@@ -221,6 +221,29 @@ def test_europepmc_without_truncated_phrases_checks_nothing() -> None:
 # ------------------------------------------------------------- ClinicalTrials.gov
 
 
+CT_ACTIVITY = (
+    '"physical activit" OR "physical activite" OR "physical activits" OR '
+    '"physical activites" OR "physical activity" OR "physical activitic" OR '
+    '"physical activital" OR "physical activition"'
+)
+
+
+def _ct_note(label: str, terms: str) -> str:
+    return (
+        f"{label}: ClinicalTrials.gov has no truncation, so each truncated term is searched "
+        "as its root and the root with the endings -e, -s, -es, -y, -ic, -al, -ion (the "
+        f"registry then stems each word): {terms}; add the word forms these miss"
+    )
+
+
+def _ct_warning(label: str, truncated: int, total: int) -> str:
+    return (
+        f"{label}: {truncated} of {total} free-text terms rely on truncation, which "
+        "ClinicalTrials.gov lacks; they are searched as generated word forms (see notes), "
+        "so check that these cover the words you need"
+    )
+
+
 def test_clinicaltrials_full() -> None:
     query = build_clinicaltrials(
         _protocol(Limits(year_from=2010, year_to=2024, languages=("english",)))
@@ -228,15 +251,15 @@ def test_clinicaltrials_full() -> None:
     assert query.term == (
         '(AREA[ConditionMeshTerm]"Diabetes Mellitus, Type 2" OR '
         'AREA[InterventionMeshTerm]"Diabetes Mellitus, Type 2" OR "type 2 diabetes" OR T2DM) '
-        "AND (exercise)"
+        f"AND (exercise OR {CT_ACTIVITY})"
     )
     assert query.filter == "AREA[StudyFirstPostDate]RANGE[2010-01-01,2024-12-31]"
     assert query.notes == (
-        "exercise: truncated terms left out (ClinicalTrials.gov has no truncation): "
-        "physical activit*; add full word forms if needed",
+        _ct_note("exercise", "physical activit*"),
         "Year limit applied to the date the study was first posted",
         "Language limit not applied: registry records are in English",
     )
+    assert query.warnings == ()  # 1 truncated term of 2 is not most of the concept
 
 
 def test_clinicaltrials_open_year_ranges() -> None:
@@ -248,31 +271,88 @@ def test_clinicaltrials_open_year_ranges() -> None:
     )
 
 
-def test_clinicaltrials_concept_with_only_truncated_terms_is_left_out() -> None:
-    truncated = Concept(element="Outcome", label="glucose", free_text=("glucos*",))
+def test_clinicaltrials_concept_with_only_truncated_terms_is_searched_and_warned() -> None:
+    # Checked live (December 2026): "hyperactiv" finds 0 studies, "hyperactive" and
+    # "hyperactivity" 3,442 each (the registry stems them alike). A protocol of a real
+    # review fell from 33 trials (word forms typed by hand) to 1 when truncated terms
+    # were left out; with these generated forms it finds 51: 32 of those 33 (the other
+    # only says "adulthood") and 19 more.
+    truncated = Concept(element="Outcome", label="hyperactivity", free_text=("hyperactiv*",))
     query = build_clinicaltrials(_protocol(Limits(), EXERCISE, truncated))
-    assert query.term == "(exercise)"
-    assert query.notes[-1] == (
-        "glucose: no term usable without truncation, concept left out of the "
-        "ClinicalTrials.gov query (broader search)"
+    assert query.term == (
+        f"(exercise OR {CT_ACTIVITY}) AND (hyperactiv OR hyperactive OR hyperactivs OR "
+        "hyperactives OR hyperactivy OR hyperactivic OR hyperactival OR hyperactivion)"
     )
+    assert query.warnings == (_ct_warning("hyperactivity", 1, 1),)
 
 
-def test_clinicaltrials_mesh_keeps_a_truncated_concept() -> None:
+def test_clinicaltrials_warns_only_when_most_terms_are_truncated() -> None:
+    most = Concept(element="Outcome", label="most", free_text=("glucose", "glycaem*", "glycem*"))
+    half = Concept(element="Outcome", label="half", free_text=("glucose", "glycaem*"))
+    headings = Concept(
+        element="Population", label="d", free_text=("diabet*",), mesh=("Diabetes Mellitus",)
+    )
+    query = build_clinicaltrials(_protocol(Limits(), most, half, headings))
+    assert query.warnings == (_ct_warning("most", 2, 3), _ct_warning("d", 1, 1))
+
+
+def test_clinicaltrials_mesh_and_truncated_forms_together() -> None:
     concept = Concept(
         element="Population", label="d", free_text=("diabet*",), mesh=("Diabetes Mellitus",)
     )
     query = build_clinicaltrials(_protocol(Limits(), concept))
     assert query.term == (
         '(AREA[ConditionMeshTerm]"Diabetes Mellitus" OR '
-        'AREA[InterventionMeshTerm]"Diabetes Mellitus")'
+        'AREA[InterventionMeshTerm]"Diabetes Mellitus" OR diabet OR diabete OR diabets OR '
+        "diabetes OR diabety OR diabetic OR diabetal OR diabetion)"
     )
 
 
-def test_clinicaltrials_nothing_searchable_gives_empty_term() -> None:
-    concept = Concept(element="Population", label="d", free_text=("diabet*",))
+def test_clinicaltrials_generated_forms_are_not_repeated() -> None:
+    concept = Concept(
+        element="Population", label="a", free_text=("adult", "adult*", "grown-up*", "adults")
+    )
     query = build_clinicaltrials(_protocol(Limits(), concept))
-    assert (query.term, query.filter) == ("", None)
+    assert query.term == (
+        "(adult OR adulte OR adults OR adultes OR adulty OR adultic OR adultal OR adultion "
+        "OR grown-up OR grown-upe OR grown-ups OR grown-upes OR grown-upy OR grown-upic OR "
+        "grown-upal OR grown-upion)"
+    )
+
+
+def test_clinicaltrials_truncation_inside_a_phrase_completes_that_word() -> None:
+    concept = Concept(element="Population", label="c", free_text=("child* care",))
+    assert build_clinicaltrials(_protocol(Limits(), concept)).term == (
+        '("child care" OR "childe care" OR "childs care" OR "childes care" OR "childy care" '
+        'OR "childic care" OR "childal care" OR "childion care")'
+    )
+
+
+def test_clinicaltrials_two_truncated_words_give_every_combination() -> None:
+    concept = Concept(element="Population", label="c", free_text=("child* obes*",))
+    forms = build_clinicaltrials(_protocol(Limits(), concept)).term[1:-1].split(" OR ")
+    assert len(forms) == 64  # 8 forms of each word
+    assert forms[0] == '"child obes"'
+    assert '"childs obese"' in forms
+    assert '"children obese"' not in forms  # an irregular plural: stemming must find it
+
+
+def test_clinicaltrials_query_too_long_for_one_request_is_warned() -> None:
+    # Measured December 2026: ClinicalTrials.gov answers HTTP 414 when query.term is
+    # between 8,106 and 8,202 bytes URL-encoded (spaces as '+'). "(" and ")" are 3 bytes
+    # each encoded, so a 7,994-letter term gives exactly 8,000.
+    at_limit = Concept(element="Population", label="p", free_text=("x" * 7994,))
+    over = Concept(element="Population", label="p", free_text=("x" * 7995,))
+    assert build_clinicaltrials(_protocol(Limits(), at_limit)).warnings == ()
+    assert build_clinicaltrials(_protocol(Limits(), over)).warnings == (
+        "The query is 8001 bytes once URL-encoded, over the 8000 ClinicalTrials.gov accepts "
+        "(a longer one fails with HTTP 414): remove terms, or replace truncated terms by the "
+        "word forms you need",
+    )
+
+
+def test_clinicaltrials_without_years_sends_no_filter() -> None:
+    assert build_clinicaltrials(_protocol(Limits(), EXERCISE)).filter is None
 
 
 def test_clinicaltrials_emtree_is_noted() -> None:
@@ -281,15 +361,13 @@ def test_clinicaltrials_emtree_is_noted() -> None:
     )
     query = build_clinicaltrials(_protocol(Limits(), concept))
     assert query.notes == ("d: Emtree headings not used in ClinicalTrials.gov",)
+    assert query.warnings == ()
 
 
-def test_clinicaltrials_lists_every_dropped_truncated_term() -> None:
+def test_clinicaltrials_note_lists_every_truncated_term() -> None:
     concept = Concept(element="Outcome", label="o", free_text=("glucose", "glycaem*", "glycem*"))
     note = build_clinicaltrials(_protocol(Limits(), concept)).notes[0]
-    assert note == (
-        "o: truncated terms left out (ClinicalTrials.gov has no truncation): glycaem*, glycem*; "
-        "add full word forms if needed"
-    )
+    assert note == _ct_note("o", "glycaem*, glycem*")
 
 
 # ------------------------------------------------------------------------- arXiv

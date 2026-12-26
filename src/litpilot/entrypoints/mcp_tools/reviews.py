@@ -115,6 +115,7 @@ class ReviewTools:
             "notes": [] if self.context.sources.openalex_keyed else [NO_OPENALEX_KEY],
             "warnings": [
                 *(f"OpenAlex: {w}" for w in openalex.warnings),
+                *(f"ClinicalTrials.gov: {w}" for w in registry.warnings),
             ],
             "search_strings": [
                 {"database": DATABASE_LABELS[s.database], "query": s.query, "notes": list(s.notes)}

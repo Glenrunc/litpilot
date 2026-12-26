@@ -2428,6 +2428,9 @@ async def test_create_review_lists_terms_a_source_searches_differently_as_warnin
         "OpenAlex: Truncated term 'grown-up*' searched without truncation as 'grown-up': "
         "OpenAlex splits it at the punctuation and refuses '*' after fewer than 3 characters "
         "('up*'); add the other word forms you need",
+        "ClinicalTrials.gov: adults: 2 of 2 free-text terms rely on truncation, which "
+        "ClinicalTrials.gov lacks; they are searched as generated word forms (see notes), so "
+        "check that these cover the words you need",
     ]
 
 

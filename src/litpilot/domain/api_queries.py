@@ -33,9 +33,17 @@ small fraction of PubMed's MeSH hits (3,552 versus 205,318 for "Diabetes Mellitu
 2"), so headings are not used.
 
 ClinicalTrials.gov (API v2, checked December 2026) has no truncation: "diabet*" finds 82
-studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. Truncated
-terms are therefore left out (with a note) rather than sent as roots that match nothing.
-MeSH headings are searched in the condition and intervention MeSH fields.
+studies against 35,699 for "diabetes", and a bare root such as "activit" finds 7. It stems
+the words it is given ("hyperactive" and "hyperactivity" both find 3,442, "child" finds
+"children"), so a truncated term is sent as its root and the root with a few endings
+(CLINICALTRIALS_ENDINGS); a form that is not a word matches nothing, and every form is
+one the truncation asks for. Leaving truncated terms out, as before, cut a real adult
+ADHD review to 1 trial, against 33 with word forms typed by hand; the generated forms find
+51: 32 of those 33 (the other only says "adulthood", an ending not generated) and 19 more,
+from the truncations the protocol asked for. When most free-text terms of a concept are
+truncated, a warning asks the user to check the forms. MeSH headings are searched in the
+condition and intervention MeSH fields. A query.term over about 8,100 bytes URL-encoded
+is refused (HTTP 414), so a longer one is warned of.
 
 arXiv (checked December 2026) matches word stems and applies '*' to the stemmed index
 terms, which makes truncation unreliable: "hospital*" finds 92 records against 4,741 for
@@ -58,7 +66,7 @@ import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 from litpilot.domain.protocol import Concept, Limits, Protocol
 
@@ -95,6 +103,7 @@ class ClinicalTrialsQuery:
     term: str  # value of query.term; empty when no concept has a searchable term
     filter: str | None  # value of filter.advanced, or None
     notes: tuple[str, ...]
+    warnings: tuple[str, ...] = ()  # concepts searched mostly through generated word forms
 
 
 @dataclass(frozen=True)
@@ -254,32 +263,51 @@ def build_europepmc(protocol: Protocol) -> EuropePmcQuery:
     return EuropePmcQuery(" AND ".join(parts), tuple(dict.fromkeys(notes)), checks)
 
 
-def _registry_concept(concept: Concept, notes: list[str]) -> str | None:
+# Endings that complete a truncated root into a word ClinicalTrials.gov then stems;
+# measured on a real review: these found as many trials as a list twice as long.
+CLINICALTRIALS_ENDINGS = ("", "e", "s", "es", "y", "ic", "al", "ion")
+# query.term URL-encoded (spaces as '+', as httpx sends it); HTTP 414 from 8,106-8,202.
+CLINICALTRIALS_MAX_TERM_BYTES = 8000
+
+
+def _registry_forms(term: str) -> list[str]:
+    """Every combination of the forms of the term's words (one form if not truncated)."""
+    words = [
+        [w[:-1] + e for e in CLINICALTRIALS_ENDINGS] if w.endswith("*") else [w]
+        for w in term.split()
+    ]
+    return [" ".join(combination) for combination in itertools.product(*words)]
+
+
+def _registry_concept(concept: Concept, notes: list[str], warnings: list[str]) -> str:
     parts = [
         f'AREA[{field}]"{heading}"'
         for heading in concept.mesh
         for field in ("ConditionMeshTerm", "InterventionMeshTerm")
     ]
-    kept = [t for t in concept.free_text if "*" not in t]
-    dropped = [t for t in concept.free_text if "*" in t]
-    parts += [f'"{t}"' if " " in t else t for t in kept]
-    if dropped:
+    forms = [form for t in concept.free_text for form in _registry_forms(t)]
+    parts += [f'"{f}"' if " " in f else f for f in dict.fromkeys(forms)]
+    truncated = [t for t in concept.free_text if "*" in t]
+    if truncated:
+        endings = ", ".join(f"-{e}" for e in CLINICALTRIALS_ENDINGS if e)
         notes.append(
-            f"{concept.label}: truncated terms left out (ClinicalTrials.gov has no "
-            f"truncation): {', '.join(dropped)}; add full word forms if needed"
+            f"{concept.label}: ClinicalTrials.gov has no truncation, so each truncated term "
+            f"is searched as its root and the root with the endings {endings} (the registry "
+            f"then stems each word): {', '.join(truncated)}; add the word forms these miss"
         )
-    if not parts:
-        notes.append(
-            f"{concept.label}: no term usable without truncation, concept left out of the "
-            "ClinicalTrials.gov query (broader search)"
+    if 2 * len(truncated) > len(concept.free_text):
+        warnings.append(
+            f"{concept.label}: {len(truncated)} of {len(concept.free_text)} free-text terms "
+            "rely on truncation, which ClinicalTrials.gov lacks; they are searched as "
+            "generated word forms (see notes), so check that these cover the words you need"
         )
-        return None
     return "(" + " OR ".join(parts) + ")"
 
 
 def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
     notes: list[str] = []
-    concepts = [q for c in protocol.concepts if (q := _registry_concept(c, notes)) is not None]
+    warnings: list[str] = []
+    concepts = [_registry_concept(c, notes, warnings) for c in protocol.concepts]
     notes += [
         f"{c.label}: Emtree headings not used in ClinicalTrials.gov"
         for c in protocol.concepts
@@ -294,8 +322,18 @@ def build_clinicaltrials(protocol: Protocol) -> ClinicalTrialsQuery:
         notes.append("Year limit applied to the date the study was first posted")
     if limits.languages:
         notes.append("Language limit not applied: registry records are in English")
+    term = " AND ".join(concepts)
+    if (size := len(quote_plus(term))) > CLINICALTRIALS_MAX_TERM_BYTES:
+        warnings.append(
+            f"The query is {size} bytes once URL-encoded, over the "
+            f"{CLINICALTRIALS_MAX_TERM_BYTES} ClinicalTrials.gov accepts (a longer one fails "
+            "with HTTP 414): remove terms, or replace truncated terms by the word forms you need"
+        )
     return ClinicalTrialsQuery(
-        term=" AND ".join(concepts), filter=year_filter, notes=tuple(dict.fromkeys(notes))
+        term=term,
+        filter=year_filter,
+        notes=tuple(dict.fromkeys(notes)),
+        warnings=tuple(warnings),
     )
 
 
