@@ -23,6 +23,7 @@ from litpilot.services.review import (
     JobError,
     OutputFolder,
     OutsideScreening,
+    ProtocolAmendment,
     Review,
     ReviewSummary,
     ScreeningDecision,
@@ -416,7 +417,7 @@ def test_output_folder_loads_back_and_is_none_in_older_reviews(tmp_path: Path) -
 def test_a_saved_review_states_its_format_version(tmp_path: Path) -> None:
     ReviewFiles(tmp_path).save(_review())
     data = json.loads((tmp_path / "abc123def456" / "review.json").read_text(encoding="utf-8"))
-    assert data["format_version"] == FORMAT_VERSION == 2
+    assert data["format_version"] == FORMAT_VERSION == 3
 
 
 def test_a_review_saved_before_format_versions_loads_as_version_1(tmp_path: Path) -> None:
@@ -434,12 +435,12 @@ def test_a_review_from_a_newer_litpilot_is_refused_with_a_clear_message(tmp_path
     files.save(_review())
     path = tmp_path / "abc123def456" / "review.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["format_version"] = 3
+    data["format_version"] = 4
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ReviewFileError) as exc_info:
         files.load("abc123def456")
     assert str(exc_info.value) == (
-        f"{path} was saved by a newer litpilot (review format 3; this one reads up to 2): "
+        f"{path} was saved by a newer litpilot (review format 4; this one reads up to 3): "
         "update litpilot to open it"
     )
 
@@ -525,7 +526,7 @@ def test_criteria_versions_history_and_earlier_runs_are_saved(tmp_path: Path) ->
     review.earlier_runs = [EarlierRun("full_text", "first", old_run)]
     files.save(review)
     data = json.loads((tmp_path / "r1" / "review.json").read_text(encoding="utf-8"))
-    assert data["format_version"] == 2
+    assert data["format_version"] == 3
     loaded = files.load("r1")
     assert loaded is not None
     assert loaded.criteria_versions == review.criteria_versions
@@ -628,3 +629,91 @@ def test_the_stopping_rule_is_saved_and_older_reviews_load_the_default(tmp_path:
     old = files.load("r1")
     assert old is not None
     assert old.stopping_rule == StoppingRule(last_below=1, max_rounds=None)
+
+
+OTHER_PROTOCOL = Protocol(
+    title="Anonymising client data for LLM coding assistants",
+    framework=Framework.PCC,
+    concepts=(Concept(element="Concept", label="anonymisation", free_text=("anonymi*",)),),
+)
+
+
+def test_protocol_versions_and_the_version_each_search_ran_are_saved(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    review = _review()
+    later = datetime(2026, 12, 3, tzinfo=UTC)
+    review.protocol_amendments = [ProtocolAmendment(DAY, "PII matched too much", OTHER_PROTOCOL)]
+    review.searches["openalex"] = dataclasses.replace(
+        review.searches["openalex"], protocol_version=2
+    )
+    review.imports.append(ImportedFile("scopus.csv", "scopus", "csv", 0, later, 2))
+    files.save(review)
+    data = json.loads((tmp_path / "abc123def456" / "review.json").read_text(encoding="utf-8"))
+    assert data["protocol_amendments"] == [
+        {
+            "adopted_at": DAY.isoformat(),
+            "reason": "PII matched too much",
+            "replaced": OTHER_PROTOCOL.to_dict(),
+        }
+    ]
+    assert [s["protocol_version"] for s in data["searches"].values()] == [2, 1]
+    assert [f["protocol_version"] for f in data["imports"]] == [1, 2]
+    loaded = files.load("abc123def456")
+    assert loaded == review
+    assert loaded is not None
+    assert loaded.protocol_version == 2
+
+
+def test_an_author_search_is_saved_as_limits_only_and_older_ones_load_so(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    review = _review()
+    result = SourceResult("authors", "A1", 1, (FULL,))
+    review.searches["authors"] = SourceSearch(SearchStatus.DONE, result, limits_only=True)
+    files.save(review)
+    # the saved flag wins over the name: a search under another name keeps it
+    review.searches["consortium"] = SourceSearch(SearchStatus.DONE, result, limits_only=True)
+    files.save(review)
+    reloaded = files.load("abc123def456")
+    assert reloaded is not None
+    assert reloaded.searches["consortium"].limits_only
+    del review.searches["consortium"]
+    files.save(review)
+    path = tmp_path / "abc123def456" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert [s["limits_only"] for s in data["searches"].values()] == [False, False, True]
+    loaded = files.load("abc123def456")
+    assert loaded == review
+    for saved in data["searches"].values():  # as saved before format 3
+        del saved["limits_only"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    older = files.load("abc123def456")
+    assert older is not None
+    assert {n: s.limits_only for n, s in older.searches.items()} == {
+        "openalex": False,
+        "arxiv": False,
+        "authors": True,
+    }
+
+
+def test_a_format_2_review_loads_with_its_protocol_as_version_1(tmp_path: Path) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    path = tmp_path / "abc123def456" / "review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    # As written by format 2: no protocol versions anywhere
+    data["format_version"] = 2
+    del data["protocol_amendments"]
+    for saved in (*data["searches"].values(), *data["imports"]):
+        del saved["protocol_version"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = files.load("abc123def456")
+    assert loaded is not None
+    assert (loaded.protocol, loaded.protocol_amendments, loaded.protocol_version) == (
+        PROTOCOL,
+        [],
+        1,
+    )
+    assert [s.protocol_version for s in loaded.searches.values()] == [1, 1]
+    assert [f.protocol_version for f in loaded.imports] == [1]

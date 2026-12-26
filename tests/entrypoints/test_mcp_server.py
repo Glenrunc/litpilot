@@ -144,7 +144,7 @@ async def _error(client: Client, tool: str, **arguments: object) -> str:
 
 
 @pytest.mark.anyio
-async def test_lists_the_thirty_one_tools_with_instructions() -> None:
+async def test_lists_the_thirty_two_tools_with_instructions() -> None:
     async with Client(_server()) as client:
         names = [t.name for t in (await client.list_tools()).tools]
         instructions = client.instructions
@@ -153,6 +153,7 @@ async def test_lists_the_thirty_one_tools_with_instructions() -> None:
         "list_reviews",
         "suggest_terms",
         "create_review",
+        "update_protocol",
         "search_sources",
         "search_status",
         "search_authors",
@@ -1296,6 +1297,7 @@ async def test_screening_batch_and_status_give_every_field() -> None:
             "due": None,
             "verdict": "No citation round yet",
         },
+        "protocol": {"version": 1, "stale_searches": [], "stale_imports": []},
         "output_folder": None,
         "merged_away": [],
         "full_texts": {"sought": 0, "retrieved": 0, "not_retrieved": 0, "pending": 0},
@@ -3420,3 +3422,220 @@ async def test_amended_criteria_re_screen_the_full_text_includes(tmp_path: Path)
         in status_md
     )
     assert "Excluded after the criteria amendment (version 2): 1" in report
+
+
+FIXED = {
+    **PROTOCOL,
+    "concepts": [
+        PROTOCOL["concepts"][0],
+        {"element": "Intervention", "label": "HIIT", "free_text": ["HIIT", "interval training"]},
+    ],
+}
+
+
+def _change(protocol: dict[str, Any], reason: str, review_id: str = "r1") -> dict[str, Any]:
+    return {"review_id": review_id, "reason": reason, "protocol": protocol}
+
+
+@pytest.mark.anyio
+async def test_update_protocol_versions_the_protocol_and_marks_earlier_results_stale(
+    tmp_path: Path,
+) -> None:
+    embase = str(FIXTURES / "embase_2records.ris")
+    out = tmp_path / "out"
+    out.mkdir()
+    async with Client(_saving_server(tmp_path / "reviews")) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        await _call(client, "import_export", review_id="r1", path=embase, database="embase")
+        await _screen(client, "first", {"pubmed:1": "include"})
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        updated = await _call(
+            client, "update_protocol", review_id="r1", reason="Add a HIIT synonym", protocol=FIXED
+        )
+        stale = await _call(client, "search_status", review_id="r1")
+        await _call(client, "search_sources", review_id="r1", sources=["pubmed"])
+        status = await _call(client, "screening_status", review_id="r1")
+        report = (await _call(client, "prisma_report", review_id="r1"))["markdown"]
+    assert (updated["review_id"], updated["protocol_version"]) == ("r1", 2)
+    assert updated["search_strings"][0]["query"] == (
+        '("Diabetes Mellitus, Type 2"[Mesh] OR "type 2 diabetes"[tiab] OR T2DM[tiab]) '
+        'AND (HIIT[tiab] OR "interval training"[tiab])'
+    )
+    assert updated["open_source_queries"]["openalex"]["filter"] == (
+        'title_abstract_keywords.search.exact:"type 2 diabetes"|T2DM,'
+        'title_abstract_keywords.search.exact:HIIT|"interval training"'
+    )
+    assert updated["stale"] == {
+        "searches": ["pubmed", "openalex", "europepmc"],
+        "imports": ["embase_2records.ris"],
+    }
+    assert updated["notes"][-1] == (
+        "Results of an earlier protocol version are kept, and screened, until replaced: "
+        "run search_sources again for pubmed, openalex, europepmc, and run the new search "
+        "strings in embase and import each new export with import_export(replaces=...) "
+        "naming the file it replaces (embase_2records.ris)."
+    )
+    assert stale["stale"] == updated["stale"]
+    assert status["protocol"] == {
+        "version": 2,
+        "stale_searches": ["openalex", "europepmc"],
+        "stale_imports": ["embase_2records.ris"],
+    }
+    assert status["decided"]["first"] == 1  # the decision followed its record
+    assert "version 2, adopted on 2026-12-01: Add a HIIT synonym." in report
+    assert "#### Embase (embase.com), protocol version 1 (stale)" in report
+    assert '"interval training"' not in report.split("#### Embase")[1].split("```")[1]
+    status_md = (out / "STATUS.md").read_text(encoding="utf-8")
+    assert "| 2 | 2026-12-01 | Add a HIIT synonym |\n" in status_md
+    assert (
+        "Stale, run under an earlier version (search or import them again): searches "
+        "openalex, europepmc; imports embase_2records.ris.\n"
+    ) in status_md
+    saved = ReviewFiles(tmp_path / "reviews").load("r1")
+    assert saved is not None
+    assert (saved.protocol_version, saved.protocol_amendments[0].reason) == (
+        2,
+        "Add a HIIT synonym",
+    )
+
+
+@pytest.mark.anyio
+async def test_update_protocol_returns_the_warnings_of_the_new_protocol() -> None:
+    adults = {"element": "Population", "label": "adults", "free_text": ["grown-up*", "adult"]}
+    fixed = {**PROTOCOL, "concepts": [*PROTOCOL["concepts"], adults]}
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        updated = await _call(
+            client, "update_protocol", review_id="r1", reason="Add adults", protocol=fixed
+        )
+    assert updated["warnings"] == [
+        "OpenAlex: Truncated term 'grown-up*' searched without truncation as 'grown-up': "
+        "OpenAlex splits it at the punctuation and refuses '*' after fewer than 3 characters "
+        "('up*'); add the other word forms you need",
+    ]
+
+
+@pytest.mark.anyio
+async def test_update_protocol_errors() -> None:
+    async with Client(_server()) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        no_reason = await _error(client, "update_protocol", **_change(FIXED, " ", "r1"))
+        same = await _error(client, "update_protocol", **_change(PROTOCOL, "x", "r1"))
+        bad = {**FIXED, "concepts": [{"element": "Population", "label": "x", "free_text": ["a*"]}]}
+        invalid = await _error(client, "update_protocol", **_change(bad, "x", "r1"))
+        unknown = await _error(client, "update_protocol", **_change(FIXED, "x", "r9"))
+        status = await _call(client, "screening_status", review_id="r1")
+    assert no_reason == (
+        "Error executing tool update_protocol: Give the reason for changing the protocol"
+    )
+    assert same == (
+        "Error executing tool update_protocol: The protocol is unchanged: nothing to amend"
+    )
+    assert "truncated root 'a' is shorter than 4 characters" in invalid
+    assert "Unknown review_id 'r9'" in unknown
+    assert status["protocol"]["version"] == 1
+
+
+@pytest.mark.anyio
+async def test_update_protocol_is_refused_while_a_screening_pass_runs() -> None:
+    held: list[Callable[[], None]] = []
+    async with Client(_judging_server([], [], submit=held.append)) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        held.pop(0)()
+        held.pop(0)()
+        await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        refused = await _error(client, "update_protocol", **_change(FIXED, "x", "r1"))
+        held.pop(0)()  # the pass finishes
+        accepted = await _call(client, "update_protocol", **_change(FIXED, "x", "r1"))
+    assert refused == (
+        "Error executing tool update_protocol: Wait for the running screening pass to "
+        "finish before editing"
+    )
+    assert accepted["protocol_version"] == 2
+
+
+@pytest.mark.anyio
+async def test_update_protocol_takes_the_limits_and_lists_every_export_to_import_again(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    async with Client(_saving_server(tmp_path / "reviews")) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        for name, database in (
+            ("embase_2records.ris", "embase"),
+            ("scopus_3records.csv", "scopus"),
+        ):
+            path = str(FIXTURES / name)
+            await _call(client, "import_export", review_id="r1", path=path, database=database)
+        await _call(client, "set_output_folder", review_id="r1", folder=str(out))
+        limited = {**FIXED, "limits": {"year_from": 2015}}
+        updated = await _call(client, "update_protocol", **_change(limited, "Trials since 2015"))
+        status_md = (out / "STATUS.md").read_text(encoding="utf-8")
+    assert updated["notes"][-1] == (
+        "Results of an earlier protocol version are kept, and screened, until replaced: run "
+        "the new search strings in embase, scopus and import each new export with "
+        "import_export(replaces=...) naming the file it replaces (embase_2records.ris, "
+        "scopus_3records.csv)."
+    )
+    assert "UTC, after update_protocol\n" in status_md
+    saved = ReviewFiles(tmp_path / "reviews").load("r1")
+    assert saved is not None
+    assert (saved.protocol.limits.year_from, saved.protocol.limits.year_to) == (2015, None)
+
+
+def _consortium(_: Protocol, authors: Sequence[str]) -> SourceResult:
+    records = (Record("authors", "W5", "A consortium study title long enough to compare"),)
+    return SourceResult("authors", "author:A1", 1, records, tuple(authors))
+
+
+@pytest.mark.anyio
+async def test_stale_results_name_the_tool_that_replaces_them() -> None:
+    store = ReviewStore(new_id=lambda: "r1")
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, author_searcher=_consortium)
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    embase = str(FIXTURES / "embase_2records.ris")
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        await _call(client, "search_authors", review_id="r1", authors=["A1"])
+        await _call(client, "import_export", review_id="r1", path=embase, database="embase")
+        terms = await _call(client, "update_protocol", **_change(FIXED, "More terms"))
+        limited = {**FIXED, "limits": {"year_from": 2015}}
+        limits = await _call(client, "update_protocol", **_change(limited, "Since 2015"))
+        wrong = await _error(
+            client,
+            "import_export",
+            review_id="r1",
+            path=embase,
+            database="scopus",
+            replaces="embase_2records.ris",
+        )
+        replaced = await _call(
+            client,
+            "import_export",
+            review_id="r1",
+            path=embase,
+            database="embase",
+            replaces="embase_2records.ris",
+        )
+        status = await _call(client, "screening_status", review_id="r1")
+    saved = store.get("r1")
+    assert saved is not None
+    assert saved.imports[-1].imported_at == NOON  # the server's clock
+    assert terms["stale"] == {"searches": ["pubmed"], "imports": ["embase_2records.ris"]}
+    assert limits["stale"]["searches"] == ["pubmed", "authors"]
+    assert (
+        "run search_sources again for pubmed, and run search_authors again (the limits "
+        in (limits["notes"][-1])
+    )
+    assert wrong == (
+        "Error executing tool import_export: embase_2records.ris is an export of embase, "
+        "not scopus: it cannot be replaced"
+    )
+    assert (replaced["records"], replaced["identified"]["embase"]) == (2, 2)
+    assert status["protocol"]["stale_imports"] == []

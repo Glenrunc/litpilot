@@ -42,6 +42,10 @@ Steps:
 1. create_review: describe the question (PICO, PICOC, PCC or SPIDER concepts with free-text
    synonyms and optional MeSH/Emtree headings). Returns search strings for PubMed,
    Embase, Scopus, Web of Science, Cochrane and IEEE Xplore, to run in those databases.
+   To correct the protocol later (a term a source refuses, a missing synonym), call
+   update_protocol with the whole new protocol and the reason, never a new review: the
+   protocol gets a new version, and the results of earlier versions are listed as
+   stale until searched again or replaced with import_export(replaces=...).
 2. search_sources: searches PubMed, Europe PMC, OpenAlex, ClinicalTrials.gov, Semantic
    Scholar and arXiv directly (choose the sources that fit the topic). It runs in the
    background: call search_status until searching is false. If a source failed, rerun
@@ -92,6 +96,7 @@ TOOL_NAMES = (
     "list_reviews",
     "suggest_terms",
     "create_review",
+    "update_protocol",
     "search_sources",
     "search_status",
     "search_authors",

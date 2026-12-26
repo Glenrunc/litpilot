@@ -1,4 +1,5 @@
-"""MCP tools. Reviews: list them, suggest terms, create one from its question."""
+"""MCP tools. Reviews: list them, suggest terms, create one from its question, change
+its protocol."""
 
 from typing import Any, Literal, NotRequired, TypedDict
 
@@ -16,6 +17,13 @@ from litpilot.domain.protocol import Protocol, ProtocolError
 from litpilot.domain.query import DATABASE_LABELS, build_all
 from litpilot.domain.sources import SourceError
 from litpilot.entrypoints.mcp_tools.common import ToolContext
+from litpilot.services.review import (
+    ProtocolChangeError,
+    Review,
+    ReviewBusyError,
+    stale_sources,
+    update_protocol,
+)
 
 NO_OPENALEX_KEY = (
     "No OPENALEX_API_KEY is set: OpenAlex returns at most 100 results without a free API "
@@ -38,10 +46,19 @@ class LimitsInput(TypedDict, total=False):
     languages: list[str]
 
 
+class ProtocolInput(TypedDict):
+    """A whole protocol, with the fields of create_review."""
+
+    title: str
+    framework: Literal["PICO", "PICOC", "PCC", "SPIDER"]
+    concepts: list[ConceptInput]
+    limits: NotRequired[LimitsInput]
+
+
 class ReviewTools:
     """Each name in NAMES is one MCP tool."""
 
-    NAMES = ("list_reviews", "suggest_terms", "create_review")
+    NAMES = ("list_reviews", "suggest_terms", "create_review", "update_protocol")
 
     def __init__(self, context: ToolContext) -> None:
         self.context = context
@@ -99,20 +116,54 @@ class ReviewTools:
         in Embase, Scopus, Web of Science, Cochrane or IEEE Xplore yourself, then import the exports
         with import_export.
         """
-        data = {"title": title, "framework": framework, "concepts": concepts, "limits": limits}
-        try:
-            protocol = Protocol.from_dict(data)
-        except ProtocolError as exc:
-            raise ToolError(str(exc)) from exc
+        protocol = _protocol(title, framework, concepts, limits)
         review = self.context.store.create(protocol)
+        return {"review_id": review.id, **self._queries(protocol, [])}
+
+    def update_protocol(
+        self, review_id: str, protocol: ProtocolInput, reason: str
+    ) -> dict[str, Any]:
+        """Change the protocol of a review instead of creating a new one (e.g. to fix a
+        term a source refuses): protocol, the whole new protocol with the fields of
+        create_review (title, framework, concepts, limits), becomes the next protocol
+        version, and reason says why (reported in PRISMA-S and STATUS.md).
+        Returns the new search strings and queries, as create_review does. Earlier
+        versions are kept; results searched or imported under them stay in the review,
+        and are screened, until replaced, and are listed as stale: run search_sources
+        (and search_authors, when the limits changed) again, and run the new strings in
+        the other databases and import each new export with import_export(replaces=...).
+        Screening decisions follow their records. Refused while a search, a citation
+        search, a screening pass or data charting runs."""
+        review = self.context.review(review_id)
+        new = _protocol(
+            protocol["title"],
+            protocol["framework"],
+            protocol["concepts"],
+            protocol.get("limits"),
+        )
+        try:
+            update_protocol(review, new, reason, self.context.now)
+        except (ReviewBusyError, ProtocolChangeError) as exc:
+            raise ToolError(str(exc)) from exc
+        self.context.step_done(review, "update_protocol")
+        stale = stale_sources(review)
+        return {
+            "review_id": review.id,
+            "protocol_version": review.protocol_version,
+            "stale": {"searches": list(stale.searches), "imports": list(stale.imports)},
+            **self._queries(new, _stale_notes(review)),
+        }
+
+    def _queries(self, protocol: Protocol, notes: list[str]) -> dict[str, Any]:
+        """The search string of each database and the open sources' queries, with notes."""
         openalex = build_openalex(protocol)
         europepmc = build_europepmc(protocol)
         registry = build_clinicaltrials(protocol)
         semantic_scholar = build_semantic_scholar(protocol)
         arxiv = build_arxiv(protocol)
+        key_note = [] if self.context.sources.openalex_keyed else [NO_OPENALEX_KEY]
         return {
-            "review_id": review.id,
-            "notes": [] if self.context.sources.openalex_keyed else [NO_OPENALEX_KEY],
+            "notes": [*key_note, *notes],
             "warnings": [
                 *(f"OpenAlex: {w}" for w in openalex.warnings),
                 *(f"ClinicalTrials.gov: {w}" for w in registry.warnings),
@@ -137,3 +188,38 @@ class ReviewTools:
                 "arxiv": {"search_query": arxiv.search_query, "notes": list(arxiv.notes)},
             },
         }
+
+
+def _protocol(
+    title: str, framework: str, concepts: list[ConceptInput], limits: LimitsInput | None
+) -> Protocol:
+    data = {"title": title, "framework": framework, "concepts": concepts, "limits": limits}
+    try:
+        return Protocol.from_dict(data)
+    except ProtocolError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _stale_notes(review: Review) -> list[str]:
+    """What to run again after a protocol change, if anything."""
+    stale = stale_sources(review)
+    by_authors = [n for n in stale.searches if review.searches[n].limits_only]
+    sources = [n for n in stale.searches if n not in by_authors]
+    steps: list[str] = []
+    if sources:
+        steps.append(f"run search_sources again for {', '.join(sources)}")
+    if by_authors:
+        steps.append("run search_authors again (the limits changed)")
+    if stale.imports:
+        databases = dict.fromkeys(f.source for f in review.imports if f.filename in stale.imports)
+        steps.append(
+            f"run the new search strings in {', '.join(databases)} and import each new "
+            f"export with import_export(replaces=...) naming the file it replaces "
+            f"({', '.join(stale.imports)})"
+        )
+    if not steps:
+        return []
+    return [
+        "Results of an earlier protocol version are kept, and screened, until replaced: "
+        f"{', and '.join(steps)}."
+    ]
