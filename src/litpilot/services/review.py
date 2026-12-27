@@ -443,6 +443,11 @@ class ReviewSummary:
     saved_at: datetime
 
 
+class ReviewChangedError(Exception):
+    """Raised by an archive's save when the saved review changed since this process last
+    read or wrote it (another server saved it): nothing was saved."""
+
+
 class ReviewArchive(Port):
     """Where reviews are saved so that they outlive the process (port)."""
 
@@ -460,7 +465,9 @@ class ReviewStore:
     (after a restart) is loaded back from it. Safe to use from several threads: a review
     is loaded once, and saved under its lock. A review dropped from memory while still in
     use (a background job holds it) is given back as it is, never loaded as a second
-    copy.
+    copy. A review whose save was refused because another server saved it
+    (ReviewChangedError) is stale: given back while still in use, whose saves stay
+    refused, then loaded again as saved.
     """
 
     def __init__(
@@ -477,6 +484,8 @@ class ReviewStore:
         self._lock = threading.Lock()  # tool calls run in threads
         # every review still referenced somewhere, kept or dropped
         self._alive: weakref.WeakValueDictionary[str, Review] = weakref.WeakValueDictionary()
+        # reviews whose save was refused, still in use: never kept again
+        self._stale: weakref.WeakValueDictionary[str, Review] = weakref.WeakValueDictionary()
 
     def _keep(self, review: Review) -> None:
         self._reviews[review.id] = review
@@ -494,6 +503,8 @@ class ReviewStore:
     def get(self, review_id: str) -> Review | None:
         with self._lock:  # two calls loading it at once would make two copies
             review = self._alive.get(review_id)  # in memory, or dropped but still in use
+            if review is None and (stale := self._stale.get(review_id)) is not None:
+                return stale  # a job still holds it: no second copy
             if review is None and self.archive is not None:
                 review = self.archive.load(review_id)
             if review is not None:
@@ -503,7 +514,20 @@ class ReviewStore:
     def save(self, review: Review) -> None:
         if self.archive is not None:
             with review.lock:  # no thread changes it while it is written
-                self.archive.save(review)
+                try:
+                    self.archive.save(review)
+                except ReviewChangedError:
+                    self._forget(review)
+                    raise
+
+    def _forget(self, review: Review) -> None:
+        """Mark a review stale: the next call, once it is no longer in use, loads it."""
+        with self._lock:
+            if self._reviews.get(review.id) is review:
+                del self._reviews[review.id]
+            if self._alive.get(review.id) is review:
+                del self._alive[review.id]
+            self._stale[review.id] = review
 
     def summaries(self) -> list[ReviewSummary]:
         """Saved reviews, most recent first; none without an archive."""

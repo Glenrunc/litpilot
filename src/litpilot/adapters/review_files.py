@@ -40,6 +40,7 @@ from litpilot.services.review import (
     OutsideScreening,
     ProtocolAmendment,
     Review,
+    ReviewChangedError,
     ReviewSummary,
     ScreeningDecision,
     ScreeningRun,
@@ -69,6 +70,11 @@ FORMAT_VERSION = 5
 class ReviewFileError(ValueError):
     """Raised for an unsafe review id, a review file that cannot be read, or one that
     another process changed since this one read or wrote it."""
+
+
+class ReviewFileChangedError(ReviewFileError, ReviewChangedError):
+    """Raised when saving over a review file another process changed since this one read
+    or wrote it."""
 
 
 # What tells one version of a review file from another without reading it: a file is
@@ -535,12 +541,12 @@ class ReviewFiles:
         path = folder / REVIEW_FILE
         with self._lock:
             if _on_disk(path) != self._seen.get(review.id):
-                raise ReviewFileError(
+                raise ReviewFileChangedError(
                     f"{path} was changed by another process since this server last read or "
                     "wrote it (another litpilot server using the same reviews folder?): this "
-                    "change was not saved, so as not to overwrite it. Restart this server to "
-                    "load the review as saved, and use each reviews folder from one server "
-                    "at a time."
+                    "change was not saved, so as not to overwrite it. The review is loaded "
+                    "again as saved at the next call, once no background job of it runs; "
+                    "use each reviews folder from one server at a time."
                 )
             folder.mkdir(parents=True, exist_ok=True)
             self._write(folder / PROTOCOL_FILE, review.protocol.to_dict())

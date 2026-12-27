@@ -29,6 +29,7 @@ from litpilot.services.review import (
     OutsideScreening,
     ProtocolAmendment,
     Review,
+    ReviewChangedError,
     ReviewStore,
     ReviewSummary,
     ScreeningDecision,
@@ -850,14 +851,15 @@ def test_a_save_after_another_process_changed_the_file_is_refused(tmp_path: Path
     theirs.save(other)
     saved = _on_disk(tmp_path / review.id)
     review.screening_criteria = {"title_abstract": "Our criteria"}
-    with pytest.raises(ReviewFileError) as refused:
+    with pytest.raises(ReviewChangedError) as refused:
         ours.save(review)
+    assert isinstance(refused.value, ReviewFileError)
     assert str(refused.value) == (
         f"{tmp_path / review.id / 'review.json'} was changed by another process since this "
         "server last read or wrote it (another litpilot server using the same reviews "
-        "folder?): this change was not saved, so as not to overwrite it. Restart this "
-        "server to load the review as saved, and use each reviews folder from one server "
-        "at a time."
+        "folder?): this change was not saved, so as not to overwrite it. The review is "
+        "loaded again as saved at the next call, once no background job of it runs; use "
+        "each reviews folder from one server at a time."
     )
     assert _on_disk(tmp_path / review.id) == saved
     reloaded = ReviewFiles(tmp_path).load(review.id)
@@ -981,3 +983,28 @@ def test_a_full_text_found_while_the_review_is_saved_waits_for_the_save(
     saved = json.loads((tmp_path / "r1" / "review.json").read_text("utf-8"))
     assert list(saved["full_texts"]) == ["db:1", "db:2"]
     assert saved["full_texts"]["db:2"]["url"] == "https://x.test/2.pdf"
+
+
+def test_after_a_refused_save_the_next_call_gets_the_review_as_saved(tmp_path: Path) -> None:
+    # A refused save used to leave this server with its stale copy: every later save was
+    # refused until it restarted.
+    ours = ReviewStore(archive=ReviewFiles(tmp_path))
+    review = _review()
+    ours.save(review)
+    theirs = ReviewFiles(tmp_path)
+    other = theirs.load(review.id)
+    assert other is not None
+    other.screening_criteria = {"title_abstract": "Their criteria"}
+    theirs.save(other)
+    review.screening_criteria = {"title_abstract": "Our criteria"}
+    with pytest.raises(ReviewChangedError):
+        ours.save(review)
+    del review
+    fresh = ours.get("abc123def456")
+    assert fresh is not None
+    assert fresh.screening_criteria == {"title_abstract": "Their criteria"}
+    fresh.screening_criteria = {"title_abstract": "Then ours"}
+    ours.save(fresh)  # no longer refused
+    again = ReviewFiles(tmp_path).load("abc123def456")
+    assert again is not None
+    assert again.screening_criteria == {"title_abstract": "Then ours"}

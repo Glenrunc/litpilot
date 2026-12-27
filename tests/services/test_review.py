@@ -20,6 +20,7 @@ from litpilot.services.review import (
     NoSeedsError,
     Review,
     ReviewBusyError,
+    ReviewChangedError,
     ReviewStore,
     ReviewSummary,
     ScreeningDecision,
@@ -753,3 +754,52 @@ def test_start_chase_says_whether_it_started_a_round() -> None:
     started = start_chase(review, SEEDS, lambda _: _chase_result(), jobs.append)
     again = start_chase(review, Seeds(pmids=("1",)), lambda _: _chase_result(), jobs.append)
     assert (started, again, len(review.chases)) == (True, False, 1)
+
+
+class _ChangedArchive(_FreshArchive):
+    """Refuses every save while changed is set, as when another server wrote the file."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.changed = False
+
+    def save(self, review: Review) -> None:
+        if self.changed:
+            raise ReviewChangedError("changed by another process")
+        super().save(review)
+
+
+def test_a_review_whose_save_was_refused_is_loaded_again_once_no_longer_used() -> None:
+    archive = _ChangedArchive()
+    store = ReviewStore(archive=archive)
+    stale = store.get("a")
+    assert stale is not None
+    archive.changed = True
+    with pytest.raises(ReviewChangedError):
+        store.save(stale)
+    archive.changed = False
+    del stale
+    gc.collect()
+    fresh = store.get("a")
+    assert fresh is not None
+    assert archive.loads == 2
+    assert store.get("a") is fresh  # kept again, as any loaded review
+
+
+def test_a_review_whose_save_was_refused_stays_the_only_copy_while_in_use() -> None:
+    # A job still holding the stale copy must not get a fresh twin: its next save would
+    # then pass the file check and overwrite what the other server saved.
+    archive = _ChangedArchive()
+    store = ReviewStore(archive=archive)
+    held_by_a_job = store.get("a")
+    assert held_by_a_job is not None
+    archive.changed = True
+    with pytest.raises(ReviewChangedError):
+        store.save(held_by_a_job)
+    assert store.get("a") is held_by_a_job
+    assert store.get("a") is held_by_a_job  # asked again: still not kept for good
+    del held_by_a_job
+    gc.collect()
+    fresh = store.get("a")
+    assert fresh is not None
+    assert archive.loads == 2
