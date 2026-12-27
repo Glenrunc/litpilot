@@ -48,20 +48,21 @@ class OutputTools:
         or "included_full_text" exports the records included at that screening stage.
         """
         review = self.context.review(review_id)
-        suffix = Path(path).suffix.lower()
-        if suffix not in {".ris", ".csv"}:
-            raise ToolError(f"Path must end in .ris or .csv, not {suffix or 'no extension'!r}")
-        rounds: list[int] | None = None
-        if which == "search":
-            records = review.deduplicate().records
-        elif which.startswith("included_"):
-            records = included(review, Stage(which.removeprefix("included_")))
-        else:
-            if review.chase_candidates() is None:
-                raise ToolError("No citation search yet: call chase_citations first")
-            records, rounds = citation_records(review)
-        text = to_ris(records) if suffix == ".ris" else to_csv(records, rounds)
-        return {"path": write_file(path, text, overwrite), "records": len(records)}
+        with review.lock:
+            suffix = Path(path).suffix.lower()
+            if suffix not in {".ris", ".csv"}:
+                raise ToolError(f"Path must end in .ris or .csv, not {suffix or 'no extension'!r}")
+            rounds: list[int] | None = None
+            if which == "search":
+                records = review.deduplicate().records
+            elif which.startswith("included_"):
+                records = included(review, Stage(which.removeprefix("included_")))
+            else:
+                if review.chase_candidates() is None:
+                    raise ToolError("No citation search yet: call chase_citations first")
+                records, rounds = citation_records(review)
+            text = to_ris(records) if suffix == ".ris" else to_csv(records, rounds)
+            return {"path": write_file(path, text, overwrite), "records": len(records)}
 
     def set_output_folder(self, review_id: str, folder: str | None) -> dict[str, Any]:
         """Keep a folder (absolute path; None turns it off) up to date with the review's
@@ -79,32 +80,36 @@ class OutputTools:
         copyrighted: keep the folder out of any public repository. A failed refresh
         never fails the step: screening_status shows it (output_folder)."""
         review = self.context.review(review_id)
-        if folder is None:
-            review.output_folder = None
-            self.context.store.save(review)
-            return {"output_folder": None, "written": []}
-        path = absolute_path(folder)
-        data = data_folder().resolve()
-        if path.resolve().is_relative_to(data):
-            raise ToolError(f"{path} is inside litpilot's own data folder: choose another folder")
-        if not path.exists() and path.parent.is_dir():
-            try:
-                path.mkdir()
-            except OSError as exc:
-                raise ToolError(f"Cannot create {path}: {exc}") from exc
-        if not path.is_dir():
-            raise ToolError(f"No folder at {path}")
-        if not os.access(path, os.W_OK):
-            raise ToolError(f"{path} is not writable")
-        review.output_folder = OutputFolder(str(path))
-        return self._refreshed(review, "set_output_folder")
+        with review.lock:
+            if folder is None:
+                review.output_folder = None
+                self.context.store.save(review)
+                return {"output_folder": None, "written": []}
+            path = absolute_path(folder)
+            data = data_folder().resolve()
+            if path.resolve().is_relative_to(data):
+                raise ToolError(
+                    f"{path} is inside litpilot's own data folder: choose another folder"
+                )
+            if not path.exists() and path.parent.is_dir():
+                try:
+                    path.mkdir()
+                except OSError as exc:
+                    raise ToolError(f"Cannot create {path}: {exc}") from exc
+            if not path.is_dir():
+                raise ToolError(f"No folder at {path}")
+            if not os.access(path, os.W_OK):
+                raise ToolError(f"{path} is not writable")
+            review.output_folder = OutputFolder(str(path))
+            return self._refreshed(review, "set_output_folder")
 
     def refresh_output_folder(self, review_id: str) -> dict[str, Any]:
         """Rewrite the review's output folder now (see set_output_folder)."""
         review = self.context.review(review_id)
-        if review.output_folder is None:
-            raise ToolError("This review has no output folder: call set_output_folder first")
-        return self._refreshed(review, "refresh_output_folder")
+        with review.lock:
+            if review.output_folder is None:
+                raise ToolError("This review has no output folder: call set_output_folder first")
+            return self._refreshed(review, "refresh_output_folder")
 
     def _refreshed(self, review: Review, step: str) -> dict[str, Any]:
         self.context.step_done(review, step)
@@ -123,11 +128,12 @@ class OutputTools:
         PRISMA flow diagram (SVG) to absolute paths. Items the tool cannot know are
         marked [to complete]."""
         review = self.context.review(review_id)
-        report = build_report(review, self.context.now().date(), __version__)
-        markdown = to_markdown(report)
-        written: list[str] = []
-        if markdown_path:
-            written.append(write_file(markdown_path, markdown, overwrite))
-        if svg_path:
-            written.append(write_file(svg_path, flow_svg(report), overwrite))
-        return {"markdown": markdown, "written": written}
+        with review.lock:
+            report = build_report(review, self.context.now().date(), __version__)
+            markdown = to_markdown(report)
+            written: list[str] = []
+            if markdown_path:
+                written.append(write_file(markdown_path, markdown, overwrite))
+            if svg_path:
+                written.append(write_file(svg_path, flow_svg(report), overwrite))
+            return {"markdown": markdown, "written": written}

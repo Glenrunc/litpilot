@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -3804,3 +3805,46 @@ async def test_stale_results_name_the_tool_that_replaces_them() -> None:
     )
     assert (replaced["records"], replaced["identified"]["embase"]) == (2, 2)
     assert status["protocol"]["stale_imports"] == []
+
+
+def test_two_starts_of_one_pass_at_once_give_one_run_and_one_refusal() -> None:
+    # Two calls used to both see no running pass, then both start one.
+    jobs: list[Callable[[], None]] = []
+    outcomes: list[dict[str, Any] | str] = []
+    tools: mcp_server.Tools
+
+    def start() -> None:
+        try:
+            outcomes.append(tools.screening.run_screening_pass("r1", "first", CRITERIA))
+        except ToolError as exc:
+            outcomes.append(str(exc))
+
+    def judge_for(model: str | None) -> _Judge:
+        if not outcomes and len(jobs) == 0:  # the first call: the second one starts now
+            jobs.append(lambda: None)  # only once
+            other = threading.Thread(target=start)
+            other.start()
+            other.join(timeout=0.3)  # long enough for it to start a pass if nothing stops it
+        return _Judge(model, [])
+
+    tools = mcp_server.Tools.build(
+        ToolContext(
+            ReviewStore(new_id=lambda: "r1"),
+            Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=judge_for),
+            submit=jobs.append,
+        )
+    )
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    tools.search.search_sources("r1", wait_seconds=0)
+    jobs.pop()()  # the search finishes
+    start()
+    deadline = time.monotonic() + 5
+    while len(outcomes) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(outcomes, key=str) == [
+        "The first pass is already running at title_abstract; follow it with screening_status",
+        {"stage": "title_abstract", "reviewer": "first", "started": True},
+    ]
+    assert len(jobs) == 2  # the marker, and the one pass started

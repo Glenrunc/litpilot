@@ -52,16 +52,22 @@ def retrieve_full_texts(
     """Seek the full text of every included record not sought yet, finder.workers at a
     time, saving after each.
 
-    Only the calling thread changes and saves the review; the workers only fetch and
-    store texts. A record is started once another's outcome is saved, so at most
-    finder.workers are being sought. Outcomes are kept in screening order whatever order
+    Only the calling thread changes and saves the review, under its lock, which it
+    never holds while records are sought; the workers only fetch and store texts. A
+    record is started once another's outcome is saved, so at most finder.workers are
+    being sought. Outcomes are kept in screening order whatever order
     they finish in. A record's failure (finding, reading or storing its text) becomes its
     outcome, "not retrieved" with the reason. A review that cannot be saved stops the
     run: its error is raised, no record is started after it, and the outcomes of those
     still being sought are dropped, to be sought again by the next run."""
-    to_seek = iter(
-        [m for m in included(review, Stage.TITLE_ABSTRACT) if m.members[0] not in review.full_texts]
-    )
+    with review.lock:
+        to_seek = iter(
+            [
+                m
+                for m in included(review, Stage.TITLE_ABSTRACT)
+                if m.members[0] not in review.full_texts
+            ]
+        )
     order: dict[str, int] = {}
     running: dict[Future[FullTextInfo], MergedRecord] = {}
     workers = max(1, finder.workers)
@@ -79,8 +85,9 @@ def retrieve_full_texts(
         while running:
             finished, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in sorted(finished, key=lambda f: order[running[f].members[0]]):
-                _record(review, running.pop(future), future.result(), order)
-                save(review)
+                with review.lock:
+                    _record(review, running.pop(future), future.result(), order)
+                    save(review)
                 start_next()
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

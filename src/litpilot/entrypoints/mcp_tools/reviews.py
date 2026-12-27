@@ -135,24 +135,25 @@ class ReviewTools:
         Screening decisions follow their records. Refused while a search, a citation
         search, a screening pass or data charting runs."""
         review = self.context.review(review_id)
-        new = _protocol(
-            protocol["title"],
-            protocol["framework"],
-            protocol["concepts"],
-            protocol.get("limits"),
-        )
-        try:
-            update_protocol(review, new, reason, self.context.now)
-        except (ReviewBusyError, ProtocolChangeError) as exc:
-            raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "update_protocol")
-        stale = stale_sources(review)
-        return {
-            "review_id": review.id,
-            "protocol_version": review.protocol_version,
-            "stale": {"searches": list(stale.searches), "imports": list(stale.imports)},
-            **self._queries(new, _stale_notes(review)),
-        }
+        with review.lock:
+            new = _protocol(
+                protocol["title"],
+                protocol["framework"],
+                protocol["concepts"],
+                protocol.get("limits"),
+            )
+            try:
+                update_protocol(review, new, reason, self.context.now)
+            except (ReviewBusyError, ProtocolChangeError) as exc:
+                raise ToolError(str(exc)) from exc
+            self.context.step_done(review, "update_protocol")
+            stale = stale_sources(review)
+            return {
+                "review_id": review.id,
+                "protocol_version": review.protocol_version,
+                "stale": {"searches": list(stale.searches), "imports": list(stale.imports)},
+                **self._queries(new, _stale_notes(review)),
+            }
 
     def _queries(self, protocol: Protocol, notes: list[str]) -> dict[str, Any]:
         """The search string of each database and the open sources' queries, with notes."""

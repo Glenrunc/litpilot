@@ -60,7 +60,9 @@ class CitationTools:
             if exclude and from_stage is None:
                 raise ScreeningError("exclude is only for from_stage")
             if from_stage is not None:
-                seeds = seeds + chase_seeds(review, Stage(from_stage), exclude or []).seeds
+                with review.lock:
+                    chosen = chase_seeds(review, Stage(from_stage), exclude or [])
+                seeds = seeds + chosen.seeds
             if included_path:
                 text = read_export(included_path)
                 seeds = seeds + seeds_from_records(parse_export(text, "included"))
@@ -80,7 +82,8 @@ class CitationTools:
         Screen each round before the next; stop when a round adds no new include."""
         review = self.context.review(review_id)
         try:
-            chosen = chase_seeds(review, Stage(from_stage), exclude or [], new_only=True)
+            with review.lock:
+                chosen = chase_seeds(review, Stage(from_stage), exclude or [], new_only=True)
         except ScreeningError as exc:
             raise ToolError(str(exc)) from exc
         return self._chase_round(review, chosen.seeds, chosen.already_chased, "chase_next_round")
@@ -90,21 +93,26 @@ class CitationTools:
         through chase_citations. Refused while it runs and once any of its records has a
         screening decision; earlier rounds are never touched."""
         review = self.context.review(review_id)
-        try:
-            number = drop_last_round(review)
-        except ChaseRoundError as exc:
-            raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "drop_last_citation_round")
-        return {"dropped_round": number, "rounds_left": len(review.chases)}
+        with review.lock:
+            try:
+                number = drop_last_round(review)
+            except ChaseRoundError as exc:
+                raise ToolError(str(exc)) from exc
+            self.context.step_done(review, "drop_last_citation_round")
+            return {"dropped_round": number, "rounds_left": len(review.chases)}
 
     def _chase_round(
         self, review: Review, seeds: Seeds, already: tuple[str, ...], step: str
     ) -> dict[str, Any]:
-        try:
+        try:  # runs the chase here, a network call: the review is locked only around it
             start_chase(review, seeds, self.context.sources.chaser, run_now, self.context.now)
         except NoSeedsError as exc:
             raise ToolError(str(exc)) from exc
-        self.context.step_done(review, step)
+        with review.lock:
+            self.context.step_done(review, step)
+            return self._round_report(review, already)
+
+    def _round_report(self, review: Review, already: tuple[str, ...]) -> dict[str, Any]:
         flows = citation_rounds(review)
         last = flows[-1]
         result = last.search.result
@@ -135,9 +143,10 @@ class CitationTools:
         verdict on the last round (also in screening_status, STATUS.md and the PRISMA
         report); the verdict never blocks chase_next_round."""
         review = self.context.review(review_id)
-        try:
-            review.stopping_rule = StoppingRule(last_below, max_rounds)
-        except ValueError as exc:
-            raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "set_stopping_rule")
-        return stopping_summary(review)
+        with review.lock:
+            try:
+                review.stopping_rule = StoppingRule(last_below, max_rounds)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+            self.context.step_done(review, "set_stopping_rule")
+            return stopping_summary(review)

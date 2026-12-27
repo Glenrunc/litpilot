@@ -371,6 +371,12 @@ class Review:
     job_errors: dict[str, JobError] = field(default_factory=dict[str, JobError])
     # Derived results, never saved or compared: see Memo.
     memo: Memo = field(default_factory=Memo, init=False, repr=False, compare=False)
+    # Held by whoever changes, reads or saves the review: tool calls run in threads, and
+    # background jobs apply their results from theirs. Never held during a network call,
+    # a model call or a wait: only to check, apply a result and save.
+    lock: threading.RLock = field(
+        default_factory=threading.RLock, init=False, repr=False, compare=False
+    )
 
     @property
     def protocol_version(self) -> int:
@@ -451,7 +457,7 @@ class ReviewStore:
 
     With an archive, every review is also saved there and a review missing from memory
     (after a restart) is loaded back from it. Safe to use from several threads: a review
-    is loaded once.
+    is loaded once, and saved under its lock.
     """
 
     def __init__(
@@ -490,7 +496,8 @@ class ReviewStore:
 
     def save(self, review: Review) -> None:
         if self.archive is not None:
-            self.archive.save(review)
+            with review.lock:  # no thread changes it while it is written
+                self.archive.save(review)
 
     def summaries(self) -> list[ReviewSummary]:
         """Saved reviews, most recent first; none without an archive."""
@@ -695,18 +702,23 @@ def start_search(
     """Search the given sources in the background, in parallel; one failing source does
     not stop the others. Results of sources not given are kept, so a failed source can be
     rerun alone."""
-    if review.searching:
-        return
-    searches = {name: SourceSearch(protocol_version=review.protocol_version) for name in searchers}
-    review.searches = {**review.searches, **searches}
-    protocol = review.protocol
+    with review.lock:
+        if review.searching:
+            return
+        version = review.protocol_version
+        searches = {name: SourceSearch(protocol_version=version) for name in searchers}
+        review.searches = {**review.searches, **searches}
+        protocol = review.protocol
 
     def job(name: str, searcher: Searcher, search: SourceSearch) -> Callable[[], None]:
         def run() -> None:
-            search.status = SearchStatus.RUNNING
-            search.result, search.error = _attempt(name, lambda: searcher(protocol))
-            search.finished_at = now()
-            search.status = SearchStatus.FAILED if search.error else SearchStatus.DONE
+            with review.lock:
+                search.status = SearchStatus.RUNNING
+            result, error = _attempt(name, lambda: searcher(protocol))
+            with review.lock:
+                search.result, search.error = result, error
+                search.finished_at = now()
+                search.status = SearchStatus.FAILED if error else SearchStatus.DONE
 
         return run
 
@@ -741,21 +753,25 @@ def start_chase(
 ) -> None:
     """Search citations of the included studies in the background, as a new round; a
     last round that failed (or was cut off) is replaced instead, since it found nothing."""
-    if review.chasing:
-        return
-    if seeds.count == 0:
-        raise NoSeedsError("Give at least one DOI or PMID of an included study")
-    chase = CitationSearch(seeds)
-    if review.chases and review.chases[-1].result is None:
-        review.chases[-1] = chase
-    else:
-        review.chases.append(chase)
+    with review.lock:
+        if review.chasing:
+            return
+        if seeds.count == 0:
+            raise NoSeedsError("Give at least one DOI or PMID of an included study")
+        chase = CitationSearch(seeds)
+        if review.chases and review.chases[-1].result is None:
+            review.chases[-1] = chase
+        else:
+            review.chases.append(chase)
 
     def run() -> None:
-        chase.status = SearchStatus.RUNNING
-        chase.result, chase.error = _attempt("citations", lambda: chaser(seeds))
-        chase.finished_at = now()
-        chase.status = SearchStatus.FAILED if chase.error else SearchStatus.DONE
+        with review.lock:
+            chase.status = SearchStatus.RUNNING
+        result, error = _attempt("citations", lambda: chaser(seeds))
+        with review.lock:
+            chase.result, chase.error = result, error
+            chase.finished_at = now()
+            chase.status = SearchStatus.FAILED if error else SearchStatus.DONE
 
     submit(run)
 

@@ -59,26 +59,28 @@ class SearchTools:
             raise ToolError(
                 f"Unknown sources {unknown}; choose from {list(self.context.sources.searchers)}"
             )
-        if review.searching:
-            raise ToolError("A search is already running for this review; call search_status")
 
         def submit_and_save(job: Callable[[], None]) -> None:
             def run() -> None:
                 job()
-                if review.searching:  # other sources still running
-                    self.context.store.save(review)
-                else:
-                    self.context.step_done(review, "search_sources")
+                with review.lock:
+                    if review.searching:  # other sources still running
+                        self.context.store.save(review)
+                    else:
+                        self.context.step_done(review, "search_sources")
 
             self.context.background(review, "search_sources", run)
 
-        start_search(
-            review,
-            {n: self.context.sources.searchers[n] for n in names},
-            submit_and_save,
-            self.context.now,
-        )
-        self.context.store.save(review)
+        with review.lock:  # checked and started at once: two calls cannot both start
+            if review.searching:
+                raise ToolError("A search is already running for this review; call search_status")
+            start_search(
+                review,
+                {n: self.context.sources.searchers[n] for n in names},
+                submit_and_save,
+                self.context.now,
+            )
+            self.context.store.save(review)
         return self._search_report(review, wait_seconds)
 
     def search_status(self, review_id: str, wait_seconds: int = 60) -> dict[str, Any]:
@@ -93,6 +95,10 @@ class SearchTools:
 
     def _search_report(self, review: Review, wait_seconds: int) -> dict[str, Any]:
         self.context.wait_while(lambda: review.searching, wait_seconds)
+        with review.lock:
+            return self._report(review)
+
+    def _report(self, review: Review) -> dict[str, Any]:
         results = {
             name: {
                 "status": search.status.value,
@@ -138,18 +144,21 @@ class SearchTools:
         review = self.context.review(review_id)
         if self.context.sources.author_searcher is None:
             raise ToolError("No author search is configured on this server")
-        try:
-            result = self.context.sources.author_searcher(review.protocol, authors)
+        with review.lock:
+            protocol = review.protocol
+        try:  # a network call: the review is not locked meanwhile
+            result = self.context.sources.author_searcher(protocol, authors)
         except (SourceError, ValueError) as exc:
             raise ToolError(str(exc)) from exc
-        add_author_search(review, result, self.context.now)
-        self.context.step_done(review, "search_authors")
-        return {
-            "hits": result.total,
-            "retrieved": len(result.records),
-            "authors": list(result.notes),
-            **self._counts(review),
-        }
+        with review.lock:
+            add_author_search(review, result, self.context.now)
+            self.context.step_done(review, "search_authors")
+            return {
+                "hits": result.total,
+                "retrieved": len(result.records),
+                "authors": list(result.notes),
+                **self._counts(review),
+            }
 
     def import_export(
         self, review_id: str, path: str, database: str, replaces: str | None = None
@@ -161,53 +170,56 @@ class SearchTools:
         protocol version (stale). A replaced record keeps its screening decisions only
         when the new file gives it the same exported id."""
         review = self.context.review(review_id)
-        try:
-            export = ExportFile(Path(path).name, database, read_export(path))
-            if replaces is None:
-                imported = import_export(
-                    review, export.filename, database, export.text, self.context.now
-                )
-            else:
-                imported = replace_import(review, replaces, export, self.context.now)
-        except ImportReplaceError as exc:
-            raise ToolError(str(exc)) from exc
-        except ImportFormatError as exc:
-            raise ToolError(f"Could not import {path}: {exc}") from exc
-        self.context.step_done(review, "import_export")
-        return {
-            "file": imported.filename,
-            "database": imported.source,
-            "format": imported.format,
-            "records": imported.count,
-            **self._counts(review),
-        }
+        with review.lock:
+            try:
+                export = ExportFile(Path(path).name, database, read_export(path))
+                if replaces is None:
+                    imported = import_export(
+                        review, export.filename, database, export.text, self.context.now
+                    )
+                else:
+                    imported = replace_import(review, replaces, export, self.context.now)
+            except ImportReplaceError as exc:
+                raise ToolError(str(exc)) from exc
+            except ImportFormatError as exc:
+                raise ToolError(f"Could not import {path}: {exc}") from exc
+            self.context.step_done(review, "import_export")
+            return {
+                "file": imported.filename,
+                "database": imported.source,
+                "format": imported.format,
+                "records": imported.count,
+                **self._counts(review),
+            }
 
     def deduplicate(self, review_id: str, sample: int = 10) -> dict[str, Any]:
         """Deduplicate every record of the review and return PRISMA counts plus the first
         `sample` records. Use export_records for the full list."""
         review = self.context.review(review_id)
-        dedup = review.deduplicate()
-        shown = dedup.records[: max(sample, 0)]
-        return {
-            **self._counts(review),
-            "merged_groups": len(dedup.merges),
-            "sample": [record_summary(m, i) for i, m in enumerate(shown, 1)],
-        }
+        with review.lock:
+            dedup = review.deduplicate()
+            shown = dedup.records[: max(sample, 0)]
+            return {
+                **self._counts(review),
+                "merged_groups": len(dedup.merges),
+                "sample": [record_summary(m, i) for i, m in enumerate(shown, 1)],
+            }
 
     def check_known_studies(self, review_id: str, identifiers: list[str]) -> dict[str, Any]:
         """Check which known relevant studies (DOIs or PMIDs) the review's records contain,
         a recommended way to validate a search strategy."""
         review = self.context.review(review_id)
-        seeds = parse_seeds(" ".join(identifiers))
-        if seeds.count == 0:
-            raise ToolError("Give at least one DOI or PMID")
-        known = [Record("known", d, "", doi=d) for d in seeds.dois]
-        known += [Record("known", p, "", pmid=p) for p in seeds.pmids]
-        check = check_known_studies(known, review.records())
-        return {
-            "known": len(known),
-            "found": len(check.found),
-            "recall": check.recall,
-            "missing": [r.doi or r.pmid for r in check.missing],
-            "unrecognised": list(seeds.unrecognised),
-        }
+        with review.lock:
+            seeds = parse_seeds(" ".join(identifiers))
+            if seeds.count == 0:
+                raise ToolError("Give at least one DOI or PMID")
+            known = [Record("known", d, "", doi=d) for d in seeds.dois]
+            known += [Record("known", p, "", pmid=p) for p in seeds.pmids]
+            check = check_known_studies(known, review.records())
+            return {
+                "known": len(known),
+                "found": len(check.found),
+                "recall": check.recall,
+                "missing": [r.doi or r.pmid for r in check.missing],
+                "unrecognised": list(seeds.unrecognised),
+            }
