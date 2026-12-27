@@ -114,19 +114,24 @@ class ExtractionRunner:
     model: str | None = None  # as requested; replaced by the model the replies report
 
     def begin(self, review: Review, role: Role) -> None:
-        """Check a form is set and record a running run."""
+        """Check a form is set and record a running run; if the review cannot be saved,
+        the run is recorded as failed and the error raised."""
         if not review.extraction_form:
             raise ExtractionError(
                 "Set the charting form first (set_extraction_form), before reading any study"
             )
-        review.extraction_runs[role] = ScreeningRun(
+        review.extraction_runs[role] = run = ScreeningRun(
             method=METHOD,
             prompt_version=EXTRACTION_PROMPT_VERSION,
             criteria_sha256=form_sha256(review.extraction_form),
             started_at=self.now(),
             model=self.model,
         )
-        self.save(review)
+        try:
+            self.save(review)
+        except Exception as exc:  # no job will run it: it must not stay "running"
+            run.status, run.error, run.finished_at = SearchStatus.FAILED, str(exc), self.now()
+            raise
 
     def _chart(self, review: Review, role: Role, merged: MergedRecord) -> JudgeAnswer:
         key = _key(merged)

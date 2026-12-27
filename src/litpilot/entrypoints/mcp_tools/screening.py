@@ -6,6 +6,7 @@ from typing import Any, Literal, TypedDict
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from litpilot.adapters.review_files import ReviewFileError
 from litpilot.domain.dedup import VERSION_RULE
 from litpilot.domain.importers import ImportFormatError, parse_export
 from litpilot.domain.screening import Verdict
@@ -326,7 +327,7 @@ class ScreeningTools:
             )
             try:
                 runner.begin(review, stage, reviewer, request.criteria)
-            except ScreeningError as exc:
+            except (ScreeningError, ReviewFileError, OSError) as exc:  # not saved: not started
                 raise ToolError(str(exc)) from exc
 
             def run_pass() -> None:

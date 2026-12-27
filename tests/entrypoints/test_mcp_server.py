@@ -3848,3 +3848,58 @@ def test_two_starts_of_one_pass_at_once_give_one_run_and_one_refusal() -> None:
         {"stage": "title_abstract", "reviewer": "first", "started": True},
     ]
     assert len(jobs) == 2  # the marker, and the one pass started
+
+
+@pytest.mark.anyio
+async def test_a_pass_whose_start_cannot_be_saved_can_be_started_again() -> None:
+    # The run used to stay "running" with nothing running it: every new start was
+    # refused as already running until the server restarted.
+    archive = _ArchiveFailingAfter(saves=1000)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=lambda m: _Judge(m, []))
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        archive.left = 0  # the disk is full when the pass starts
+        refused = await _error(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        failed = await _call(client, "screening_status", review_id="r1")
+        archive.left = 1000
+        started = await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        status = await _call(client, "screening_status", review_id="r1")
+    assert refused == "Error executing tool run_screening_pass: disk full"
+    assert (failed["runs"]["first"]["status"], failed["runs"]["first"]["error"]) == (
+        "failed",
+        "disk full",
+    )
+    assert started == {"stage": "title_abstract", "reviewer": "first", "started": True}
+    assert (status["runs"]["first"]["status"], status["runs"]["first"]["decided"]) == ("done", 1)
+
+
+@pytest.mark.anyio
+async def test_charting_whose_start_cannot_be_saved_can_be_started_again() -> None:
+    archive = _ArchiveFailingAfter(saves=1000)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=lambda m: _Judge(m, []))
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    form = [{"name": "design", "description": "Study design"}]
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "set_extraction_form", review_id="r1", form=form)
+        archive.left = 0  # the disk is full when charting starts
+        refused = await _error(client, "run_extraction", review_id="r1", role="extractor")
+        failed = await _call(client, "extraction_status", review_id="r1")
+        archive.left = 1000
+        started = await _call(client, "run_extraction", review_id="r1", role="extractor")
+        status = await _call(client, "extraction_status", review_id="r1")
+    assert refused == "Error executing tool run_extraction: disk full"
+    assert (failed["runs"]["extractor"]["status"], failed["runs"]["extractor"]["error"]) == (
+        "failed",
+        "disk full",
+    )
+    assert started == {"role": "extractor", "started": True}
+    assert status["runs"]["extractor"]["status"] == "done"

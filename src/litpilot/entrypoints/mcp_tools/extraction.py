@@ -4,6 +4,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from litpilot.adapters.review_files import ReviewFileError
 from litpilot.domain.extraction import ExtractionError, FormField, charting_csv
 from litpilot.entrypoints.mcp_tools.common import ToolContext, write_file
 from litpilot.entrypoints.mcp_views import job_errors_summary, run_summary
@@ -97,7 +98,7 @@ class ExtractionTools:
             )
             try:
                 runner.begin(review, Role(role))
-            except ExtractionError as exc:
+            except (ExtractionError, ReviewFileError, OSError) as exc:  # not saved: not started
                 raise ToolError(str(exc)) from exc
 
             def run_extraction() -> None:

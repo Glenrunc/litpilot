@@ -82,7 +82,8 @@ class PassRunner:
     allow_abstract: bool = False  # full text: judge records without one on their abstract
 
     def begin(self, review: Review, stage: Stage, reviewer: Reviewer, criteria: str) -> None:
-        """Check the pass may run, fix the stage's criteria and record a running run."""
+        """Check the pass may run, fix the stage's criteria and record a running run; if
+        the review cannot be saved, the run is recorded as failed and the error raised."""
         if reviewer == Reviewer.HUMAN:
             raise ScreeningError("The human audit cannot be automated")
         if stage == Stage.FULL_TEXT and self.texts is None:
@@ -95,7 +96,7 @@ class PassRunner:
         earlier = runs.get(reviewer)
         if earlier is not None and earlier.criteria_version < version.number:
             review.earlier_runs.append(EarlierRun(stage, reviewer, earlier))
-        runs[reviewer] = ScreeningRun(
+        runs[reviewer] = run = ScreeningRun(
             method=METHOD,
             prompt_version=PROMPT_VERSION,
             criteria_sha256=version.sha256,
@@ -103,7 +104,11 @@ class PassRunner:
             model=self.model,
             criteria_version=version.number,
         )
-        self.save(review)
+        try:
+            self.save(review)
+        except Exception as exc:  # no job will run it: it must not stay "running"
+            run.status, run.error, run.finished_at = SearchStatus.FAILED, str(exc), self.now()
+            raise
 
     def _todo(self, review: Review, stage: Stage, reviewer: Reviewer) -> list[MergedRecord]:
         todo = pending(review, stage, reviewer)
