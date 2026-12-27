@@ -576,7 +576,8 @@ def test_a_resolver_decision_made_on_another_version_s_text_is_kept() -> None:
 
 class ChangingJudge(ScriptedJudge):
     """Runs change, once, while it judges record key: as if the user added a text or
-    retried the retrievals during the model call."""
+    retried the retrievals during the model call. That call reports another model and
+    no cost."""
 
     def __init__(self, key: str, change: Callable[[], object]) -> None:
         super().__init__()
@@ -586,6 +587,7 @@ class ChangingJudge(ScriptedJudge):
         answer = super().judge(system_prompt, prompt, schema)
         if self.key in self.prompts and len(self.prompts[self.key]) == 1:
             self.change()
+            return JudgeAnswer(answer.structured, "model-of-the-changed-call", None)
         return answer
 
 
@@ -606,7 +608,8 @@ def test_a_full_text_added_while_its_abstract_is_judged_is_judged_again_on_the_t
     assert added.text in second
     assert "db:2" not in review.screening_history.get("full_text", {}).get("first", {})
     run = review.screening_runs["full_text"]["first"]
-    assert (run.decided, run.on_abstract, run.api_equivalent_usd) == (3, 1, pytest.approx(0.4))
+    # the dropped call is counted too: it was made, and reported no cost
+    assert (run.decided, run.on_abstract, run.api_equivalent_usd) == (3, 1, pytest.approx(0.3))
 
 
 def test_a_record_whose_failed_retrieval_is_forgotten_while_judged_gets_no_decision() -> None:
@@ -618,6 +621,8 @@ def test_a_record_whose_failed_retrieval_is_forgotten_while_judged_gets_no_decis
     assert sorted(review.screening["full_text"]["first"]) == ["db:1"]
     run = review.screening_runs["full_text"]["first"]
     assert (run.status, run.decided, run.on_abstract) == (SearchStatus.DONE, 1, 0)
+    # the last call, dropped, still names the model and adds no cost
+    assert (run.model, run.api_equivalent_usd) == ("model-of-the-changed-call", 0.1)
 
 
 def test_a_full_text_replaced_while_it_is_judged_is_judged_again_on_the_new_one() -> None:
