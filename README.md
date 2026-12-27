@@ -153,6 +153,9 @@ creating a new review. It returns the new search strings, as `create_review` doe
   folder per review, so reviews survive restarts and `list_reviews` finds them again.
   Each saved review carries a format version: a newer litpilot reads older reviews, and
   an older one refuses a review saved by a newer version instead of misreading it.
+  Use a reviews folder from one server at a time: a server never saves a review over a
+  file another server changed since it read it (the step fails with a message instead),
+  and restarting it loads the review as saved.
 - **Exports** (`export_records`, `export_extraction`, `prisma_report`) are snapshots
   written where you say.
 - **The output folder** (`set_output_folder`) is kept up to date instead: after every
