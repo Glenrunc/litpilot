@@ -6,6 +6,7 @@ restarts, which is why the protocol can be downloaded and reloaded as JSON.
 
 import dataclasses
 import hashlib
+import threading
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
@@ -449,7 +450,8 @@ class ReviewStore:
     """In-memory reviews, oldest dropped beyond `capacity` to bound memory use.
 
     With an archive, every review is also saved there and a review missing from memory
-    (after a restart) is loaded back from it.
+    (after a restart) is loaded back from it. Safe to use from several threads: a review
+    is loaded once.
     """
 
     def __init__(
@@ -463,6 +465,7 @@ class ReviewStore:
         self.archive = archive
         self._reviews: OrderedDict[str, Review] = OrderedDict()
         self._texts: dict[tuple[str, str], str] = {}
+        self._lock = threading.Lock()  # tool calls run in threads
 
     def _keep(self, review: Review) -> None:
         self._reviews[review.id] = review
@@ -471,17 +474,19 @@ class ReviewStore:
 
     def create(self, protocol: Protocol) -> Review:
         review = Review(id=self.new_id(), protocol=protocol)
-        self._keep(review)
+        with self._lock:
+            self._keep(review)
         self.save(review)
         return review
 
     def get(self, review_id: str) -> Review | None:
-        review = self._reviews.get(review_id)
-        if review is None and self.archive is not None:
-            review = self.archive.load(review_id)
-            if review is not None:
-                self._keep(review)
-        return review
+        with self._lock:  # two calls loading it at once would make two copies
+            review = self._reviews.get(review_id)
+            if review is None and self.archive is not None:
+                review = self.archive.load(review_id)
+                if review is not None:
+                    self._keep(review)
+            return review
 
     def save(self, review: Review) -> None:
         if self.archive is not None:

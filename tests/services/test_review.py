@@ -1,4 +1,6 @@
 import hashlib
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -672,3 +674,31 @@ def test_a_pending_search_is_not_mistaken_for_a_running_round() -> None:
     del review.searches["openalex"]
     start_chase(review, SEEDS, lambda _: _round_1(), lambda _: None)  # running: no result
     assert review.chase_rounds() == [None]
+
+
+def test_two_threads_getting_a_review_not_in_memory_get_the_same_review() -> None:
+    # Each load from the archive makes a new Review: two threads loading it at once
+    # would each change their own copy, and the last save would drop the other's changes.
+    store: ReviewStore
+    loads: list[Review] = []
+    other: list[Review | None] = []
+    asked: list[bool] = []
+
+    class SlowArchive(MemoryArchive):
+        def load(self, review_id: str) -> Review | None:
+            if not asked:  # a second tool call asks for the review meanwhile
+                asked.append(True)
+                thread = threading.Thread(target=lambda: other.append(store.get(review_id)))
+                thread.start()
+                thread.join(timeout=0.3)
+            loads.append(Review(id=review_id, protocol=OTHER))
+            return loads[-1]
+
+    store = ReviewStore(archive=SlowArchive())
+    first = store.get("old")
+    deadline = time.monotonic() + 5
+    while not other and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert other == [first]
+    assert other[0] is first
+    assert len(loads) == 1
