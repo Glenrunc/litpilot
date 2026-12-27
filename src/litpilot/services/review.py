@@ -750,12 +750,13 @@ class NoSeedsError(ValueError):
 
 def start_chase(
     review: Review, seeds: Seeds, chaser: Chaser, submit: Submit, now: Clock = utc_now
-) -> None:
+) -> bool:
     """Search citations of the included studies in the background, as a new round; a
-    last round that failed (or was cut off) is replaced instead, since it found nothing."""
+    last round that failed (or was cut off) is replaced instead, since it found nothing.
+    Returns False, starting nothing, while a round runs."""
     with review.lock:
         if review.chasing:
-            return
+            return False
         if seeds.count == 0:
             raise NoSeedsError("Give at least one DOI or PMID of an included study")
         chase = CitationSearch(seeds)
@@ -774,6 +775,7 @@ def start_chase(
             chase.status = SearchStatus.FAILED if error else SearchStatus.DONE
 
     submit(run)
+    return True
 
 
 class ChaseRoundError(ValueError):

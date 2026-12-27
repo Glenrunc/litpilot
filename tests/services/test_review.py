@@ -702,3 +702,11 @@ def test_two_threads_getting_a_review_not_in_memory_get_the_same_review() -> Non
     assert other == [first]
     assert other[0] is first
     assert len(loads) == 1
+
+
+def test_start_chase_says_whether_it_started_a_round() -> None:
+    jobs: list[Callable[[], None]] = []
+    review = _review()
+    started = start_chase(review, SEEDS, lambda _: _chase_result(), jobs.append)
+    again = start_chase(review, Seeds(pmids=("1",)), lambda _: _chase_result(), jobs.append)
+    assert (started, again, len(review.chases)) == (True, False, 1)

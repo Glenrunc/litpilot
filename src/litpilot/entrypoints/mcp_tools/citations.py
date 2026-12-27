@@ -105,9 +105,16 @@ class CitationTools:
         self, review: Review, seeds: Seeds, already: tuple[str, ...], step: str
     ) -> dict[str, Any]:
         try:  # runs the chase here, a network call: the review is locked only around it
-            start_chase(review, seeds, self.context.sources.chaser, run_now, self.context.now)
+            started = start_chase(
+                review, seeds, self.context.sources.chaser, run_now, self.context.now
+            )
         except NoSeedsError as exc:
             raise ToolError(str(exc)) from exc
+        if not started:
+            raise ToolError(
+                f"Citation round {len(review.chases)} is still running: wait for it to "
+                "finish before starting another"
+            )
         with review.lock:
             self.context.step_done(review, step)
             return self._round_report(review, already)

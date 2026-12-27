@@ -3903,3 +3903,39 @@ async def test_charting_whose_start_cannot_be_saved_can_be_started_again() -> No
     )
     assert started == {"role": "extractor", "started": True}
     assert status["runs"]["extractor"]["status"] == "done"
+
+
+def test_a_chase_asked_while_another_round_runs_is_refused() -> None:
+    # The second call used to save, then report the running round as "Citation search
+    # did not finish", its own seeds dropped without a word.
+    second: list[str] = []
+    tools: mcp_server.Tools
+
+    def ask_again() -> None:
+        try:
+            tools.citations.chase_citations("r1", identifiers=["10.1/b"])
+            second.append("started")
+        except ToolError as exc:
+            second.append(str(exc))
+
+    def chaser(seeds: Seeds) -> ChaseResult:
+        if not second:  # another call arrives while this round runs
+            other = threading.Thread(target=ask_again)
+            other.start()
+            other.join(timeout=5)
+        return _chaser(seeds)
+
+    tools = mcp_server.Tools.build(
+        ToolContext(ReviewStore(new_id=lambda: "r1"), Sources({}, chaser, _suggest))
+    )
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    first = tools.citations.chase_citations("r1", identifiers=["10.1/a"])
+    assert second == [
+        "Citation round 1 is still running: wait for it to finish before starting another"
+    ]
+    assert first["round"] == 1
+    review = tools.reviews.context.store.get("r1")
+    assert review is not None
+    assert [c.seeds.dois for c in review.chases] == [("10.1/a",)]
