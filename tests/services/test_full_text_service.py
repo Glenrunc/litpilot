@@ -601,3 +601,43 @@ def test_a_failed_save_is_raised_without_waiting_for_records_still_sought() -> N
         assert not finished.is_set()  # db:2 is still being sought
     finally:
         release.set()
+
+
+class _AddedMeanwhile:
+    """While db:1 is sought, the user adds its PDF; the lookup then gives found, or
+    fails when found is None."""
+
+    workers = 1
+
+    def __init__(self, review: Review, store: MemoryStore, found: Found | None) -> None:
+        self.review, self.store, self.found = review, store, found
+
+    def fetch(self, record: Record) -> Found:
+        user = Found("file:library.pdf", "ee" * 32, 4, "The user's own copy of study one.")
+        add_full_text(self.review, "db:1", user, self.store, lambda: NOON)
+        if self.found is None:
+            raise RuntimeError("no open-access PDF found")
+        return self.found
+
+
+@pytest.mark.parametrize(
+    "found",
+    [None, Found("https://x.test/1.pdf", "ab" * 32, 9, "Open-access text of study one.")],
+)
+def test_a_full_text_the_user_adds_while_it_is_sought_is_kept(found: Found | None) -> None:
+    # The retrieval sought every record it listed when it started: its outcome replaced
+    # the text the user added meanwhile, and a text found replaced the user's file.
+    review, store = _review(("db:1",)), MemoryStore()
+    finder = _AddedMeanwhile(review, store, found)
+    retrieve_full_texts(review, finder, store, lambda: NOON, lambda _: None)
+    assert review.full_texts == {
+        "db:1": FullTextInfo(
+            retrieved=True,
+            retrieved_at=NOON,
+            url="file:library.pdf",
+            sha256="ee" * 32,
+            pages=4,
+            chars=len("The user's own copy of study one."),
+        )
+    }
+    assert store.texts == {("r1", "db:1"): "The user's own copy of study one."}
