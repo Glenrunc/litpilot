@@ -1,3 +1,4 @@
+import gc
 import hashlib
 import threading
 import time
@@ -303,13 +304,18 @@ def test_store_without_archive_saves_nothing_and_lists_nothing() -> None:
 
 
 def test_default_capacity_is_200() -> None:
+    # No reference to the first review is kept: one still in use is never dropped.
     store = ReviewStore()
-    first = store.create(PROTOCOL)
+    first_id = store.create(PROTOCOL).id
     for _ in range(199):
         store.create(PROTOCOL)
-    assert store.get(first.id) is first
+    kept = store.get(first_id)
+    assert kept is not None
+    assert kept.id == first_id
+    del kept
     store.create(PROTOCOL)
-    assert store.get(first.id) is None
+    gc.collect()
+    assert store.get(first_id) is None
 
 
 def test_exact_error_messages() -> None:
@@ -702,6 +708,43 @@ def test_two_threads_getting_a_review_not_in_memory_get_the_same_review() -> Non
     assert other == [first]
     assert other[0] is first
     assert len(loads) == 1
+
+
+class _FreshArchive(MemoryArchive):
+    """Loads a new copy of review "a" each time, as a file is read again."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loads = 0
+
+    def load(self, review_id: str) -> Review | None:
+        self.loads += 1
+        return Review(id=review_id, protocol=OTHER) if review_id == "a" else None
+
+
+def test_a_review_dropped_from_memory_while_in_use_is_not_loaded_twice() -> None:
+    # A review dropped for capacity while a background job still changed it used to be
+    # loaded again as a second copy: the job saved one, the tools the other.
+    archive = _FreshArchive()
+    store = ReviewStore(capacity=1, new_id=lambda: "b", archive=archive)
+    in_use = store.get("a")  # e.g. held by a running screening pass
+    store.create(PROTOCOL)  # "b" takes its place in memory
+    assert store.get("a") is in_use
+    assert archive.loads == 1
+
+
+def test_a_review_dropped_from_memory_and_no_longer_used_is_loaded_again() -> None:
+    archive = _FreshArchive()
+    store = ReviewStore(capacity=1, new_id=lambda: "b", archive=archive)
+    first = store.get("a")
+    assert first is not None
+    first.screening_criteria = {"title_abstract": "changed in memory only"}
+    store.create(PROTOCOL)
+    del first
+    gc.collect()
+    again = store.get("a")
+    assert again is not None
+    assert (archive.loads, again.screening_criteria) == (2, {})
 
 
 def test_start_chase_says_whether_it_started_a_round() -> None:

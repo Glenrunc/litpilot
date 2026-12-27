@@ -8,6 +8,7 @@ import dataclasses
 import hashlib
 import threading
 import uuid
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -457,7 +458,9 @@ class ReviewStore:
 
     With an archive, every review is also saved there and a review missing from memory
     (after a restart) is loaded back from it. Safe to use from several threads: a review
-    is loaded once, and saved under its lock.
+    is loaded once, and saved under its lock. A review dropped from memory while still in
+    use (a background job holds it) is given back as it is, never loaded as a second
+    copy.
     """
 
     def __init__(
@@ -472,9 +475,12 @@ class ReviewStore:
         self._reviews: OrderedDict[str, Review] = OrderedDict()
         self._texts: dict[tuple[str, str], str] = {}
         self._lock = threading.Lock()  # tool calls run in threads
+        # every review still referenced somewhere, kept or dropped
+        self._alive: weakref.WeakValueDictionary[str, Review] = weakref.WeakValueDictionary()
 
     def _keep(self, review: Review) -> None:
         self._reviews[review.id] = review
+        self._alive[review.id] = review
         while len(self._reviews) > self.capacity:
             self._reviews.popitem(last=False)
 
@@ -487,11 +493,11 @@ class ReviewStore:
 
     def get(self, review_id: str) -> Review | None:
         with self._lock:  # two calls loading it at once would make two copies
-            review = self._reviews.get(review_id)
+            review = self._alive.get(review_id)  # in memory, or dropped but still in use
             if review is None and self.archive is not None:
                 review = self.archive.load(review_id)
-                if review is not None:
-                    self._keep(review)
+            if review is not None:
+                self._keep(review)
             return review
 
     def save(self, review: Review) -> None:
