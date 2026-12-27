@@ -64,24 +64,27 @@ class ToolContext:
     def step_done(self, review: Review, step: str) -> None:
         """Save the review at the end of a step, then refresh its output folder, if it
         has one: a failed refresh is recorded on the review, never raised."""
-        self.store.save(review)
-        if review.output_folder is not None:
-            Refresher(self.writer, self.now, __version__, self.store).refresh(review, step)
+        with review.lock:
             self.store.save(review)
+            if review.output_folder is not None:
+                Refresher(self.writer, self.now, __version__, self.store).refresh(review, step)
+                self.store.save(review)
 
     def guarded(self, review: Review, step: str, job: Callable[[], None]) -> None:
         """Run a step's job; an exception it raises is recorded on the review (shown by
         the status tools until the step runs again) instead of being lost in a thread."""
-        review.job_errors.pop(step, None)
+        with review.lock:
+            review.job_errors.pop(step, None)
         try:
             job()
         except Exception as exc:  # a background job has no caller to raise to
-            review.job_errors[step] = JobError(self.now(), f"{type(exc).__name__}: {exc}")
-            _log.exception("%s failed for review %s", step, review.id)
-            try:
-                self.store.save(review)
-            except Exception:  # the error stays in memory, where the status tools read it
-                _log.exception("the error of %s could not be saved", step)
+            with review.lock:
+                review.job_errors[step] = JobError(self.now(), f"{type(exc).__name__}: {exc}")
+                _log.exception("%s failed for review %s", step, review.id)
+                try:
+                    self.store.save(review)
+                except Exception:  # the error stays in memory, where the status tools read it
+                    _log.exception("the error of %s could not be saved", step)
 
     def background(self, review: Review, step: str, job: Callable[[], None]) -> None:
         """Run a step's job in the background (submit), guarded."""

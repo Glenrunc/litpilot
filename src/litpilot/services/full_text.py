@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from litpilot.domain.dedup import MergedRecord
 from litpilot.domain.export import MissingText
+from litpilot.domain.record import Record
 from litpilot.services.review import (
     Clock,
     FoundText,
@@ -52,18 +53,26 @@ def retrieve_full_texts(
     """Seek the full text of every included record not sought yet, finder.workers at a
     time, saving after each.
 
-    Only the calling thread changes and saves the review; the workers only fetch and
-    store texts. A record is started once another's outcome is saved, so at most
-    finder.workers are being sought. Outcomes are kept in screening order whatever order
-    they finish in. A record's failure (finding, reading or storing its text) becomes its
-    outcome, "not retrieved" with the reason. A review that cannot be saved stops the
-    run: its error is raised, no record is started after it, and the outcomes of those
-    still being sought are dropped, to be sought again by the next run."""
-    to_seek = iter(
-        [m for m in included(review, Stage.TITLE_ABSTRACT) if m.members[0] not in review.full_texts]
-    )
+    Only the calling thread stores texts and changes and saves the review, under its
+    lock, which it never holds while records are sought; the workers only fetch. A
+    record that got an outcome while it was sought (a PDF the user added) keeps it: what
+    the run found for it is dropped. A record is started once another's outcome is
+    saved, so at most finder.workers are being sought. Outcomes are kept in screening
+    order whatever order they finish in. A record's failure (finding, reading or storing
+    its text) becomes its outcome, "not retrieved" with the reason. A review that cannot
+    be saved stops the run: its error is raised, no record is started after it, and the
+    outcomes of those still being sought are dropped, to be sought again by the next
+    run."""
+    with review.lock:
+        to_seek = iter(
+            [
+                m
+                for m in included(review, Stage.TITLE_ABSTRACT)
+                if m.members[0] not in review.full_texts
+            ]
+        )
     order: dict[str, int] = {}
-    running: dict[Future[FullTextInfo], MergedRecord] = {}
+    running: dict[Future[FoundText | FullTextInfo], MergedRecord] = {}
     workers = max(1, finder.workers)
     pool = ThreadPoolExecutor(max_workers=workers)
 
@@ -71,7 +80,7 @@ def retrieve_full_texts(
         merged = next(to_seek, None)
         if merged is not None:
             order[merged.members[0]] = len(order)
-            running[pool.submit(_retrieve, merged, review.id, finder, store, now)] = merged
+            running[pool.submit(_seek, merged.record, finder, now)] = merged
 
     try:
         for _ in range(workers):
@@ -79,8 +88,13 @@ def retrieve_full_texts(
         while running:
             finished, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in sorted(finished, key=lambda f: order[running[f].members[0]]):
-                _record(review, running.pop(future), future.result(), order)
-                save(review)
+                with review.lock:
+                    merged = running.pop(future)
+                    key = merged.members[0]
+                    if key not in review.full_texts:  # else added meanwhile: kept
+                        info = _outcome(review.id, key, future.result(), store, now)
+                        _record(review, merged, info, order)
+                        save(review)
                 start_next()
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
@@ -99,18 +113,25 @@ def _record(
         replace_abstract_decisions(review, merged.members)
 
 
-def _retrieve(
-    merged: MergedRecord, review_id: str, finder: FullTextFinder, store: TextStore, now: Clock
-) -> FullTextInfo:
+def _seek(record: Record, finder: FullTextFinder, now: Clock) -> FoundText | FullTextInfo:
+    """The record's text, or the outcome saying why it was not found."""
     try:
-        found = finder.fetch(merged.record)
+        return finder.fetch(record)
     except Exception as exc:  # any failure is an outcome to report, never a crash
         return FullTextInfo(False, now(), reason=str(exc))
+
+
+def _outcome(
+    review_id: str, key: str, sought: FoundText | FullTextInfo, store: TextStore, now: Clock
+) -> FullTextInfo:
+    """A record's outcome; a text found is stored first."""
+    if isinstance(sought, FullTextInfo):
+        return sought
     try:
-        store.save_text(review_id, merged.members[0], found.text)
+        store.save_text(review_id, key, sought.text)
     except Exception as exc:
         return FullTextInfo(False, now(), reason=f"its text could not be stored: {exc}")
-    return _info(found, now)
+    return _info(sought, now)
 
 
 def _info(found: FoundText, now: Clock) -> FullTextInfo:

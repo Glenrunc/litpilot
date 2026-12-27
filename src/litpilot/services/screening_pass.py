@@ -23,6 +23,7 @@ from litpilot.services.review import (
     Basis,
     Clock,
     EarlierRun,
+    FullTextInfo,
     Judge,
     JudgeAnswer,
     Review,
@@ -82,7 +83,8 @@ class PassRunner:
     allow_abstract: bool = False  # full text: judge records without one on their abstract
 
     def begin(self, review: Review, stage: Stage, reviewer: Reviewer, criteria: str) -> None:
-        """Check the pass may run, fix the stage's criteria and record a running run."""
+        """Check the pass may run, fix the stage's criteria and record a running run; if
+        the review cannot be saved, the run is recorded as failed and the error raised."""
         if reviewer == Reviewer.HUMAN:
             raise ScreeningError("The human audit cannot be automated")
         if stage == Stage.FULL_TEXT and self.texts is None:
@@ -95,7 +97,7 @@ class PassRunner:
         earlier = runs.get(reviewer)
         if earlier is not None and earlier.criteria_version < version.number:
             review.earlier_runs.append(EarlierRun(stage, reviewer, earlier))
-        runs[reviewer] = ScreeningRun(
+        runs[reviewer] = run = ScreeningRun(
             method=METHOD,
             prompt_version=PROMPT_VERSION,
             criteria_sha256=version.sha256,
@@ -103,7 +105,11 @@ class PassRunner:
             model=self.model,
             criteria_version=version.number,
         )
-        self.save(review)
+        try:
+            self.save(review)
+        except Exception as exc:  # no job will run it: it must not stay "running"
+            run.status, run.error, run.finished_at = SearchStatus.FAILED, str(exc), self.now()
+            raise
 
     def _todo(self, review: Review, stage: Stage, reviewer: Reviewer) -> list[MergedRecord]:
         todo = pending(review, stage, reviewer)
@@ -162,7 +168,6 @@ class PassRunner:
     def _judge_batch(
         self, review: Review, stage: Stage, reviewer: Reviewer, batch: list[MergedRecord]
     ) -> tuple[list[tuple[str, Verdict, str]], list[str], JudgeAnswer]:
-        criteria = review.screening_criteria[stage]
         if stage == Stage.FULL_TEXT:
             [merged] = batch
             return self._judge_full_text(review, reviewer, merged)
@@ -173,7 +178,9 @@ class PassRunner:
                 f"Two records share the key {duplicate}: rebuild the review with unique ids "
                 "(re-import the file) before screening"
             )
-        priors_by_key = {_key(m): self._priors(review, stage, reviewer, m) for m in batch}
+        with review.lock:  # released for the model call
+            criteria = review.screening_criteria[stage]
+            priors_by_key = {_key(m): self._priors(review, stage, reviewer, m) for m in batch}
         prompt = build_prompt(
             _STAGE_LABEL[stage],
             criteria,
@@ -191,7 +198,11 @@ class PassRunner:
         for again, naming it, in a new isolated call; the rejected calls are counted on
         the run, and MAX_QUOTE_TRIES rejected quotes stop the pass."""
         stage, key = Stage.FULL_TEXT, _key(merged)
-        on_abstract = self._basis(review, merged) == Basis.ABSTRACT
+        with review.lock:  # released for the model calls
+            on_abstract = self._basis(review, merged) == Basis.ABSTRACT
+            run = review.screening_runs[stage][reviewer]
+            priors = self._priors(review, stage, reviewer, merged)
+            criteria, record = review.screening_criteria[stage], _record_text(merged)
         if on_abstract:
             text, where = merged.record.abstract or "", "abstract"
         else:
@@ -199,9 +210,6 @@ class PassRunner:
             where = "full text"
             if text is None:
                 raise ScreeningError(f"The stored full text of {key} is missing")
-        run = review.screening_runs[stage][reviewer]
-        priors = self._priors(review, stage, reviewer, merged)
-        criteria, record = review.screening_criteria[stage], _record_text(merged)
         rejected: list[str] = []
         while True:
             prompt = (
@@ -213,49 +221,90 @@ class PassRunner:
             try:
                 entries, missing = parse_full_text_reply(answer.structured, key, text, where)
             except QuoteNotFoundError as exc:
-                run.model = answer.model or run.model
-                run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
                 rejected.append(exc.quote)
-                if len(rejected) == MAX_QUOTE_TRIES:
-                    raise ScreeningError(f"{exc} (after {MAX_QUOTE_TRIES} attempts)") from exc
-                run.requoted += 1
+                with review.lock:
+                    run.model = answer.model or run.model
+                    run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
+                    if len(rejected) == MAX_QUOTE_TRIES:
+                        raise ScreeningError(f"{exc} (after {MAX_QUOTE_TRIES} attempts)") from exc
+                    run.requoted += 1
                 continue
             return entries, missing, answer
 
     def run(self, review: Review, stage: Stage, reviewer: Reviewer) -> None:
         """Judge the pending records until none is left or a batch fails; a failure is
-        recorded on the run, and running the pass again resumes it."""
-        run = review.screening_runs[stage][reviewer]
+        recorded on the run, and running the pass again resumes it. The review's lock is
+        held to pick a batch and to apply and save its decisions, never during a model
+        call. At full text, a decision is dropped when the record's text was added,
+        replaced or forgotten during the call: the record is judged again, if still due,
+        on what it has now."""
+        with review.lock:
+            run = review.screening_runs[stage][reviewer]
         size = 1 if stage == Stage.FULL_TEXT else max(1, self.batch_size)
         left_out: dict[str, int] = {}  # times the model left each record out
+        failure: str | None = None
         try:
-            while todo := self._todo(review, stage, reviewer):
-                batch = todo[:size]
+            while True:
+                batch, seen = self._next_batch(review, stage, reviewer, size)
+                if not batch:
+                    break
                 entries, missing, answer = self._judge_batch(review, stage, reviewer, batch)
-                on_abstract = (
-                    stage == Stage.FULL_TEXT and self._basis(review, batch[0]) == Basis.ABSTRACT
-                )
-                if on_abstract:
-                    record_abstract_decisions(review, reviewer, entries, self.now)
-                else:
-                    record_decisions(review, stage, reviewer, entries, self.now)
-                run.omitted += len(missing)
-                for key in missing:  # still pending: asked again in the next batch
-                    left_out[key] = left_out.get(key, 0) + 1
-                    if left_out[key] == MAX_LEFT_OUT:
-                        raise ScreeningError(
-                            f"The model left out {key} three times; run the pass again to retry"
-                        )
-                run.model = answer.model or run.model
-                run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
-                run.batches += 1
-                run.decided += len(entries)
-                if on_abstract:
-                    run.on_abstract += len(entries)
-                self.save(review)
+                with review.lock:
+                    if (
+                        stage == Stage.FULL_TEXT
+                        and review.full_texts.get(_key(batch[0])) is not seen
+                    ):  # its text changed during the call: judged again on the new one
+                        run.model = answer.model or run.model
+                        run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
+                        continue
+                    on_abstract = self._record(review, (stage, reviewer), batch[0], entries)
+                    run.omitted += len(missing)
+                    for key in missing:  # still pending: asked again in the next batch
+                        left_out[key] = left_out.get(key, 0) + 1
+                        if left_out[key] == MAX_LEFT_OUT:
+                            raise ScreeningError(
+                                f"The model left out {key} three times; run the pass again to retry"
+                            )
+                    run.model = answer.model or run.model
+                    run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
+                    run.batches += 1
+                    run.decided += len(entries)
+                    if on_abstract:
+                        run.on_abstract += len(entries)
+                    self.save(review)
         except Exception as exc:  # a failed batch must not leave the run "running"
-            run.status, run.error = SearchStatus.FAILED, str(exc)
+            failure = str(exc)
+        with review.lock:
+            if failure is None:
+                run.status, run.error = SearchStatus.DONE, None
+            else:
+                run.status, run.error = SearchStatus.FAILED, failure
+            run.finished_at = self.now()
+            self.save(review)
+
+    def _next_batch(
+        self, review: Review, stage: Stage, reviewer: Reviewer, size: int
+    ) -> tuple[list[MergedRecord], FullTextInfo | None]:
+        """The next batch, and the full-text outcome of its first record as it was
+        picked (None without one): at full text, a batch has only that record."""
+        with review.lock:
+            batch = self._todo(review, stage, reviewer)[:size]
+            seen = review.full_texts.get(_key(batch[0])) if batch else None
+            return batch, seen
+
+    def _record(
+        self,
+        review: Review,
+        pass_of: tuple[Stage, Reviewer],
+        first: MergedRecord,
+        entries: list[tuple[str, Verdict, str]],
+    ) -> bool:
+        """Record a batch's decisions; whether they were made on the abstract. first is
+        the batch's first record (a full-text batch has only one)."""
+        stage, reviewer = pass_of
+        on_abstract = stage == Stage.FULL_TEXT and self._basis(review, first) == Basis.ABSTRACT
+        if on_abstract:
+            record_abstract_decisions(review, reviewer, entries, self.now)
         else:
-            run.status, run.error = SearchStatus.DONE, None
-        run.finished_at = self.now()
-        self.save(review)
+            record_decisions(review, stage, reviewer, entries, self.now)
+        return on_abstract

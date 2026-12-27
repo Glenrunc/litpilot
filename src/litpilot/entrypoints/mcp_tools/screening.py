@@ -6,6 +6,7 @@ from typing import Any, Literal, TypedDict
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from litpilot.adapters.review_files import ReviewFileError
 from litpilot.domain.dedup import VERSION_RULE
 from litpilot.domain.importers import ImportFormatError, parse_export
 from litpilot.domain.screening import Verdict
@@ -94,22 +95,28 @@ class ScreeningTools:
         read their full text (DOI or arXiv) before deciding.
         """
         review = self.context.review(review_id)
-        check_round(reviewer, round)
-        try:
-            todo = pending(review, Stage(stage), Reviewer(reviewer), round)
-        except ScreeningError as exc:
-            raise ToolError(str(exc)) from exc
-        shown = todo[: max(1, min(size, 100))]
-        records: list[dict[str, Any]] = []
-        for merged in shown:
-            entry = screening_record(merged)
-            if reviewer == "resolver":
-                entry["decisions"] = {
-                    name: {"decision": d.verdict.value, "reason": d.reason}
-                    for name, d in pass_decisions(review, Stage(stage), merged).items()
-                }
-            records.append(entry)
-        return {"stage": stage, "reviewer": reviewer, "remaining": len(todo), "records": records}
+        with review.lock:
+            check_round(reviewer, round)
+            try:
+                todo = pending(review, Stage(stage), Reviewer(reviewer), round)
+            except ScreeningError as exc:
+                raise ToolError(str(exc)) from exc
+            shown = todo[: max(1, min(size, 100))]
+            records: list[dict[str, Any]] = []
+            for merged in shown:
+                entry = screening_record(merged)
+                if reviewer == "resolver":
+                    entry["decisions"] = {
+                        name: {"decision": d.verdict.value, "reason": d.reason}
+                        for name, d in pass_decisions(review, Stage(stage), merged).items()
+                    }
+                records.append(entry)
+            return {
+                "stage": stage,
+                "reviewer": reviewer,
+                "remaining": len(todo),
+                "records": records,
+            }
 
     def record_screening(
         self,
@@ -126,19 +133,20 @@ class ScreeningTools:
         audit round, or to round to correct an earlier one. Returns the stage's screening
         status."""
         review = self.context.review(review_id)
-        check_round(reviewer, round)
-        entries = [(d["record_id"], Verdict(d["decision"]), d["reason"]) for d in decisions]
-        try:
-            if round is None:
-                record_decisions(
-                    review, Stage(stage), Reviewer(reviewer), entries, self.context.now
-                )
-            else:
-                record_audit(review, Stage(stage), round, entries, self.context.now)
-        except ScreeningError as exc:
-            raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "record_screening")
-        return self.screening_status(review_id, stage)
+        with review.lock:
+            check_round(reviewer, round)
+            entries = [(d["record_id"], Verdict(d["decision"]), d["reason"]) for d in decisions]
+            try:
+                if round is None:
+                    record_decisions(
+                        review, Stage(stage), Reviewer(reviewer), entries, self.context.now
+                    )
+                else:
+                    record_audit(review, Stage(stage), round, entries, self.context.now)
+            except ScreeningError as exc:
+                raise ToolError(str(exc)) from exc
+            self.context.step_done(review, "record_screening")
+            return self.screening_status(review_id, stage)
 
     def screening_status(
         self, review_id: str, stage: Literal["title_abstract", "full_text"] = "title_abstract"
@@ -154,74 +162,75 @@ class ScreeningTools:
         resolver settles them (run_screening_pass or record_screening with
         reviewer="resolver" on any of their records)."""
         review = self.context.review(review_id)
-        status = screening_status(review, Stage(stage))
-        rescreen = {a.version.number: a.rescreen for a in amendments(review, Stage(stage))}
-        return {
-            "stage": stage,
-            "records": status.records,
-            "decided": dict(status.decided),
-            "agreement": agreement_summary(status.agreement),
-            "unresolved": status.unresolved,
-            "included": status.included,
-            "excluded": status.excluded,
-            "undecided": status.undecided,
-            "human": agreement_summary(status.human) if status.human else None,
-            "human_rounds": [
-                {"round": n, "sample_size": r.sample, **agreement_summary(r.agreement)}
-                for n, r in enumerate(status.audit_rounds, start=1)
-            ],
-            "works": {
-                "rule": VERSION_RULE,
-                "count": status.works.count,
-                "included": status.works.included,
-                "excluded": status.works.excluded,
-                "undecided": status.works.undecided,
-                "linked": [list(work) for work in status.works.linked],
-            },
-            "inconsistent_works": [list(work) for work in status.inconsistent_works],
-            "citation_rounds": [round_summary(flow) for flow in citation_rounds(review)],
-            "citation_convergence": convergence_summary(review),
-            "stopping": stopping_summary(review),
-            "protocol": protocol_summary(review),
-            "output_folder": output_summary(review) or None,
-            "merged_away": [
-                {
-                    "key": m.key,
-                    "record_id": m.record_id,
-                    "data": m.data,
-                    "dated": m.dated.isoformat(),
-                    "used": m.used,
-                }
-                for m in merged_away(review)
-            ],
-            "full_texts": full_text_counts(review)._asdict(),
-            "job_errors": job_errors_summary(review),
-            "runs": {
-                reviewer: {**run_summary(run), "criteria_version": run.criteria_version}
-                for reviewer, run in review.screening_runs.get(stage, {}).items()
-            },
-            "criteria": [
-                {
-                    "version": v.number,
-                    "sha256": v.sha256,
-                    "adopted_at": v.adopted_at.isoformat() if v.adopted_at else None,
-                    "reason": v.reason,
-                    "rescreen": rescreen.get(v.number, 0),  # records to judge again
-                }
-                for v in review.criteria_versions.get(stage, [])
-            ],
-            "amendments": [
-                {
-                    "version": a.version.number,
-                    "rescreen": a.rescreen,
-                    "decided": dict(a.decided),
-                    "agreement": agreement_summary(a.agreement),
-                    "excluded": a.excluded,
-                    "reasons": [list(r) for r in a.reasons],
-                }
-                for a in amendments(review, Stage(stage))
-            ],
-        }
+        with review.lock:
+            status = screening_status(review, Stage(stage))
+            rescreen = {a.version.number: a.rescreen for a in amendments(review, Stage(stage))}
+            return {
+                "stage": stage,
+                "records": status.records,
+                "decided": dict(status.decided),
+                "agreement": agreement_summary(status.agreement),
+                "unresolved": status.unresolved,
+                "included": status.included,
+                "excluded": status.excluded,
+                "undecided": status.undecided,
+                "human": agreement_summary(status.human) if status.human else None,
+                "human_rounds": [
+                    {"round": n, "sample_size": r.sample, **agreement_summary(r.agreement)}
+                    for n, r in enumerate(status.audit_rounds, start=1)
+                ],
+                "works": {
+                    "rule": VERSION_RULE,
+                    "count": status.works.count,
+                    "included": status.works.included,
+                    "excluded": status.works.excluded,
+                    "undecided": status.works.undecided,
+                    "linked": [list(work) for work in status.works.linked],
+                },
+                "inconsistent_works": [list(work) for work in status.inconsistent_works],
+                "citation_rounds": [round_summary(flow) for flow in citation_rounds(review)],
+                "citation_convergence": convergence_summary(review),
+                "stopping": stopping_summary(review),
+                "protocol": protocol_summary(review),
+                "output_folder": output_summary(review) or None,
+                "merged_away": [
+                    {
+                        "key": m.key,
+                        "record_id": m.record_id,
+                        "data": m.data,
+                        "dated": m.dated.isoformat(),
+                        "used": m.used,
+                    }
+                    for m in merged_away(review)
+                ],
+                "full_texts": full_text_counts(review)._asdict(),
+                "job_errors": job_errors_summary(review),
+                "runs": {
+                    reviewer: {**run_summary(run), "criteria_version": run.criteria_version}
+                    for reviewer, run in review.screening_runs.get(stage, {}).items()
+                },
+                "criteria": [
+                    {
+                        "version": v.number,
+                        "sha256": v.sha256,
+                        "adopted_at": v.adopted_at.isoformat() if v.adopted_at else None,
+                        "reason": v.reason,
+                        "rescreen": rescreen.get(v.number, 0),  # records to judge again
+                    }
+                    for v in review.criteria_versions.get(stage, [])
+                ],
+                "amendments": [
+                    {
+                        "version": a.version.number,
+                        "rescreen": a.rescreen,
+                        "decided": dict(a.decided),
+                        "agreement": agreement_summary(a.agreement),
+                        "excluded": a.excluded,
+                        "reasons": [list(r) for r in a.reasons],
+                    }
+                    for a in amendments(review, Stage(stage))
+                ],
+            }
 
     def screening_audit(
         self,
@@ -235,14 +244,15 @@ class ScreeningTools:
         kept). round gives back a round already drawn, unchanged. Show the records to the
         user without the decisions, then record theirs with reviewer="human"."""
         review = self.context.review(review_id)
-        try:
-            sample = draw_audit(review, Stage(stage), size, round)
-        except (ScreeningError, ValueError) as exc:
-            raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "screening_audit")
-        number = round or len(review.audit[stage])
-        records = [screening_record(m) for m in sample]
-        return {"stage": stage, "round": number, "sample_size": len(sample), "records": records}
+        with review.lock:
+            try:
+                sample = draw_audit(review, Stage(stage), size, round)
+            except (ScreeningError, ValueError) as exc:
+                raise ToolError(str(exc)) from exc
+            self.context.step_done(review, "screening_audit")
+            number = round or len(review.audit[stage])
+            records = [screening_record(m) for m in sample]
+            return {"stage": stage, "round": number, "sample_size": len(sample), "records": records}
 
     def run_screening_pass(
         self,
@@ -295,36 +305,37 @@ class ScreeningTools:
 
     def _start_pass(self, review_id: str, request: _PassRequest) -> dict[str, Any]:
         review = self.context.review(review_id)
-        stage, reviewer = request.stage, request.reviewer
-        if self.context.sources.judge is None:
-            raise ToolError("No model is configured for automated screening on this server")
-        current = review.screening_runs.get(stage, {}).get(reviewer)
-        if current is not None and current.status == SearchStatus.RUNNING:
-            raise ToolError(
-                f"The {reviewer} pass is already running at {stage}; follow it with "
-                "screening_status"
+        with review.lock:
+            stage, reviewer = request.stage, request.reviewer
+            if self.context.sources.judge is None:
+                raise ToolError("No model is configured for automated screening on this server")
+            current = review.screening_runs.get(stage, {}).get(reviewer)
+            if current is not None and current.status == SearchStatus.RUNNING:
+                raise ToolError(
+                    f"The {reviewer} pass is already running at {stage}; follow it with "
+                    "screening_status"
+                )
+            requested = request.model or DEFAULT_MODELS[reviewer]
+            judge = self.context.sources.judge(requested)
+            runner = PassRunner(
+                judge,
+                self.context.now,
+                self.context.store.save,
+                texts=self.context.store,
+                model=requested,
+                allow_abstract=request.allow_abstract,
             )
-        requested = request.model or DEFAULT_MODELS[reviewer]
-        judge = self.context.sources.judge(requested)
-        runner = PassRunner(
-            judge,
-            self.context.now,
-            self.context.store.save,
-            texts=self.context.store,
-            model=requested,
-            allow_abstract=request.allow_abstract,
-        )
-        try:
-            runner.begin(review, stage, reviewer, request.criteria)
-        except ScreeningError as exc:
-            raise ToolError(str(exc)) from exc
+            try:
+                runner.begin(review, stage, reviewer, request.criteria)
+            except (ScreeningError, ReviewFileError, OSError) as exc:  # not saved: not started
+                raise ToolError(str(exc)) from exc
 
-        def run_pass() -> None:
-            runner.run(review, stage, reviewer)
-            self.context.step_done(review, "run_screening_pass")
+            def run_pass() -> None:
+                runner.run(review, stage, reviewer)
+                self.context.step_done(review, "run_screening_pass")
 
-        self.context.background(review, "run_screening_pass", run_pass)
-        return {"stage": stage.value, "reviewer": reviewer.value, "started": True}
+            self.context.background(review, "run_screening_pass", run_pass)
+            return {"stage": stage.value, "reviewer": reviewer.value, "started": True}
 
     def amend_criteria(
         self,
@@ -343,13 +354,14 @@ class ScreeningTools:
         history. A record is then included only if included under the new version.
         Refused while a pass of the stage runs."""
         review = self.context.review(review_id)
-        try:
-            version = amend(review, Stage(stage), criteria, reason, self.context.now)
-        except ScreeningError as exc:
-            raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "amend_criteria")
-        rescreen = amendments(review, Stage(stage))[-1].rescreen  # records, not source keys
-        return {"stage": stage, "version": version.number, "rescreen": rescreen}
+        with review.lock:
+            try:
+                version = amend(review, Stage(stage), criteria, reason, self.context.now)
+            except ScreeningError as exc:
+                raise ToolError(str(exc)) from exc
+            self.context.step_done(review, "amend_criteria")
+            rescreen = amendments(review, Stage(stage))[-1].rescreen  # records, not source keys
+            return {"stage": stage, "version": version.number, "rescreen": rescreen}
 
     def import_included(
         self,
@@ -367,21 +379,22 @@ class ScreeningTools:
         charting. A stage imported this way takes no decisions made here, and the reverse;
         importing again replaces the stage's earlier import."""
         review = self.context.review(review_id)
-        try:
-            records = parse_export(read_export(path), "included")
-            import_included(
-                review,
-                Stage(stage),
-                IncludedFile(screened_in, Path(path).name, records),
-                self.context.now,
-            )
-        except (ImportFormatError, ScreeningError) as exc:
-            raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "import_included")
-        status = screening_status(review, Stage(stage))
-        return {
-            "stage": stage,
-            "screened_in": screened_in,
-            "included": status.included,
-            "excluded": status.excluded,
-        }
+        with review.lock:
+            try:
+                records = parse_export(read_export(path), "included")
+                import_included(
+                    review,
+                    Stage(stage),
+                    IncludedFile(screened_in, Path(path).name, records),
+                    self.context.now,
+                )
+            except (ImportFormatError, ScreeningError) as exc:
+                raise ToolError(str(exc)) from exc
+            self.context.step_done(review, "import_included")
+            status = screening_status(review, Stage(stage))
+            return {
+                "stage": stage,
+                "screened_in": screened_in,
+                "included": status.included,
+                "excluded": status.excluded,
+            }

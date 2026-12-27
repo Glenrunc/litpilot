@@ -6,7 +6,9 @@ restarts, which is why the protocol can be downloaded and reloaded as JSON.
 
 import dataclasses
 import hashlib
+import threading
 import uuid
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -370,6 +372,12 @@ class Review:
     job_errors: dict[str, JobError] = field(default_factory=dict[str, JobError])
     # Derived results, never saved or compared: see Memo.
     memo: Memo = field(default_factory=Memo, init=False, repr=False, compare=False)
+    # Held by whoever changes, reads or saves the review: tool calls run in threads, and
+    # background jobs apply their results from theirs. Never held during a network call,
+    # a model call or a wait: only to check, apply a result and save.
+    lock: threading.RLock = field(
+        default_factory=threading.RLock, init=False, repr=False, compare=False
+    )
 
     @property
     def protocol_version(self) -> int:
@@ -435,6 +443,11 @@ class ReviewSummary:
     saved_at: datetime
 
 
+class ReviewChangedError(Exception):
+    """Raised by an archive's save when the saved review changed since this process last
+    read or wrote it (another server saved it): nothing was saved."""
+
+
 class ReviewArchive(Port):
     """Where reviews are saved so that they outlive the process (port)."""
 
@@ -449,7 +462,12 @@ class ReviewStore:
     """In-memory reviews, oldest dropped beyond `capacity` to bound memory use.
 
     With an archive, every review is also saved there and a review missing from memory
-    (after a restart) is loaded back from it.
+    (after a restart) is loaded back from it. Safe to use from several threads: a review
+    is loaded once, and saved under its lock. A review dropped from memory while still in
+    use (a background job holds it) is given back as it is, never loaded as a second
+    copy. A review whose save was refused because another server saved it
+    (ReviewChangedError) is stale: given back while still in use, whose saves stay
+    refused, then loaded again as saved.
     """
 
     def __init__(
@@ -463,29 +481,53 @@ class ReviewStore:
         self.archive = archive
         self._reviews: OrderedDict[str, Review] = OrderedDict()
         self._texts: dict[tuple[str, str], str] = {}
+        self._lock = threading.Lock()  # tool calls run in threads
+        # every review still referenced somewhere, kept or dropped
+        self._alive: weakref.WeakValueDictionary[str, Review] = weakref.WeakValueDictionary()
+        # reviews whose save was refused, still in use: never kept again
+        self._stale: weakref.WeakValueDictionary[str, Review] = weakref.WeakValueDictionary()
 
     def _keep(self, review: Review) -> None:
         self._reviews[review.id] = review
+        self._alive[review.id] = review
         while len(self._reviews) > self.capacity:
             self._reviews.popitem(last=False)
 
     def create(self, protocol: Protocol) -> Review:
         review = Review(id=self.new_id(), protocol=protocol)
-        self._keep(review)
+        with self._lock:
+            self._keep(review)
         self.save(review)
         return review
 
     def get(self, review_id: str) -> Review | None:
-        review = self._reviews.get(review_id)
-        if review is None and self.archive is not None:
-            review = self.archive.load(review_id)
+        with self._lock:  # two calls loading it at once would make two copies
+            review = self._alive.get(review_id)  # in memory, or dropped but still in use
+            if review is None and (stale := self._stale.get(review_id)) is not None:
+                return stale  # a job still holds it: no second copy
+            if review is None and self.archive is not None:
+                review = self.archive.load(review_id)
             if review is not None:
                 self._keep(review)
-        return review
+            return review
 
     def save(self, review: Review) -> None:
         if self.archive is not None:
-            self.archive.save(review)
+            with review.lock:  # no thread changes it while it is written
+                try:
+                    self.archive.save(review)
+                except ReviewChangedError:
+                    self._forget(review)
+                    raise
+
+    def _forget(self, review: Review) -> None:
+        """Mark a review stale: the next call, once it is no longer in use, loads it."""
+        with self._lock:
+            if self._reviews.get(review.id) is review:
+                del self._reviews[review.id]
+            if self._alive.get(review.id) is review:
+                del self._alive[review.id]
+            self._stale[review.id] = review
 
     def summaries(self) -> list[ReviewSummary]:
         """Saved reviews, most recent first; none without an archive."""
@@ -690,18 +732,23 @@ def start_search(
     """Search the given sources in the background, in parallel; one failing source does
     not stop the others. Results of sources not given are kept, so a failed source can be
     rerun alone."""
-    if review.searching:
-        return
-    searches = {name: SourceSearch(protocol_version=review.protocol_version) for name in searchers}
-    review.searches = {**review.searches, **searches}
-    protocol = review.protocol
+    with review.lock:
+        if review.searching:
+            return
+        version = review.protocol_version
+        searches = {name: SourceSearch(protocol_version=version) for name in searchers}
+        review.searches = {**review.searches, **searches}
+        protocol = review.protocol
 
     def job(name: str, searcher: Searcher, search: SourceSearch) -> Callable[[], None]:
         def run() -> None:
-            search.status = SearchStatus.RUNNING
-            search.result, search.error = _attempt(name, lambda: searcher(protocol))
-            search.finished_at = now()
-            search.status = SearchStatus.FAILED if search.error else SearchStatus.DONE
+            with review.lock:
+                search.status = SearchStatus.RUNNING
+            result, error = _attempt(name, lambda: searcher(protocol))
+            with review.lock:
+                search.result, search.error = result, error
+                search.finished_at = now()
+                search.status = SearchStatus.FAILED if error else SearchStatus.DONE
 
         return run
 
@@ -733,26 +780,32 @@ class NoSeedsError(ValueError):
 
 def start_chase(
     review: Review, seeds: Seeds, chaser: Chaser, submit: Submit, now: Clock = utc_now
-) -> None:
+) -> bool:
     """Search citations of the included studies in the background, as a new round; a
-    last round that failed (or was cut off) is replaced instead, since it found nothing."""
-    if review.chasing:
-        return
-    if seeds.count == 0:
-        raise NoSeedsError("Give at least one DOI or PMID of an included study")
-    chase = CitationSearch(seeds)
-    if review.chases and review.chases[-1].result is None:
-        review.chases[-1] = chase
-    else:
-        review.chases.append(chase)
+    last round that failed (or was cut off) is replaced instead, since it found nothing.
+    Returns False, starting nothing, while a round runs."""
+    with review.lock:
+        if review.chasing:
+            return False
+        if seeds.count == 0:
+            raise NoSeedsError("Give at least one DOI or PMID of an included study")
+        chase = CitationSearch(seeds)
+        if review.chases and review.chases[-1].result is None:
+            review.chases[-1] = chase
+        else:
+            review.chases.append(chase)
 
     def run() -> None:
-        chase.status = SearchStatus.RUNNING
-        chase.result, chase.error = _attempt("citations", lambda: chaser(seeds))
-        chase.finished_at = now()
-        chase.status = SearchStatus.FAILED if chase.error else SearchStatus.DONE
+        with review.lock:
+            chase.status = SearchStatus.RUNNING
+        result, error = _attempt("citations", lambda: chaser(seeds))
+        with review.lock:
+            chase.result, chase.error = result, error
+            chase.finished_at = now()
+            chase.status = SearchStatus.FAILED if error else SearchStatus.DONE
 
     submit(run)
+    return True
 
 
 class ChaseRoundError(ValueError):

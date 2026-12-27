@@ -48,37 +48,40 @@ class FullTextTools:
             raise ToolError("No full-text finder is configured on this server")
         finder = self.context.sources.finder
         retried: list[str] = []
-        if retry and review.id not in self._retrieving:
-            retried = forget_failed_retrievals(review)
-            self.context.store.save(review)
-        if review.id not in self._retrieving:
-            self._retrieving.add(review.id)
 
-            def retrieve() -> None:
-                store = self.context.store
-                retrieve_full_texts(review, finder, store, self.context.now, store.save)
-                self.context.step_done(review, STEP)
+        def retrieve() -> None:
+            store = self.context.store
+            retrieve_full_texts(review, finder, store, self.context.now, store.save)
+            self.context.step_done(review, STEP)
 
-            def job() -> None:
-                # The error is recorded before the run counts as finished, so a caller
-                # waiting for it sees the error with "running": false.
-                self.context.guarded(review, STEP, retrieve)
+        def job() -> None:
+            # The error is recorded before the run counts as finished, so a caller
+            # waiting for it sees the error with "running": false.
+            self.context.guarded(review, STEP, retrieve)
+            with review.lock:
                 self._retrieving.discard(review.id)
 
-            self.context.submit(job)
+        with review.lock:  # checked and started at once: two calls cannot both start
+            if review.id not in self._retrieving:
+                if retry:
+                    retried = forget_failed_retrievals(review)
+                    self.context.store.save(review)
+                self._retrieving.add(review.id)
+                self.context.submit(job)
         self.context.wait_while(lambda: review.id in self._retrieving, wait_seconds)
-        error = review.job_errors.get(STEP)
-        return {
-            "running": review.id in self._retrieving,
-            "error": error.error if error is not None else None,
-            "retried": retried,
-            "full_texts": full_text_counts(review)._asdict(),
-            "not_retrieved": {
-                key: info.reason
-                for key in (m.members[0] for m in included(review, Stage.TITLE_ABSTRACT))
-                if (info := review.full_texts.get(key)) is not None and not info.retrieved
-            },
-        }
+        with review.lock:
+            error = review.job_errors.get(STEP)
+            return {
+                "running": review.id in self._retrieving,
+                "error": error.error if error is not None else None,
+                "retried": retried,
+                "full_texts": full_text_counts(review)._asdict(),
+                "not_retrieved": {
+                    key: info.reason
+                    for key in (m.members[0] for m in included(review, Stage.TITLE_ABSTRACT))
+                    if (info := review.full_texts.get(key)) is not None and not info.retrieved
+                },
+            }
 
     def add_full_text_folder(self, review_id: str, folder: str) -> dict[str, Any]:
         """Add every PDF of a folder (absolute path; e.g. a reference manager's export)
@@ -103,16 +106,17 @@ class FullTextTools:
                 pdfs.append(LocalPdf(path.name, pdf_dois(data), found))
             except FullTextError as exc:
                 unreadable[path.name] = str(exc)
-        result = add_full_texts(review, pdfs, self.context.store, self.context.now)
-        self.context.step_done(review, "add_full_text_folder")
-        return {
-            "matched": result.matched,
-            "unmatched": result.unmatched,
-            "ambiguous": result.ambiguous,
-            "refused": result.refused,
-            "unreadable": unreadable,
-            "full_texts": full_text_counts(review)._asdict(),
-        }
+        with review.lock:
+            result = add_full_texts(review, pdfs, self.context.store, self.context.now)
+            self.context.step_done(review, "add_full_text_folder")
+            return {
+                "matched": result.matched,
+                "unmatched": result.unmatched,
+                "ambiguous": result.ambiguous,
+                "refused": result.refused,
+                "unreadable": unreadable,
+                "full_texts": full_text_counts(review)._asdict(),
+            }
 
     def add_full_text(self, review_id: str, record_id: str, path: str) -> dict[str, Any]:
         """Add a full text (PDF) the user obtained themselves (library access, the
@@ -127,16 +131,18 @@ class FullTextTools:
             raise ToolError(f"{source.name} is larger than 40 MB")
         try:
             found = local_pdf(source.read_bytes(), source.name)
-            key = add_full_text(review, record_id, found, self.context.store, self.context.now)
+            with review.lock:
+                key = add_full_text(review, record_id, found, self.context.store, self.context.now)
         except (FullTextError, ScreeningError) as exc:
             raise ToolError(str(exc)) from exc
-        self.context.step_done(review, "add_full_text")
-        return {
-            "record_id": key,
-            "pages": found.pages,
-            "chars": len(found.text),
-            "full_texts": full_text_counts(review)._asdict(),
-        }
+        with review.lock:
+            self.context.step_done(review, "add_full_text")
+            return {
+                "record_id": key,
+                "pages": found.pages,
+                "chars": len(found.text),
+                "full_texts": full_text_counts(review)._asdict(),
+            }
 
     def missing_full_texts(self, review_id: str) -> dict[str, Any]:
         """The full texts to obtain: each record included on title and abstract whose
@@ -146,9 +152,10 @@ class FullTextTools:
         the authors) and add them with add_full_text or add_full_text_folder; with an
         output folder, the same list is missing_full_texts.csv."""
         review = self.context.review(review_id)
-        missing = missing_full_texts(review)
-        return {
-            "missing": len(missing),
-            "records": [{**asdict(m), "doi_url": m.doi_url} for m in missing],
-            "full_texts": full_text_counts(review)._asdict(),
-        }
+        with review.lock:
+            missing = missing_full_texts(review)
+            return {
+                "missing": len(missing),
+                "records": [{**asdict(m), "doi_url": m.doi_url} for m in missing],
+                "full_texts": full_text_counts(review)._asdict(),
+            }

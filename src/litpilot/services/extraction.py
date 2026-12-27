@@ -114,55 +114,78 @@ class ExtractionRunner:
     model: str | None = None  # as requested; replaced by the model the replies report
 
     def begin(self, review: Review, role: Role) -> None:
-        """Check a form is set and record a running run."""
+        """Check a form is set and record a running run; if the review cannot be saved,
+        the run is recorded as failed and the error raised."""
         if not review.extraction_form:
             raise ExtractionError(
                 "Set the charting form first (set_extraction_form), before reading any study"
             )
-        review.extraction_runs[role] = ScreeningRun(
+        review.extraction_runs[role] = run = ScreeningRun(
             method=METHOD,
             prompt_version=EXTRACTION_PROMPT_VERSION,
             criteria_sha256=form_sha256(review.extraction_form),
             started_at=self.now(),
             model=self.model,
         )
-        self.save(review)
+        try:
+            self.save(review)
+        except Exception as exc:  # no job will run it: it must not stay "running"
+            run.status, run.error, run.finished_at = SearchStatus.FAILED, str(exc), self.now()
+            raise
 
     def _chart(self, review: Review, role: Role, merged: MergedRecord) -> JudgeAnswer:
         key = _key(merged)
         text = self.texts.load_text(review.id, key)
         if text is None:
             raise ExtractionError(f"The stored full text of {key} is missing")
-        form = review.extraction_form
         record = _record_text(merged)
-        if role == Role.EXTRACTOR:
+        with review.lock:  # released for the model call
+            form = review.extraction_form
+            extracted = review.extractions[key] if role == Role.VERIFIER else None
+        if extracted is None:
             prompt = build_extraction_prompt(form, record, text)
             answer = self.judge.judge(EXTRACTOR_PROMPT, prompt, extraction_schema(form))
-            review.extractions[key] = parse_extraction(answer.structured, form, text)
+            values = parse_extraction(answer.structured, form, text)
+            with review.lock:
+                review.extractions[key] = values
         else:
-            prompt = build_verification_prompt(form, record, text, review.extractions[key])
+            prompt = build_verification_prompt(form, record, text, extracted)
             answer = self.judge.judge(VERIFIER_PROMPT, prompt, verification_schema(form))
-            review.verifications[key] = parse_verification(answer.structured, form, text)
+            checks = parse_verification(answer.structured, form, text)
+            with review.lock:
+                review.verifications[key] = checks
         return answer
 
     def run(self, review: Review, role: Role, limit: int | None = None) -> None:
         """Chart or check the pending studies until none is left or one fails; a failure
-        is recorded on the run, and running it again resumes it."""
-        run = review.extraction_runs[role]
+        is recorded on the run, and running it again resumes it. The review's lock is held
+        to pick a study and to apply and save its charting, never during a model call."""
+        with review.lock:
+            run = review.extraction_runs[role]
+        failure: str | None = None
         try:
-            while todo := pending_charting(review, role, limit):
-                answer = self._chart(review, role, todo[0])
-                run.model = answer.model or run.model
-                run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
-                run.batches += 1
-                run.decided += 1
-                self.save(review)
+            while study := self._next_study(review, role, limit):
+                answer = self._chart(review, role, study)
+                with review.lock:
+                    run.model = answer.model or run.model
+                    run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
+                    run.batches += 1
+                    run.decided += 1
+                    self.save(review)
         except Exception as exc:  # a failed study must not leave the run "running"
-            run.status, run.error = SearchStatus.FAILED, str(exc)
-        else:
-            run.status, run.error = SearchStatus.DONE, None
-        run.finished_at = self.now()
-        self.save(review)
+            failure = str(exc)
+        with review.lock:
+            if failure is None:
+                run.status, run.error = SearchStatus.DONE, None
+            else:
+                run.status, run.error = SearchStatus.FAILED, failure
+            run.finished_at = self.now()
+            self.save(review)
+
+    def _next_study(self, review: Review, role: Role, limit: int | None) -> MergedRecord | None:
+        with review.lock:
+            todo = pending_charting(review, role, limit)
+        return todo[0] if todo else None
 
 
 @dataclass(frozen=True)

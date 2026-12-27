@@ -2,6 +2,7 @@
 
 import csv
 import io
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -568,3 +569,70 @@ def test_a_resolver_decision_made_on_another_version_s_text_is_kept() -> None:
     replace_abstract_decisions(review, ["db:2", "db:3"])
     assert review.screening["full_text"] == {"first": {}, "resolver": {"db:2": on_text}}
     assert sorted(review.screening_history["full_text"]["resolver"]) == ["db:3"]
+
+
+# ----------------------------------------- a text that changes during a model call
+
+
+class ChangingJudge(ScriptedJudge):
+    """Runs change, once, while it judges record key: as if the user added a text or
+    retried the retrievals during the model call. That call reports another model and
+    no cost."""
+
+    def __init__(self, key: str, change: Callable[[], object]) -> None:
+        super().__init__()
+        self.key, self.change = key, change
+
+    def judge(self, system_prompt: str, prompt: str, schema: dict[str, Any]) -> JudgeAnswer:
+        answer = super().judge(system_prompt, prompt, schema)
+        if self.key in self.prompts and len(self.prompts[self.key]) == 1:
+            self.change()
+            return JudgeAnswer(answer.structured, "model-of-the-changed-call", None)
+        return answer
+
+
+def test_a_full_text_added_while_its_abstract_is_judged_is_judged_again_on_the_text() -> None:
+    # The decision made on the abstract used to be recorded as a full-text decision.
+    review, texts = _review(), _texts()
+    added = _Found("Here we randomised adults with ADHD to EEG neurofeedback.")
+    judge = ChangingJudge("db:2", lambda: add_full_text(review, "db:2", added, texts, lambda: NOON))
+    _pass(review, FIRST, judge, texts)
+    decisions = review.screening["full_text"]["first"]
+    assert {key: d.basis for key, d in decisions.items()} == {
+        "db:1": Basis.FULL_TEXT,
+        "db:2": Basis.FULL_TEXT,
+        "db:3": Basis.ABSTRACT,
+    }
+    first, second = judge.prompts["db:2"]
+    assert first.startswith("Stage: full text screening, on the abstract only")
+    assert added.text in second
+    assert "db:2" not in review.screening_history.get("full_text", {}).get("first", {})
+    run = review.screening_runs["full_text"]["first"]
+    # the dropped call is counted too: it was made, and reported no cost
+    assert (run.decided, run.on_abstract, run.api_equivalent_usd) == (3, 1, pytest.approx(0.3))
+
+
+def test_a_record_whose_failed_retrieval_is_forgotten_while_judged_gets_no_decision() -> None:
+    # Retrying the retrievals during the call left the record without any full-text
+    # outcome: its decision on the abstract used to be recorded as a full-text one.
+    review = _review()
+    judge = ChangingJudge("db:2", lambda: forget_failed_retrievals(review))
+    _pass(review, FIRST, judge, _texts())
+    assert sorted(review.screening["full_text"]["first"]) == ["db:1"]
+    run = review.screening_runs["full_text"]["first"]
+    assert (run.status, run.decided, run.on_abstract) == (SearchStatus.DONE, 1, 0)
+    # the last call, dropped, still names the model and adds no cost
+    assert (run.model, run.api_equivalent_usd) == ("model-of-the-changed-call", 0.1)
+
+
+def test_a_full_text_replaced_while_it_is_judged_is_judged_again_on_the_new_one() -> None:
+    # The decision quoting the old text used to be recorded against the new one.
+    review, texts = _review(), _texts()
+    new = _Found("In the new version EEG neurofeedback reduced inattention, again.")
+    judge = ChangingJudge("db:1", lambda: add_full_text(review, "db:1", new, texts, lambda: NOON))
+    _pass(review, FIRST, judge, texts, allow_abstract=False)
+    old, again = judge.prompts["db:1"]
+    assert "In this trial EEG neurofeedback reduced inattention" in old
+    assert new.text in again
+    assert review.screening["full_text"]["first"]["db:1"].basis == Basis.FULL_TEXT
+    assert review.screening_runs["full_text"]["first"].decided == 1

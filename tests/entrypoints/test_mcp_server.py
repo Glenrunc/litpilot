@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -3804,3 +3805,137 @@ async def test_stale_results_name_the_tool_that_replaces_them() -> None:
     )
     assert (replaced["records"], replaced["identified"]["embase"]) == (2, 2)
     assert status["protocol"]["stale_imports"] == []
+
+
+def test_two_starts_of_one_pass_at_once_give_one_run_and_one_refusal() -> None:
+    # Two calls used to both see no running pass, then both start one.
+    jobs: list[Callable[[], None]] = []
+    outcomes: list[dict[str, Any] | str] = []
+    tools: mcp_server.Tools
+
+    def start() -> None:
+        try:
+            outcomes.append(tools.screening.run_screening_pass("r1", "first", CRITERIA))
+        except ToolError as exc:
+            outcomes.append(str(exc))
+
+    def judge_for(model: str | None) -> _Judge:
+        if not outcomes and len(jobs) == 0:  # the first call: the second one starts now
+            jobs.append(lambda: None)  # only once
+            other = threading.Thread(target=start)
+            other.start()
+            other.join(timeout=0.3)  # long enough for it to start a pass if nothing stops it
+        return _Judge(model, [])
+
+    tools = mcp_server.Tools.build(
+        ToolContext(
+            ReviewStore(new_id=lambda: "r1"),
+            Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=judge_for),
+            submit=jobs.append,
+        )
+    )
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    tools.search.search_sources("r1", wait_seconds=0)
+    jobs.pop()()  # the search finishes
+    start()
+    deadline = time.monotonic() + 5
+    while len(outcomes) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(outcomes, key=str) == [
+        "The first pass is already running at title_abstract; follow it with screening_status",
+        {"stage": "title_abstract", "reviewer": "first", "started": True},
+    ]
+    assert len(jobs) == 2  # the marker, and the one pass started
+
+
+@pytest.mark.anyio
+async def test_a_pass_whose_start_cannot_be_saved_can_be_started_again() -> None:
+    # The run used to stay "running" with nothing running it: every new start was
+    # refused as already running until the server restarted.
+    archive = _ArchiveFailingAfter(saves=1000)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=lambda m: _Judge(m, []))
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "search_sources", review_id="r1")
+        archive.left = 0  # the disk is full when the pass starts
+        refused = await _error(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        failed = await _call(client, "screening_status", review_id="r1")
+        archive.left = 1000
+        started = await _call(
+            client, "run_screening_pass", review_id="r1", reviewer="first", criteria=CRITERIA
+        )
+        status = await _call(client, "screening_status", review_id="r1")
+    assert refused == "Error executing tool run_screening_pass: disk full"
+    assert (failed["runs"]["first"]["status"], failed["runs"]["first"]["error"]) == (
+        "failed",
+        "disk full",
+    )
+    assert started == {"stage": "title_abstract", "reviewer": "first", "started": True}
+    assert (status["runs"]["first"]["status"], status["runs"]["first"]["decided"]) == ("done", 1)
+
+
+@pytest.mark.anyio
+async def test_charting_whose_start_cannot_be_saved_can_be_started_again() -> None:
+    archive = _ArchiveFailingAfter(saves=1000)
+    store = ReviewStore(new_id=lambda: "r1", archive=archive)
+    sources = Sources({"pubmed": _pubmed}, _chaser, _suggest, judge=lambda m: _Judge(m, []))
+    server = create_server(store, sources, now=lambda: NOON, submit=_run_now)
+    form = [{"name": "design", "description": "Study design"}]
+    async with Client(server) as client:
+        await _call(client, "create_review", **PROTOCOL)
+        await _call(client, "set_extraction_form", review_id="r1", form=form)
+        archive.left = 0  # the disk is full when charting starts
+        refused = await _error(client, "run_extraction", review_id="r1", role="extractor")
+        failed = await _call(client, "extraction_status", review_id="r1")
+        archive.left = 1000
+        started = await _call(client, "run_extraction", review_id="r1", role="extractor")
+        status = await _call(client, "extraction_status", review_id="r1")
+    assert refused == "Error executing tool run_extraction: disk full"
+    assert (failed["runs"]["extractor"]["status"], failed["runs"]["extractor"]["error"]) == (
+        "failed",
+        "disk full",
+    )
+    assert started == {"role": "extractor", "started": True}
+    assert status["runs"]["extractor"]["status"] == "done"
+
+
+def test_a_chase_asked_while_another_round_runs_is_refused() -> None:
+    # The second call used to save, then report the running round as "Citation search
+    # did not finish", its own seeds dropped without a word.
+    second: list[str] = []
+    tools: mcp_server.Tools
+
+    def ask_again() -> None:
+        try:
+            tools.citations.chase_citations("r1", identifiers=["10.1/b"])
+            second.append("started")
+        except ToolError as exc:
+            second.append(str(exc))
+
+    def chaser(seeds: Seeds) -> ChaseResult:
+        if not second:  # another call arrives while this round runs
+            other = threading.Thread(target=ask_again)
+            other.start()
+            other.join(timeout=5)
+        return _chaser(seeds)
+
+    tools = mcp_server.Tools.build(
+        ToolContext(ReviewStore(new_id=lambda: "r1"), Sources({}, chaser, _suggest))
+    )
+    tools.reviews.create_review(
+        "t", "PICO", [{"element": "Population", "label": "p", "free_text": ["x"]}]
+    )
+    first = tools.citations.chase_citations("r1", identifiers=["10.1/a"])
+    assert second == [
+        "Citation round 1 is still running: wait for it to finish before starting another"
+    ]
+    assert first["round"] == 1
+    review = tools.reviews.context.store.get("r1")
+    assert review is not None
+    assert [c.seeds.dois for c in review.chases] == [("10.1/a",)]

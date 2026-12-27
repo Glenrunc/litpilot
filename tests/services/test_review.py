@@ -1,4 +1,7 @@
+import gc
 import hashlib
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +20,7 @@ from litpilot.services.review import (
     NoSeedsError,
     Review,
     ReviewBusyError,
+    ReviewChangedError,
     ReviewStore,
     ReviewSummary,
     ScreeningDecision,
@@ -301,13 +305,18 @@ def test_store_without_archive_saves_nothing_and_lists_nothing() -> None:
 
 
 def test_default_capacity_is_200() -> None:
+    # No reference to the first review is kept: one still in use is never dropped.
     store = ReviewStore()
-    first = store.create(PROTOCOL)
+    first_id = store.create(PROTOCOL).id
     for _ in range(199):
         store.create(PROTOCOL)
-    assert store.get(first.id) is first
+    kept = store.get(first_id)
+    assert kept is not None
+    assert kept.id == first_id
+    del kept
     store.create(PROTOCOL)
-    assert store.get(first.id) is None
+    gc.collect()
+    assert store.get(first_id) is None
 
 
 def test_exact_error_messages() -> None:
@@ -672,3 +681,125 @@ def test_a_pending_search_is_not_mistaken_for_a_running_round() -> None:
     del review.searches["openalex"]
     start_chase(review, SEEDS, lambda _: _round_1(), lambda _: None)  # running: no result
     assert review.chase_rounds() == [None]
+
+
+def test_two_threads_getting_a_review_not_in_memory_get_the_same_review() -> None:
+    # Each load from the archive makes a new Review: two threads loading it at once
+    # would each change their own copy, and the last save would drop the other's changes.
+    store: ReviewStore
+    loads: list[Review] = []
+    other: list[Review | None] = []
+    asked: list[bool] = []
+
+    class SlowArchive(MemoryArchive):
+        def load(self, review_id: str) -> Review | None:
+            if not asked:  # a second tool call asks for the review meanwhile
+                asked.append(True)
+                thread = threading.Thread(target=lambda: other.append(store.get(review_id)))
+                thread.start()
+                thread.join(timeout=0.3)
+            loads.append(Review(id=review_id, protocol=OTHER))
+            return loads[-1]
+
+    store = ReviewStore(archive=SlowArchive())
+    first = store.get("old")
+    deadline = time.monotonic() + 5
+    while not other and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert other == [first]
+    assert other[0] is first
+    assert len(loads) == 1
+
+
+class _FreshArchive(MemoryArchive):
+    """Loads a new copy of review "a" each time, as a file is read again."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loads = 0
+
+    def load(self, review_id: str) -> Review | None:
+        self.loads += 1
+        return Review(id=review_id, protocol=OTHER) if review_id == "a" else None
+
+
+def test_a_review_dropped_from_memory_while_in_use_is_not_loaded_twice() -> None:
+    # A review dropped for capacity while a background job still changed it used to be
+    # loaded again as a second copy: the job saved one, the tools the other.
+    archive = _FreshArchive()
+    store = ReviewStore(capacity=1, new_id=lambda: "b", archive=archive)
+    in_use = store.get("a")  # e.g. held by a running screening pass
+    store.create(PROTOCOL)  # "b" takes its place in memory
+    assert store.get("a") is in_use
+    assert archive.loads == 1
+
+
+def test_a_review_dropped_from_memory_and_no_longer_used_is_loaded_again() -> None:
+    archive = _FreshArchive()
+    store = ReviewStore(capacity=1, new_id=lambda: "b", archive=archive)
+    first = store.get("a")
+    assert first is not None
+    first.screening_criteria = {"title_abstract": "changed in memory only"}
+    store.create(PROTOCOL)
+    del first
+    gc.collect()
+    again = store.get("a")
+    assert again is not None
+    assert (archive.loads, again.screening_criteria) == (2, {})
+
+
+def test_start_chase_says_whether_it_started_a_round() -> None:
+    jobs: list[Callable[[], None]] = []
+    review = _review()
+    started = start_chase(review, SEEDS, lambda _: _chase_result(), jobs.append)
+    again = start_chase(review, Seeds(pmids=("1",)), lambda _: _chase_result(), jobs.append)
+    assert (started, again, len(review.chases)) == (True, False, 1)
+
+
+class _ChangedArchive(_FreshArchive):
+    """Refuses every save while changed is set, as when another server wrote the file."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.changed = False
+
+    def save(self, review: Review) -> None:
+        if self.changed:
+            raise ReviewChangedError("changed by another process")
+        super().save(review)
+
+
+def test_a_review_whose_save_was_refused_is_loaded_again_once_no_longer_used() -> None:
+    archive = _ChangedArchive()
+    store = ReviewStore(archive=archive)
+    stale = store.get("a")
+    assert stale is not None
+    archive.changed = True
+    with pytest.raises(ReviewChangedError):
+        store.save(stale)
+    archive.changed = False
+    del stale
+    gc.collect()
+    fresh = store.get("a")
+    assert fresh is not None
+    assert archive.loads == 2
+    assert store.get("a") is fresh  # kept again, as any loaded review
+
+
+def test_a_review_whose_save_was_refused_stays_the_only_copy_while_in_use() -> None:
+    # A job still holding the stale copy must not get a fresh twin: its next save would
+    # then pass the file check and overwrite what the other server saved.
+    archive = _ChangedArchive()
+    store = ReviewStore(archive=archive)
+    held_by_a_job = store.get("a")
+    assert held_by_a_job is not None
+    archive.changed = True
+    with pytest.raises(ReviewChangedError):
+        store.save(held_by_a_job)
+    assert store.get("a") is held_by_a_job
+    assert store.get("a") is held_by_a_job  # asked again: still not kept for good
+    del held_by_a_job
+    gc.collect()
+    fresh = store.get("a")
+    assert fresh is not None
+    assert archive.loads == 2

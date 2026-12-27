@@ -2,6 +2,8 @@ import dataclasses
 import hashlib
 import json
 import os
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from litpilot.domain.protocol import Concept, Framework, Limits, Protocol
 from litpilot.domain.record import Record
 from litpilot.domain.screening import Verdict
 from litpilot.domain.sources import SourceResult
+from litpilot.services.full_text import retrieve_full_texts
 from litpilot.services.review import (
     Basis,
     CitationSearch,
@@ -26,6 +29,8 @@ from litpilot.services.review import (
     OutsideScreening,
     ProtocolAmendment,
     Review,
+    ReviewChangedError,
+    ReviewStore,
     ReviewSummary,
     ScreeningDecision,
     ScreeningRun,
@@ -34,6 +39,7 @@ from litpilot.services.review import (
     StoppingRule,
     TextKind,
 )
+from litpilot.services.screening import Reviewer, Stage, record_decisions
 
 PROTOCOL = Protocol(
     title="Anonymising client data for LLM coding assistants",
@@ -829,3 +835,176 @@ def test_a_format_2_review_loads_with_its_protocol_as_version_1(tmp_path: Path) 
     )
     assert [s.protocol_version for s in loaded.searches.values()] == [1, 1]
     assert [f.protocol_version for f in loaded.imports] == [1]
+
+
+def _on_disk(folder: Path) -> tuple[bytes, bytes]:
+    return (folder / "review.json").read_bytes(), (folder / "protocol.json").read_bytes()
+
+
+def test_a_save_after_another_process_changed_the_file_is_refused(tmp_path: Path) -> None:
+    ours, theirs = ReviewFiles(tmp_path), ReviewFiles(tmp_path)  # two servers, one folder
+    review = _review()
+    ours.save(review)
+    other = theirs.load(review.id)
+    assert other is not None
+    other.screening_criteria = {"title_abstract": "Their criteria"}
+    theirs.save(other)
+    saved = _on_disk(tmp_path / review.id)
+    review.screening_criteria = {"title_abstract": "Our criteria"}
+    with pytest.raises(ReviewChangedError) as refused:
+        ours.save(review)
+    assert isinstance(refused.value, ReviewFileError)
+    assert str(refused.value) == (
+        f"{tmp_path / review.id / 'review.json'} was changed by another process since this "
+        "server last read or wrote it (another litpilot server using the same reviews "
+        "folder?): this change was not saved, so as not to overwrite it. The review is "
+        "loaded again as saved at the next call, once no background job of it runs; use "
+        "each reviews folder from one server at a time."
+    )
+    assert _on_disk(tmp_path / review.id) == saved
+    reloaded = ReviewFiles(tmp_path).load(review.id)
+    assert reloaded is not None
+    assert reloaded.screening_criteria == {"title_abstract": "Their criteria"}
+
+
+def test_a_new_review_is_not_saved_over_a_file_another_process_wrote(tmp_path: Path) -> None:
+    ReviewFiles(tmp_path).save(_review())
+    saved = _on_disk(tmp_path / "abc123def456")
+    with pytest.raises(ReviewFileError, match="was changed by another process"):
+        ReviewFiles(tmp_path).save(_review())
+    assert _on_disk(tmp_path / "abc123def456") == saved
+
+
+def test_a_review_file_removed_since_it_was_written_is_not_written_again(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    (tmp_path / "abc123def456" / "review.json").unlink()
+    with pytest.raises(ReviewFileError, match="was changed by another process"):
+        files.save(_review())
+    assert not (tmp_path / "abc123def456" / "review.json").exists()
+
+
+def test_saving_again_what_this_process_wrote_or_loaded_is_allowed(tmp_path: Path) -> None:
+    ReviewFiles(tmp_path).save(_review())
+    files = ReviewFiles(tmp_path)  # a restarted server
+    loaded = files.load("abc123def456")
+    assert loaded is not None
+    loaded.screening_criteria = {"title_abstract": "First"}
+    files.save(loaded)
+    loaded.screening_criteria = {"title_abstract": "Second"}
+    files.save(loaded)
+    again = ReviewFiles(tmp_path).load("abc123def456")
+    assert again is not None
+    assert again.screening_criteria == {"title_abstract": "Second"}
+
+
+class _OneFullText:
+    workers = 1
+
+    def fetch(self, record: Record) -> "_Found":
+        return _Found(f"https://x.test/{record.source_id}.pdf", "cd" * 32, 3, "Text.")
+
+
+@dataclasses.dataclass(frozen=True)
+class _Found:
+    url: str
+    sha256: str
+    pages: int
+    text: str
+    kind: TextKind = TextKind.ARTICLE
+    found_by: str | None = None
+
+
+class _Texts:
+    """Texts kept in memory: storing one never waits for the review file's lock."""
+
+    def __init__(self) -> None:
+        self.texts: dict[tuple[str, str], str] = {}
+
+    def save_text(self, review_id: str, key: str, text: str) -> None:
+        self.texts[(review_id, key)] = text
+
+    def load_text(self, review_id: str, key: str) -> str | None:
+        return self.texts.get((review_id, key))
+
+
+def _hooked(text: str, callback: Callable[[], None]) -> str:
+    """A text that calls callback when the review's serialisation copies it."""
+
+    class Hooked(str):
+        __slots__ = ()
+
+        def __deepcopy__(self, memo: dict[int, object]) -> str:
+            callback()
+            return str(self)
+
+    return Hooked(text)
+
+
+def test_a_full_text_found_while_the_review_is_saved_waits_for_the_save(
+    tmp_path: Path,
+) -> None:
+    # A full text found by the background retrieval while another thread serialises the
+    # review used to be added mid-serialisation: "dictionary changed size during
+    # iteration". It must wait for the save, then be saved itself.
+    store = ReviewStore(archive=ReviewFiles(tmp_path))
+    records = (
+        Record("db", "1", "Redacting personal data before prompting"),
+        Record("db", "2", "Synthetic identifiers in clinical notes for code models"),
+    )
+    review = Review(
+        id="r1",
+        protocol=PROTOCOL,
+        searches={"db": SourceSearch(SearchStatus.DONE, SourceResult("db", "q", 2, records))},
+    )
+    for reviewer in (Reviewer.FIRST, Reviewer.SECOND):
+        entries = [(r.key, Verdict.INCLUDE, "Fits") for r in records]
+        record_decisions(review, Stage.TITLE_ABSTRACT, reviewer, entries, lambda: DAY)
+    retrieval: list[threading.Thread] = []
+
+    def retrieve_meanwhile() -> None:
+        if retrieval:  # the retrieval's own saves copy the text too
+            return
+        thread = threading.Thread(
+            target=retrieve_full_texts,
+            args=(review, _OneFullText(), _Texts(), lambda: DAY, store.save),
+        )
+        retrieval.append(thread)
+        thread.start()
+        thread.join(timeout=0.3)  # long enough for it to finish if nothing holds it
+
+    review.full_texts["db:1"] = FullTextInfo(
+        False, DAY, url=_hooked("https://x.test/old", retrieve_meanwhile), reason="HTTP 502"
+    )
+    store.save(review)
+    retrieval[0].join(timeout=5)
+    saved = json.loads((tmp_path / "r1" / "review.json").read_text("utf-8"))
+    assert list(saved["full_texts"]) == ["db:1", "db:2"]
+    assert saved["full_texts"]["db:2"]["url"] == "https://x.test/2.pdf"
+
+
+def test_after_a_refused_save_the_next_call_gets_the_review_as_saved(tmp_path: Path) -> None:
+    # A refused save used to leave this server with its stale copy: every later save was
+    # refused until it restarted.
+    ours = ReviewStore(archive=ReviewFiles(tmp_path))
+    review = _review()
+    ours.save(review)
+    theirs = ReviewFiles(tmp_path)
+    other = theirs.load(review.id)
+    assert other is not None
+    other.screening_criteria = {"title_abstract": "Their criteria"}
+    theirs.save(other)
+    review.screening_criteria = {"title_abstract": "Our criteria"}
+    with pytest.raises(ReviewChangedError):
+        ours.save(review)
+    del review
+    fresh = ours.get("abc123def456")
+    assert fresh is not None
+    assert fresh.screening_criteria == {"title_abstract": "Their criteria"}
+    fresh.screening_criteria = {"title_abstract": "Then ours"}
+    ours.save(fresh)  # no longer refused
+    again = ReviewFiles(tmp_path).load("abc123def456")
+    assert again is not None
+    assert again.screening_criteria == {"title_abstract": "Then ours"}
