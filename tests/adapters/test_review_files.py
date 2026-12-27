@@ -829,3 +829,65 @@ def test_a_format_2_review_loads_with_its_protocol_as_version_1(tmp_path: Path) 
     )
     assert [s.protocol_version for s in loaded.searches.values()] == [1, 1]
     assert [f.protocol_version for f in loaded.imports] == [1]
+
+
+def _on_disk(folder: Path) -> tuple[bytes, bytes]:
+    return (folder / "review.json").read_bytes(), (folder / "protocol.json").read_bytes()
+
+
+def test_a_save_after_another_process_changed_the_file_is_refused(tmp_path: Path) -> None:
+    ours, theirs = ReviewFiles(tmp_path), ReviewFiles(tmp_path)  # two servers, one folder
+    review = _review()
+    ours.save(review)
+    other = theirs.load(review.id)
+    assert other is not None
+    other.screening_criteria = {"title_abstract": "Their criteria"}
+    theirs.save(other)
+    saved = _on_disk(tmp_path / review.id)
+    review.screening_criteria = {"title_abstract": "Our criteria"}
+    with pytest.raises(ReviewFileError) as refused:
+        ours.save(review)
+    assert str(refused.value) == (
+        f"{tmp_path / review.id / 'review.json'} was changed by another process since this "
+        "server last read or wrote it (another litpilot server using the same reviews "
+        "folder?): this change was not saved, so as not to overwrite it. Restart this "
+        "server to load the review as saved, and use each reviews folder from one server "
+        "at a time."
+    )
+    assert _on_disk(tmp_path / review.id) == saved
+    reloaded = ReviewFiles(tmp_path).load(review.id)
+    assert reloaded is not None
+    assert reloaded.screening_criteria == {"title_abstract": "Their criteria"}
+
+
+def test_a_new_review_is_not_saved_over_a_file_another_process_wrote(tmp_path: Path) -> None:
+    ReviewFiles(tmp_path).save(_review())
+    saved = _on_disk(tmp_path / "abc123def456")
+    with pytest.raises(ReviewFileError, match="was changed by another process"):
+        ReviewFiles(tmp_path).save(_review())
+    assert _on_disk(tmp_path / "abc123def456") == saved
+
+
+def test_a_review_file_removed_since_it_was_written_is_not_written_again(
+    tmp_path: Path,
+) -> None:
+    files = ReviewFiles(tmp_path)
+    files.save(_review())
+    (tmp_path / "abc123def456" / "review.json").unlink()
+    with pytest.raises(ReviewFileError, match="was changed by another process"):
+        files.save(_review())
+    assert not (tmp_path / "abc123def456" / "review.json").exists()
+
+
+def test_saving_again_what_this_process_wrote_or_loaded_is_allowed(tmp_path: Path) -> None:
+    ReviewFiles(tmp_path).save(_review())
+    files = ReviewFiles(tmp_path)  # a restarted server
+    loaded = files.load("abc123def456")
+    assert loaded is not None
+    loaded.screening_criteria = {"title_abstract": "First"}
+    files.save(loaded)
+    loaded.screening_criteria = {"title_abstract": "Second"}
+    files.save(loaded)
+    again = ReviewFiles(tmp_path).load("abc123def456")
+    assert again is not None
+    assert again.screening_criteria == {"title_abstract": "Second"}

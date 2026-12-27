@@ -4,6 +4,10 @@ Each review gets its own folder: `review.json` holds everything (protocol, searc
 their records, imports, citation search) and `protocol.json` the protocol alone, the
 reproducible artefact, also used to list reviews without reading the large file. Files
 are written to a temporary name and then renamed, so a crash never leaves half a file.
+
+A review file is only written over when it is still the one this process last read or
+wrote: another process (a second server using the same folder) may have saved it since,
+and its changes would be lost. Such a save is refused, and the file left as it is.
 """
 
 import hashlib
@@ -63,7 +67,24 @@ FORMAT_VERSION = 5
 
 
 class ReviewFileError(ValueError):
-    """Raised for an unsafe review id or a review file that cannot be read."""
+    """Raised for an unsafe review id, a review file that cannot be read, or one that
+    another process changed since this one read or wrote it."""
+
+
+# What tells one version of a review file from another without reading it: a file is
+# replaced, never rewritten in place, so each version is a new file (inode).
+Fingerprint = tuple[int, int, int]  # inode, modification time (ns), size
+
+
+def _fingerprint(stat: os.stat_result) -> Fingerprint:
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def _on_disk(path: Path) -> Fingerprint | None:
+    try:
+        return _fingerprint(path.stat())
+    except FileNotFoundError:
+        return None
 
 
 def _time(value: datetime | None) -> str | None:
@@ -483,37 +504,57 @@ class ReviewFiles:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self._lock = threading.Lock()  # searches of one review finish in parallel threads
+        # review id -> its file as this process last read or wrote it
+        self._seen: dict[str, Fingerprint] = {}
 
     def _folder(self, review_id: str) -> Path:
         if not _SAFE_ID.match(review_id):
             raise ReviewFileError(f"Invalid review_id {review_id!r}")
         return self.directory / review_id
 
-    def _write(self, path: Path, data: object) -> None:
-        self._write_text(path, json.dumps(data, ensure_ascii=False))
+    def _write(self, path: Path, data: object) -> Fingerprint:
+        return self._write_text(path, json.dumps(data, ensure_ascii=False))
 
-    def _write_text(self, path: Path, text: str) -> None:
+    def _write_text(self, path: Path, text: str) -> Fingerprint:
+        """Write the file; returns its fingerprint, taken before it replaces the old one,
+        so it is the file this process wrote."""
         temporary = path.with_suffix(".tmp")
         try:
             temporary.write_text(text, encoding="utf-8")
+            written = _fingerprint(temporary.stat())
             os.replace(temporary, path)
         except BaseException:
             temporary.unlink(missing_ok=True)  # a failed write leaves nothing behind
             raise
+        return written
 
     def save(self, review: Review) -> None:
+        """Write the review; refused when its file changed since this process last read
+        or wrote it (ReviewFileError), leaving the file untouched."""
         folder = self._folder(review.id)
+        path = folder / REVIEW_FILE
         with self._lock:
+            if _on_disk(path) != self._seen.get(review.id):
+                raise ReviewFileError(
+                    f"{path} was changed by another process since this server last read or "
+                    "wrote it (another litpilot server using the same reviews folder?): this "
+                    "change was not saved, so as not to overwrite it. Restart this server to "
+                    "load the review as saved, and use each reviews folder from one server "
+                    "at a time."
+                )
             folder.mkdir(parents=True, exist_ok=True)
             self._write(folder / PROTOCOL_FILE, review.protocol.to_dict())
-            self._write(folder / REVIEW_FILE, _to_dict(review))
+            self._seen[review.id] = self._write(path, _to_dict(review))
 
     def load(self, review_id: str) -> Review | None:
         path = self._folder(review_id) / REVIEW_FILE
         if not path.is_file():
             return None
+        with path.open("rb") as file:  # the fingerprint of the very file read
+            read = _fingerprint(os.fstat(file.fileno()))
+            content = file.read()
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(content.decode("utf-8"))
             version = data.get("format_version", 1)
             if not isinstance(version, int):
                 raise TypeError("format_version is not a number")
@@ -525,9 +566,12 @@ class ReviewFiles:
                 f"reads up to {FORMAT_VERSION}): update litpilot to open it"
             )
         try:
-            return _from_dict(data)
+            review = _from_dict(data)
         except (ValueError, KeyError, TypeError, ProtocolError) as exc:
             raise ReviewFileError(f"{path} is not a readable review") from exc
+        with self._lock:
+            self._seen[review_id] = read
+        return review
 
     def _text_path(self, review_id: str, key: str) -> Path:
         return self._folder(review_id) / FULL_TEXT_FOLDER / text_file_name(key)
