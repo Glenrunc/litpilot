@@ -23,6 +23,7 @@ from litpilot.services.review import (
     Basis,
     Clock,
     EarlierRun,
+    FullTextInfo,
     Judge,
     JudgeAnswer,
     Review,
@@ -234,16 +235,28 @@ class PassRunner:
         """Judge the pending records until none is left or a batch fails; a failure is
         recorded on the run, and running the pass again resumes it. The review's lock is
         held to pick a batch and to apply and save its decisions, never during a model
-        call."""
+        call. At full text, a decision is dropped when the record's text was added,
+        replaced or forgotten during the call: the record is judged again, if still due,
+        on what it has now."""
         with review.lock:
             run = review.screening_runs[stage][reviewer]
         size = 1 if stage == Stage.FULL_TEXT else max(1, self.batch_size)
         left_out: dict[str, int] = {}  # times the model left each record out
         failure: str | None = None
         try:
-            while batch := self._next_batch(review, stage, reviewer, size):
+            while True:
+                batch, seen = self._next_batch(review, stage, reviewer, size)
+                if not batch:
+                    break
                 entries, missing, answer = self._judge_batch(review, stage, reviewer, batch)
                 with review.lock:
+                    if (
+                        stage == Stage.FULL_TEXT
+                        and review.full_texts.get(_key(batch[0])) is not seen
+                    ):  # its text changed during the call: judged again on the new one
+                        run.model = answer.model or run.model
+                        run.api_equivalent_usd += answer.api_equivalent_usd or 0.0
+                        continue
                     on_abstract = self._record(review, (stage, reviewer), batch[0], entries)
                     run.omitted += len(missing)
                     for key in missing:  # still pending: asked again in the next batch
@@ -271,9 +284,13 @@ class PassRunner:
 
     def _next_batch(
         self, review: Review, stage: Stage, reviewer: Reviewer, size: int
-    ) -> list[MergedRecord]:
+    ) -> tuple[list[MergedRecord], FullTextInfo | None]:
+        """The next batch, and the full-text outcome of its first record as it was
+        picked (None without one): at full text, a batch has only that record."""
         with review.lock:
-            return self._todo(review, stage, reviewer)[:size]
+            batch = self._todo(review, stage, reviewer)[:size]
+            seen = review.full_texts.get(_key(batch[0])) if batch else None
+            return batch, seen
 
     def _record(
         self,
